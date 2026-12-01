@@ -19,72 +19,35 @@ jobs:
 
       - name: Helm lint (charts without OCI deps)
         run: |
-          for chart in krateo-tenant-portal krateo-tenant-composition-page krateo-saas-installer krateo-capability-roles krateo-tag-governance; do
+          for chart in krateo-tenant-portal krateo-tenant-composition-page krateo-saas-installer krateo-capability-roles krateo-tag-governance krateo-scheduled-export; do
             echo "Linting $chart..."
-            helm lint charts/$chart
+            helm lint --strict charts/$chart
           done
 
       - name: Helm lint krateo-tenant
         run: |
           helm dependency update charts/krateo-tenant 2>/dev/null || true
-          helm lint charts/krateo-tenant || echo "::warning::krateo-tenant lint warning (OCI dependency may not be published yet)"
+          helm lint --strict charts/krateo-tenant || echo "::warning::krateo-tenant lint warning (OCI dependency may not be published yet)"
 
-  schema:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: '1.23'
-
-      - name: Install krateoctl
-        run: go install github.com/krateoplatformops/krateoctl@latest
-
-      - name: Verify schemas are up to date
-        run: |
-          # Charts with simple schemas (no subchart overrides needed)
-          for chart in krateo-tenant-portal krateo-tenant-composition-page; do
-            echo "Checking schema for $chart..."
-            cp charts/$chart/values.schema.json /tmp/original-$chart.json
-            krateoctl gen-schema charts/$chart/values.yaml
-            if ! diff -q /tmp/original-$chart.json charts/$chart/values.schema.json > /dev/null 2>&1; then
-              echo "::error::Schema out of date for $chart. Run 'krateoctl gen-schema charts/$chart/values.yaml'"
-              diff /tmp/original-$chart.json charts/$chart/values.schema.json || true
-              exit 1
-            fi
-          done
-
-      - name: Verify krateo-tenant schema
-        run: |
-          # krateo-tenant needs post-processing (vcluster subchart needs additionalProperties: true)
-          cp charts/krateo-tenant/values.schema.json /tmp/original-krateo-tenant.json
-          krateoctl gen-schema charts/krateo-tenant/values.yaml
-          python3 -c "
-          import json
-          with open('charts/krateo-tenant/values.schema.json', 'r') as f:
-              schema = json.load(f)
-          schema['additionalProperties'] = True
-          schema['properties']['vcluster'] = {
-              'additionalProperties': True,
-              'description': 'vCluster subchart configuration',
-              'title': 'vcluster',
-              'type': 'object'
-          }
-          if 'global' in schema.get('properties', {}):
-              schema['properties']['global']['additionalProperties'] = True
-          if 'vcluster' in schema.get('required', []):
-              schema['required'].remove('vcluster')
-          with open('charts/krateo-tenant/values.schema.json', 'w') as f:
-              json.dump(schema, f, indent=2)
-              f.write('\n')
-          "
-          if ! diff -q /tmp/original-krateo-tenant.json charts/krateo-tenant/values.schema.json > /dev/null 2>&1; then
-            echo "::error::Schema out of date for krateo-tenant. Run 'make gen-schema'"
-            diff /tmp/original-krateo-tenant.json charts/krateo-tenant/values.schema.json || true
-            exit 1
-          fi
+  # values.schema.json is maintained by hand: every `default` in it must equal the value in values.yaml.
+  # Covers exactly the six charts that ship a schema; krateo-saas-installer has none and is not listed.
+  chart-defaults:
+    strategy:
+      fail-fast: false
+      matrix:
+        chart:
+          - krateo-capability-roles
+          - krateo-scheduled-export
+          - krateo-tag-governance
+          - krateo-tenant
+          - krateo-tenant-composition-page
+          - krateo-tenant-portal
+    permissions:
+      contents: read
+    uses: krateo-blueprints/charts/.github/workflows/chart-defaults.yaml@f7efb919f4c8fbe37b01520e37790ab4b7404e63 # 1.14.2
+    with:
+      working-directory: charts/${{ matrix.chart }}
+      enforce: true
 
   chart-tests:
     runs-on: ubuntu-latest
