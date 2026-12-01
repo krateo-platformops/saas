@@ -1,0 +1,212 @@
+# Kyverno ClusterPolicy: Auto-provision the full tenant on user login
+#
+# When authn generates a <user>-clientconfig Secret for a new user, this single
+# secret-triggered policy provisions the complete tenant in one pass:
+# 1. Namespace for the tenant (labeled krateo.io/tenant: "true")
+# 2. Role granting access to tenant compositions
+# 3. RoleBinding binding the user to the Role
+# 4. ResourceQuota with default limits
+# 5. NetworkPolicy: ingress-restricted (same ns + krateo-system), egress OPEN.
+#    NOTE: this is NOT default-deny. policyTypes lists Egress, but the egress rule is
+#    `- {}` — an explicit allow-ALL-egress rule in Kubernetes — so pods may reach any
+#    destination. Only ingress is restricted.
+#
+# All five rules fire off the same Secret with the identical precondition, so the
+# ResourceQuota and NetworkPolicy generate on the FIRST pass into the just-created
+# namespace — rather than a second policy racing the namespace label.
+#
+# Note: This policy is embedded as a step in krateo-saas-installer's krateo-installer.yaml
+# (step create-kyverno-policy-tenant-namespace). This file serves as documentation and
+# reference and must stay in sync with the embedded copy. The Kyverno background
+# controller also needs the ClusterRole in background-controller-rbac.yaml to generate
+# these objects.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: tenant-namespace-on-login
+spec:
+  rules:
+    - name: create-tenant-namespace
+      match:
+        any:
+          - resources:
+              kinds:
+                - Secret
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value:
+              - CREATE
+              - UPDATE
+          - key: "{{ ends_with(request.object.metadata.name, '-clientconfig') }}"
+            operator: Equals
+            value: true
+      generate:
+        generateExisting: false
+        apiVersion: v1
+        kind: Namespace
+        name: "{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+        synchronize: true
+        data:
+          metadata:
+            labels:
+              krateo.io/tenant: "true"
+              krateo.io/tenant-user: "{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+
+    - name: create-tenant-role
+      match:
+        any:
+          - resources:
+              kinds:
+                - Secret
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value:
+              - CREATE
+              - UPDATE
+          - key: "{{ ends_with(request.object.metadata.name, '-clientconfig') }}"
+            operator: Equals
+            value: true
+      generate:
+        generateExisting: false
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        name: tenant-composition-role
+        namespace: "{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+        synchronize: true
+        data:
+          rules:
+            - apiGroups:
+                - "composition.krateo.io"
+              resources:
+                - "*"
+              verbs:
+                - create
+                - get
+                - list
+                - watch
+                - delete
+                - update
+                - patch
+            - apiGroups:
+                - "templates.krateo.io"
+              resources:
+                - "*"
+              verbs:
+                - get
+                - list
+                - watch
+
+    - name: create-tenant-rolebinding
+      match:
+        any:
+          - resources:
+              kinds:
+                - Secret
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value:
+              - CREATE
+              - UPDATE
+          - key: "{{ ends_with(request.object.metadata.name, '-clientconfig') }}"
+            operator: Equals
+            value: true
+      generate:
+        generateExisting: false
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        name: tenant-composition-rolebinding
+        namespace: "{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+        synchronize: true
+        data:
+          roleRef:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Role
+            name: tenant-composition-role
+          subjects:
+            - kind: User
+              name: "{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+              apiGroup: rbac.authorization.k8s.io
+
+    - name: create-tenant-resource-quota
+      match:
+        any:
+          - resources:
+              kinds:
+                - Secret
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value:
+              - CREATE
+              - UPDATE
+          - key: "{{ ends_with(request.object.metadata.name, '-clientconfig') }}"
+            operator: Equals
+            value: true
+      generate:
+        generateExisting: false
+        apiVersion: v1
+        kind: ResourceQuota
+        name: tenant-quota
+        namespace: "{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+        synchronize: true
+        data:
+          spec:
+            hard:
+              requests.cpu: "4"
+              requests.memory: 8Gi
+              limits.cpu: "8"
+              limits.memory: 16Gi
+              pods: "50"
+              persistentvolumeclaims: "10"
+
+    - name: create-tenant-network-policy
+      match:
+        any:
+          - resources:
+              kinds:
+                - Secret
+      preconditions:
+        all:
+          - key: "{{ request.operation }}"
+            operator: AnyIn
+            value:
+              - CREATE
+              - UPDATE
+          - key: "{{ ends_with(request.object.metadata.name, '-clientconfig') }}"
+            operator: Equals
+            value: true
+      generate:
+        generateExisting: false
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        name: tenant-isolation
+        namespace: "{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+        synchronize: true
+        data:
+          spec:
+            podSelector: {}
+            policyTypes:
+              - Ingress
+              - Egress
+            # Ingress is restricted: pods only accept traffic from this tenant's own
+            # namespace and from krateo-system.
+            ingress:
+              - from:
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: "{{ replace_all(request.object.metadata.name, '-clientconfig', '') }}"
+                  - namespaceSelector:
+                      matchLabels:
+                        kubernetes.io/metadata.name: krateo-system
+            # Egress is OPEN, not default-deny: `- {}` is an explicit allow-ALL-egress
+            # rule. Egress is listed in policyTypes only so this rule takes effect; to
+            # actually restrict egress, replace `- {}` with specific `to:` selectors.
+            egress:
+              - {}

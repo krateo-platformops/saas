@@ -1,0 +1,33 @@
+{{- /*
+Per export: the Kubernetes ServiceAccount the CronJob runs as, and the authn mapping
+that lets that ServiceAccount log in (authn's intra-service allowlist: no mapping, no
+login). authn issues the Krateo identity <mapping name> in group krateo:services. authn
+writes no RBAC; rbac.yaml grants this identity exactly what its export reads.
+*/}}
+{{- range .Values.exports }}
+{{- $id := include "export.identity" . }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $id }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: krateo-scheduled-export
+    krateo.io/export: {{ .name | quote }}
+---
+apiVersion: serviceaccount.authn.krateo.io/v1alpha1
+kind: ServiceAccount
+metadata:
+  name: {{ $id }}
+  namespace: {{ $.Values.authn.namespace }}
+  labels:
+    app.kubernetes.io/part-of: krateo-scheduled-export
+    krateo.io/export: {{ .name | quote }}
+spec:
+  serviceAccountRef:
+    name: {{ $id }}
+    namespace: {{ $.Release.Namespace }}
+  groups: ["krateo:services"]
+  displayName: {{ printf "Scheduled export %s" .name | quote }}
+{{- end }}

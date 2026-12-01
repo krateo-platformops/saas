@@ -1,0 +1,31 @@
+{{- /*
+Tenant reader role.
+
+An aggregating ClusterRole that starts empty and absorbs every ClusterRole labeled
+rbac.krateo.io/aggregate-to-<roleName>=true. A chart that manages resources in tenant
+namespaces (a blueprint, a service) declares read access to its own kinds as such a
+capability, so tenants can see what their compositions manage without any change here.
+
+Tenants never receive this role cluster-wide: tenant-reader-policies.yaml binds it with
+a namespaced RoleBinding in each tenant's own namespace only. The guard policy in the
+same file rejects any aggregated ClusterRole that is not read-only or that reaches
+Secrets.
+
+Rendered independently of aggregationRoles.roles, which are reference examples an
+assembly may replace; the binding policy depends on this role existing.
+*/}}
+{{- if .Values.tenantReader.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Values.aggregationRoles.namePrefix }}{{ .Values.tenantReader.roleName }}
+  labels:
+    krateo.io/aggregated-role: "true"
+  annotations:
+    krateo.io/title: Tenant reader
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        rbac.krateo.io/aggregate-to-{{ .Values.tenantReader.roleName }}: "true"
+rules: []
+{{- end }}

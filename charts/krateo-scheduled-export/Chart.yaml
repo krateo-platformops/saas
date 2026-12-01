@@ -1,0 +1,20 @@
+apiVersion: v2
+name: krateo-scheduled-export
+description: Scheduled exports - runs snowplow GET /export on a schedule as a dedicated service identity and uploads the file to an S3-compatible bucket, with a Kubernetes Event per run.
+type: application
+
+version: 0.1.0
+
+home: https://krateo.io
+icon: "https://raw.githubusercontent.com/krateoplatformops/krateo/main/docs/media/logo.svg"
+keywords:
+  - krateo
+  - saas
+  - export
+  - s3
+sources:
+  - https://github.com/krateo-platformops/saas
+annotations:
+  krateo.io/category: reporting
+  krateo.io/maturity: alpha
+  krateo.io/display-name: Krateo Scheduled Export

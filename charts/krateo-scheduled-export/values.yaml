@@ -1,0 +1,105 @@
+# Scheduled exports. One CronJob per entry of `exports`. Each run:
+#   1. logs in to authn as the export's own service identity: a projected ServiceAccount
+#      token (audience `authn.audience`) exchanged at POST /serviceaccount/login, allowed
+#      by an authn ServiceAccount mapping this chart renders. No user token is stored.
+#   2. calls snowplow GET /export with that identity, so the export holds exactly what
+#      that identity may see, no more (same RBAC lane as /call).
+#   3. fails, uploading nothing, on a non-200 status or `X-Export-Truncated: true`.
+#   4. uploads the file with a SigV4-signed PUT to an S3-compatible bucket.
+#   5. records a Kubernetes Event on the CronJob (reason ExportUploaded / ExportFailed).
+
+# @schema
+# description: authn, which turns each export's projected ServiceAccount token into a short-lived Krateo token
+# type: object
+# @schema
+authn:
+  # @schema
+  # description: authn base URL (in-cluster)
+  # type: string
+  # @schema
+  url: http://authn.krateo-system.svc.cluster.local:8082
+  # @schema
+  # description: Namespace where authn reads its ServiceAccount mappings (its operator namespace). The mappings are rendered here.
+  # type: string
+  # @schema
+  namespace: krateo-system
+  # @schema
+  # description: Audience authn requires on the projected ServiceAccount token
+  # type: string
+  # @schema
+  audience: authn
+
+# @schema
+# description: snowplow, which serves GET /export
+# type: object
+# @schema
+snowplow:
+  # @schema
+  # description: snowplow base URL (in-cluster)
+  # type: string
+  # @schema
+  url: http://snowplow.krateo-system.svc.cluster.local:8081
+
+# @schema
+# description: The S3-compatible bucket exports are uploaded to
+# type: object
+# @schema
+sink:
+  # @schema
+  # description: Name of an operator-created Secret in the release namespace with keys S3_ENDPOINT (e.g. https://fsn1.your-objectstorage.com), S3_REGION, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY. The chart never creates it.
+  # type: string
+  # @schema
+  secretName: scheduled-export-s3
+  # @schema
+  # description: Object key prefix; each upload is <prefix><export name>/<UTC timestamp>.<format>
+  # type: string
+  # @schema
+  prefix: exports/
+
+# @schema
+# description: Container images, pinned by digest (official images)
+# type: object
+# @schema
+images:
+  # @schema
+  # description: curl (login, export, SigV4 upload, Event)
+  # type: string
+  # @schema
+  curl: quay.io/curl/curl:8.11.1@sha256:2db4e6a8fd6a0e4d0db5828b2722cf6db15c3005178a4c65588b903e4784ba11
+  # @schema
+  # description: jq (extracts the access token from the authn login response)
+  # type: string
+  # @schema
+  jq: ghcr.io/jqlang/jq:1.8.1@sha256:4f34c6d23f4b1372ac789752cc955dc67c2ae177eb1b5860b75cdc5091ce6f91
+
+# @schema
+# description: Scheduled exports. Empty by default.
+# type: array
+# @schema
+exports: []
+# Example:
+# exports:
+#   - name: tag-compliance                # DNS-1123; also the service identity's name suffix
+#     schedule: "0 6 * * *"
+#     format: csv                          # csv | json | pdf
+#     target:                              # any /call-resolvable list: a RESTAction or a widget
+#       apiVersion: templates.krateo.io/v1
+#       resource: restactions
+#       name: tg-tag-compliance
+#       namespace: krateo-system
+#     path: .status.violations             # optional jq row selector
+#     columns:                             # optional: fields (in order) and their header labels
+#       - field: policy
+#         header: Policy
+#       - field: resourceName
+#         header: Resource
+#     title: Tag compliance                # pdf only
+#     read:                                # namespaced grants, one entry per namespace
+#       - rules:                           # namespace defaults to the target's
+#           - apiGroups: [templates.krateo.io]
+#             resources: [restactions]
+#             verbs: [get]
+#     clusterRead:                         # cluster-scoped reads the target resolves (optional)
+#       - apiGroups: [wgpolicyk8s.io]
+#         resources: [policyreports, clusterpolicyreports]
+#         verbs: [list]

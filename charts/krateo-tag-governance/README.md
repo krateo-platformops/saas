@@ -1,0 +1,102 @@
+# krateo-tag-governance
+
+Tag governance mechanism: author tag policies from the portal, list non-compliance,
+remediate or delegate. Kyverno only (never OPA).
+
+## What it renders
+
+1. **Tag-policy Form**: generates a Kyverno `ValidatingPolicy`
+   (`policies.kyverno.io/v1`) from form input. Each rule type becomes a CEL validation:
+   - `required-tags`: every listed tag key is present and non-empty;
+   - `allowed-values`: a tag key holds one of the listed values;
+   - `naming-pattern`: resource names match a regex.
+
+   `action: Audit | Enforce` maps to `validationActions: [Audit] | [Deny]`, with
+   background evaluation on.
+   - **Governed kinds:** the form offers the kinds in `governance.kinds`, each with
+     its API group, version and plural. A ValidatingPolicy resource rule needs all
+     three, so a free-text Kind is not enough.
+   - **Kyverno must be able to read every governed kind.** Kyverno reports only on
+     kinds its reports-controller can read. It is bound to the built-in `view`
+     ClusterRole (deployments, pods, namespaces, statefulsets, ...), so the defaults
+     work. A kind outside `view` (for example `podtemplates` or a custom resource)
+     needs a grant in the **Kyverno install**:
+     `reportsController.rbac.clusterRole.extraResources` in
+     `policies/kyverno/kyverno-values.yaml`. Following the platform rule, this chart
+     never ships grants for Kyverno's controllers. Without the grant the policy stays
+     `ready: false` ("missing permissions") and reports nothing. Check with
+     `kubectl auth can-i list <resource> --as=system:serviceaccount:kyverno:kyverno-reports-controller -A`.
+   - **Remediation targets must be governed kinds.** Every entry in
+     `governance.remediation.targets` must also be in `governance.kinds`, or the
+     render fails: an ungoverned kind can never have a violation to remediate.
+   - **No expression injection:** user input reaches CEL only through jq `tojson`, as
+     a quoted string or list literal. A quote in a tag or pattern cannot break or
+     extend the expression.
+   - **Kyverno version:** requires Kyverno 1.19 or later (chart 3.9.2, see
+     `policies/kyverno`). The legacy `kyverno.io/v1` ClusterPolicy is deprecated
+     there.
+2. **Compliance RESTAction + Table** — flattens failed results from Kyverno
+   `PolicyReports` / `ClusterPolicyReports` (tag policies selected by name prefix) into a
+   non-compliance list.
+3. **Remediation Forms (act)** — merge-patch the tags (labels) of a non-compliant
+   resource picked from the compliance list. One Form is rendered per entry of
+   `governance.remediation.targets` (named
+   `<release>-tag-remediation-form-<resource>`), because a snowplow Form can only
+   act on one `(apiVersion, resource)` pair — see the resolution rules below.
+4. **Delegation Form (delegate + notify)** — emits a Kubernetes Event
+   (`reason: TagRemediationDelegated`) against the resource; the alerting pipeline /
+   Autopilot picks it up for in-portal + email notification.
+
+## Tier split
+
+This chart ships only the mechanism (form → policy CRs, reports view, remediation
+actions). Concrete tag-policy contents — the mandatory tag keys, allowed values, and
+naming rules — are assembly configuration authored through the form.
+
+## snowplow ref-resolution rules (verified)
+
+The form/ref layout follows rules verified in the snowplow and frontend codebases:
+
+1. **First id match wins.** A rest action's `resourceRefId` is resolved against
+   `status.resourcesRefs` with `Array.find` (frontend `src/utils/utils.ts`,
+   `getResourceRef`). Iterating many targets under one shared ref id is
+   non-deterministic from the author's point of view — every form here binds
+   exactly one ref per id.
+2. **The payload drives `name`/`namespace` at submit.** For actions with a form
+   payload, the frontend rewrites the `/call` URL's `name` and `namespace` query
+   params from `payload.metadata.name` / `payload.metadata.namespace` (frontend
+   `src/hooks/useHandleActions.ts`, `updateNameNamespace`). `resource` and
+   `apiVersion` always come from the resolved ref — hence one remediation Form
+   per `(apiVersion, resource)` pair.
+3. **`/call` routes cluster-scoped writes since snowplow #156** (closed
+   2026-08-27): with the `namespace` query param omitted, snowplow resolves the
+   resource's scope and builds the cluster path. The tag-policy form relies on
+   this to POST its `ValidatingPolicy`. The remediation forms still target
+   **namespaced** kinds only, by this chart's design: cluster-scoped violations
+   stay visible in the compliance table and can be delegated (Events are
+   namespaced, so a cluster-scoped target gets its Event in `default`, matching
+   core/v1 Event validation).
+4. **Plurals are explicit configuration, never inferred.** snowplow resolves the
+   Kind *from* the plural resource (`resourcesrefs/resolve.go`, `cache.KindForGVR`);
+   a naive `lowercase+s` inference breaks irregular plurals (`Ingress` →
+   `ingresses`, `NetworkPolicy` → `networkpolicies`). Each
+   `governance.remediation.targets` entry declares its `resource` plural.
+
+### Report format
+
+Kyverno writes **one report per resource**, with the resource identity in the
+report's `scope`, and its results omit `resources`. The compliance filter reads
+the result's `resources` when present and otherwise falls back to the report's
+`scope`, so both report shapes work. Reading `resources` alone produced rows with
+an empty kind/name, which also left every remediation form's target list empty.
+
+The same holds on Kyverno 1.19 for ValidatingPolicy results. They are still
+`wgpolicyk8s.io` PolicyReports by default, identity in `scope`, and they carry no
+`rule`. `tests/test_compliance_filter.py` checks the filter against reports recorded
+from Kyverno v1.13.4 (ClusterPolicy) and v1.19.2 (ValidatingPolicy).
+
+## Requirements
+
+- Kyverno 1.19 or later (chart 3.9.2, installed with `policies/kyverno/kyverno-values.yaml`), which serves `policies.kyverno.io/v1` ValidatingPolicy and writes `wgpolicyk8s.io/v1alpha2` PolicyReports.
+- A frontend with frontend#528 (1.8.14 or later). Older versions send `namespace=undefined` on the cluster-scoped ValidatingPolicy POST, and it 404s.
+- The snowplow authn/authz chain: all reads/writes go through the caller's RBAC.

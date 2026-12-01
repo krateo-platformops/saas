@@ -1,0 +1,166 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "additionalProperties": true,
+      "description": "global properties section - injected by the Composition Dynamic Controller when installed via composition",
+      "title": "global",
+      "type": "object"
+    },
+    "governance": {
+      "additionalProperties": false,
+      "description": "Tag governance mechanism settings",
+      "properties": {
+        "kinds": {
+          "description": "Kinds a tag policy can govern. The policy form offers exactly these. Each becomes a ValidatingPolicy matchConstraints resourceRule, which needs the API group, version and plural resource, so a free-text Kind is not enough. The plural `resource` is explicit, never inferred from the Kind.",
+          "title": "kinds",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "apiVersion",
+              "kind",
+              "resource"
+            ],
+            "properties": {
+              "apiVersion": {
+                "type": "string",
+                "description": "group/version, or the bare version for the core group"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "resource": {
+                "type": "string",
+                "description": "plural resource name"
+              }
+            }
+          },
+          "default": [
+            {
+              "apiVersion": "v1",
+              "kind": "Namespace",
+              "resource": "namespaces"
+            },
+            {
+              "apiVersion": "apps/v1",
+              "kind": "Deployment",
+              "resource": "deployments"
+            }
+          ]
+        },
+        "policyNamePrefix": {
+          "default": "tag-policy-",
+          "description": "Prefix for generated Kyverno ValidatingPolicy names; also used to select tag policies in the compliance view",
+          "title": "policyNamePrefix",
+          "type": "string"
+        },
+        "remediation": {
+          "additionalProperties": false,
+          "description": "Remediation form settings",
+          "properties": {
+            "targets": {
+              "description": "Namespaced resource types remediable from the portal. One remediation Form is rendered per entry (a snowplow Form can only act on one apiVersion/resource pair). The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. Cluster-scoped kinds cannot be listed here because snowplow's /call only routes namespaced writes - delegate those violations instead.",
+              "items": {
+                "anyOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "apiVersion": {
+                        "default": "apps/v1",
+                        "title": "apiVersion",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "default": "Deployment",
+                        "title": "kind",
+                        "type": "string"
+                      },
+                      "resource": {
+                        "default": "deployments",
+                        "title": "resource",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "apiVersion",
+                      "kind",
+                      "resource"
+                    ],
+                    "type": "object"
+                  }
+                ]
+              },
+              "title": "targets",
+              "type": "array"
+            }
+          },
+          "title": "remediation",
+          "type": "object"
+        },
+        "reportPageSize": {
+          "default": 10,
+          "description": "Page size for the non-compliance table",
+          "title": "reportPageSize",
+          "type": "integer"
+        }
+      },
+      "title": "governance",
+      "type": "object"
+    },
+    "notifications": {
+      "additionalProperties": false,
+      "description": "Delegation / notification settings",
+      "properties": {
+        "eventReason": {
+          "default": "TagRemediationDelegated",
+          "description": "Reason set on the Kubernetes Event emitted when remediation is delegated (pickable by the alerting pipeline / Autopilot)",
+          "title": "eventReason",
+          "type": "string"
+        },
+        "alert": {
+          "type": "object",
+          "additionalProperties": false,
+          "title": "alert",
+          "description": "Platform alert on every delegation, through the existing alert pipeline. The delegation Event reaches ClickHouse via the collector's k8s events watch; this Alert counts those rows.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": true,
+              "title": "enabled",
+              "description": "Ship the delegation Alert"
+            },
+            "namespace": {
+              "type": "string",
+              "default": "krateo-system",
+              "title": "namespace",
+              "description": "Namespace the Alert lives in. The alert provider reads Alerts only from its own namespace (krateo-system), so this is NOT the release namespace."
+            },
+            "interval": {
+              "type": "string",
+              "default": "5m",
+              "enum": [
+                "1m",
+                "5m",
+                "15m",
+                "30m",
+                "1h",
+                "6h",
+                "12h",
+                "1d"
+              ],
+              "title": "interval",
+              "description": "Evaluation window"
+            }
+          }
+        }
+      },
+      "title": "notifications",
+      "type": "object"
+    }
+  },
+  "type": "object"
+}

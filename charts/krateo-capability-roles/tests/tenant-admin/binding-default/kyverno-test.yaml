@@ -1,0 +1,18 @@
+# `kyverno test` case for the tenant role policies, run against the policies as the chart
+# renders them (policies.yaml is written into each case by ../../test_tenant_admin.sh).
+# No roles ConfigMap exists, so the tenant gets the default role.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-admin-binding-default
+policies:
+  - policies.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: tenant-admin-binding
+    isGeneratingPolicy: true
+    kind: Namespace
+    resources: [tenant-acme]
+    generatedResource: generated-acme.yaml
+    result: pass

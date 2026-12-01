@@ -1,0 +1,93 @@
+# Default values for krateo-tag-governance.
+#
+# This chart ships the *mechanism* only (tier-a):
+#   - snowplow Form that generates Kyverno ValidatingPolicy CRs (audit | enforce)
+#   - non-compliance list from Kyverno PolicyReports / ClusterPolicyReports
+#   - remediation Form (patch tags on the offending resource)
+#   - delegation Form (notify via a Kubernetes Event)
+#
+# Concrete tag-policy contents (mandatory tag keys, allowed values, naming rules)
+# are configuration authored through the form by the consuming assembly.
+
+# @schema
+# description: Tag governance mechanism settings
+# type: object
+# @schema
+governance:
+  # @schema
+  # description: Prefix for generated Kyverno ValidatingPolicy names; also used to select tag policies in the compliance view
+  # type: string
+  # @schema
+  policyNamePrefix: tag-policy-
+  # @schema
+  # description: Kinds a tag policy can govern. The policy form offers exactly these. Each becomes a ValidatingPolicy matchConstraints resourceRule, which needs the API group, version and plural resource, so a free-text Kind is not enough. The plural `resource` is explicit, never inferred from the Kind.
+  # type: array
+  # @schema
+  kinds:
+    - apiVersion: v1
+      kind: Namespace
+      resource: namespaces
+    - apiVersion: apps/v1
+      kind: Deployment
+      resource: deployments
+  # @schema
+  # description: Page size for the non-compliance table
+  # type: integer
+  # default: 10
+  # @schema
+  reportPageSize: 10
+  # @schema
+  # description: Remediation form settings
+  # type: object
+  # @schema
+  remediation:
+    # @schema
+    # description: Namespaced resource types remediable from the portal. One remediation Form is rendered per entry (a snowplow Form can only act on one apiVersion/resource pair). The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. Cluster-scoped kinds cannot be listed here because snowplow's /call only routes namespaced writes - delegate those violations instead.
+    # type: array
+    # @schema
+    targets:
+      - apiVersion: apps/v1
+        kind: Deployment
+        resource: deployments
+    # Additional examples (note the irregular plurals - always set `resource` explicitly):
+    #   - apiVersion: networking.k8s.io/v1
+    #     kind: Ingress
+    #     resource: ingresses
+    #   - apiVersion: networking.k8s.io/v1
+    #     kind: NetworkPolicy
+    #     resource: networkpolicies
+    #   - apiVersion: v1
+    #     kind: Pod
+    #     resource: pods
+
+# @schema
+# description: Delegation / notification settings
+# type: object
+# @schema
+notifications:
+  # @schema
+  # description: Reason set on the Kubernetes Event emitted when remediation is delegated (pickable by the alerting pipeline / Autopilot)
+  # type: string
+  # @schema
+  eventReason: TagRemediationDelegated
+  # @schema
+  # description: Platform alert on every delegation, through the existing alert pipeline. The delegation Event reaches ClickHouse via the collector's k8s events watch; this Alert counts those rows.
+  # type: object
+  # @schema
+  alert:
+    # @schema
+    # description: Ship the delegation Alert
+    # type: boolean
+    # @schema
+    enabled: true
+    # @schema
+    # description: Namespace the Alert lives in. The alert provider reads Alerts only from its own namespace (krateo-system), so this is NOT the release namespace.
+    # type: string
+    # @schema
+    namespace: krateo-system
+    # @schema
+    # description: Evaluation window
+    # type: string
+    # enum: [1m, 5m, 15m, 30m, 1h, 6h, 12h, 1d]
+    # @schema
+    interval: 5m

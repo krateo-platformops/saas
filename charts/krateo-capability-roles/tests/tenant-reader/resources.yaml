@@ -1,0 +1,101 @@
+# ClusterRoles for the guard. Every one but `unlabeled-secrets` aggregates into the
+# tenant reader role, so the guard must judge it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: ok-read-only
+  labels: {rbac.krateo.io/aggregate-to-tenant-reader: "true"}
+rules:
+  - apiGroups: [""]
+    resources: [services, configmaps]
+    verbs: [get, list, watch]
+  - apiGroups: [gateway.networking.k8s.io]
+    resources: [gateways, httproutes]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bad-secrets
+  labels: {rbac.krateo.io/aggregate-to-tenant-reader: "true"}
+rules:
+  - apiGroups: [""]
+    resources: [services, secrets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bad-wildcard-resource
+  labels: {rbac.krateo.io/aggregate-to-tenant-reader: "true"}
+rules:
+  - apiGroups: [""]
+    resources: ["*"]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bad-wildcard-group
+  labels: {rbac.krateo.io/aggregate-to-tenant-reader: "true"}
+rules:
+  - apiGroups: ["*"]
+    resources: [services]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bad-write-verb
+  labels: {rbac.krateo.io/aggregate-to-tenant-reader: "true"}
+rules:
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bad-nonresource
+  labels: {rbac.krateo.io/aggregate-to-tenant-reader: "true"}
+rules:
+  - nonResourceURLs: [/metrics]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: bad-nested-aggregation
+  labels: {rbac.krateo.io/aggregate-to-tenant-reader: "true"}
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels: {anything: "true"}
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: unlabeled-secrets
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+---
+# Namespaces for the binding policy.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-acme
+  labels: {krateo.io/tenant: "true", krateo.io/tenant-user: acme}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-nouser
+  labels: {krateo.io/tenant: "true"}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+  labels: {krateo.io/tenant-user: acme}

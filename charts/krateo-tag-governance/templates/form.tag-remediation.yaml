@@ -1,0 +1,106 @@
+{{- /*
+Remediation forms (act): merge-patch the offending resource's tags (labels).
+
+One Form is rendered per entry of .Values.governance.remediation.targets, because a
+single Form can only ever act on ONE (apiVersion, resource) pair. Verified against
+the snowplow + frontend codebases:
+
+  - The submit action resolves its resourceRefId against status.resourcesRefs with a
+    first-match-wins rule (frontend src/utils/utils.ts getResourceRef -> Array.find).
+    Iterating N heterogeneous targets under one shared ref id therefore submits
+    whatever target happens to be first - non-deterministic from the author's view.
+  - At submit time the frontend REWRITES the /call URL's `name` and `namespace`
+    query params from payload.metadata.name / payload.metadata.namespace (frontend
+    src/hooks/useHandleActions.ts updateNameNamespace), while `resource` and
+    `apiVersion` always come from the resolved ref. So the selected target's
+    name/namespace flow through the payload override below, and the ref only needs
+    to pin apiVersion/resource/verb - which are constant per form.
+  - snowplow's /call handler requires a non-empty namespace and always builds a
+    namespaced apiserver path (internal/handlers/util/nsn.go,
+    internal/handlers/call.go buildURIPath), so only NAMESPACED resources are
+    remediable here; cluster-scoped violations stay visible in the compliance table
+    and can be delegated (the delegation form posts namespaced Events).
+
+The single ref below is deterministic: the iterator yields an ARRAY of at most one element
+(snowplow requires an array: with no violations it is [], never an empty stream; the
+first matching violation, only used for the resolve-time RBAC precheck and path
+skeleton - the submitted name/namespace always come from the selected target).
+The plural `resource` is explicit configuration - never inferred from the Kind.
+*/}}
+{{- /* A remediation target must be a governed kind: only governed kinds can have
+violations, so a target outside governance.kinds yields a form that can never offer
+anything. Fail the render instead of shipping it. */}}
+{{- range $t := .Values.governance.remediation.targets }}
+{{- $governed := false }}
+{{- range $.Values.governance.kinds }}
+{{- if and (eq .apiVersion $t.apiVersion) (eq .kind $t.kind) (eq .resource $t.resource) }}{{ $governed = true }}{{ end }}
+{{- end }}
+{{- if not $governed }}
+{{- fail (printf "governance.remediation.targets: %s %s (%s) is not in governance.kinds; only governed kinds can have violations to remediate" $t.apiVersion $t.kind $t.resource) }}
+{{- end }}
+{{- end }}
+{{- range .Values.governance.remediation.targets }}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: {{ $.Release.Name }}-tag-remediation-form-{{ .resource }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  widgetData:
+    schema:
+      type: object
+      required:
+        - target
+        - tagKey
+        - tagValue
+      properties:
+        target:
+          type: string
+          description: Non-compliant {{ .kind }} to remediate (namespace/Kind/name)
+          enum: []
+        tagKey:
+          type: string
+          description: Tag key to set
+        tagValue:
+          type: string
+          description: Tag value to set
+    submitActionId: remediate-tags
+    actions:
+      rest:
+        - id: remediate-tags
+          resourceRefId: resource-to-patch
+          type: rest
+          successMessage: '${ "Tags remediated on " + .response.metadata.name }'
+          payloadToOverride:
+          - name: metadata.name
+            value: ${ .json.target | split("/") | .[2] }
+          - name: metadata.namespace
+            value: ${ .json.target | split("/") | .[0] }
+          - name: metadata.labels
+            value: '${ { (.json.tagKey): .json.tagValue } }'
+          headers:
+          - "Content-Type: application/merge-patch+json"
+  widgetDataTemplate:
+    - forPath: schema.properties.target.enum
+      expression: >-
+        ${ [ (.violations // [])[]
+             | select(.resourceKind == "{{ .kind }}" and .resourceNamespace != "")
+             | (.resourceNamespace + "/" + .resourceKind + "/" + .resourceName) ] | unique }
+  resourcesRefsTemplate:
+    - iterator: >-
+        ${ [ (.violations // [])[]
+             | select(.resourceKind == "{{ .kind }}" and .resourceNamespace != "") ] | .[:1] }
+      template:
+        id: resource-to-patch
+        apiVersion: {{ .apiVersion }}
+        namespace: ${ .resourceNamespace }
+        resource: {{ .resource }}
+        name: ${ .resourceName }
+        verb: PATCH
+  apiRef:
+    name: {{ $.Release.Name }}-tag-compliance
+    namespace: {{ $.Release.Namespace }}
+{{- end }}

@@ -1,0 +1,22 @@
+apiVersion: v2
+name: krateo-capability-roles
+description: Capability catalog + role model mechanism - renders per-capability annotated, aggregation-labeled ClusterRoles, predefined aggregating roles, and the snowplow role composer (RESTAction + Forms). CRD-free, native RBAC only.
+type: application
+
+version: 0.1.0
+
+home: https://krateo.io
+icon: "https://raw.githubusercontent.com/krateoplatformops/krateo/main/docs/media/logo.svg"
+keywords:
+  - krateo
+  - saas
+  - rbac
+  - capability
+  - roles
+sources:
+  - https://github.com/krateo-platformops/saas
+annotations:
+  krateo.io/category: security
+  krateo.io/maturity: alpha
+  krateo.io/display-name: Krateo Capability Roles
+  krateoSupportedVersion: "2.7.0"

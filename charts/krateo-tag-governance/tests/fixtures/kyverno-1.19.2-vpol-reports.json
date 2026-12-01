@@ -1,0 +1,89 @@
+{
+  "policyReports": {
+    "apiVersion": "v1",
+    "kind": "List",
+    "items": [
+      {
+        "apiVersion": "wgpolicyk8s.io/v1alpha2",
+        "kind": "PolicyReport",
+        "metadata": {
+          "name": "10cf7a7c-473b-43c2-bc66-ee9484ccfa86",
+          "namespace": "team-a"
+        },
+        "scope": {
+          "apiVersion": "apps/v1",
+          "kind": "Deployment",
+          "name": "good",
+          "namespace": "team-a",
+          "uid": "10cf7a7c-473b-43c2-bc66-ee9484ccfa86"
+        },
+        "results": [
+          {
+            "message": "success",
+            "policy": "tag-policy-req",
+            "properties": {
+              "process": "background scan"
+            },
+            "result": "pass",
+            "scored": true,
+            "source": "KyvernoValidatingPolicy"
+          },
+          {
+            "message": "success",
+            "policy": "tag-policy-vals",
+            "properties": {
+              "process": "background scan"
+            },
+            "result": "pass",
+            "scored": true,
+            "source": "KyvernoValidatingPolicy"
+          }
+        ]
+      },
+      {
+        "apiVersion": "wgpolicyk8s.io/v1alpha2",
+        "kind": "PolicyReport",
+        "metadata": {
+          "name": "927c1ca2-35d4-4785-9ffb-733990ed2399",
+          "namespace": "team-a"
+        },
+        "scope": {
+          "apiVersion": "apps/v1",
+          "kind": "Deployment",
+          "name": "bad",
+          "namespace": "team-a",
+          "uid": "927c1ca2-35d4-4785-9ffb-733990ed2399"
+        },
+        "results": [
+          {
+            "message": "Required tags are missing.",
+            "policy": "tag-policy-req",
+            "properties": {
+              "cel.validationIndex": "0",
+              "process": "background scan"
+            },
+            "result": "fail",
+            "scored": true,
+            "source": "KyvernoValidatingPolicy"
+          },
+          {
+            "message": "Tag value is not allowed.",
+            "policy": "tag-policy-vals",
+            "properties": {
+              "cel.validationIndex": "0",
+              "process": "background scan"
+            },
+            "result": "fail",
+            "scored": true,
+            "source": "KyvernoValidatingPolicy"
+          }
+        ]
+      }
+    ]
+  },
+  "clusterPolicyReports": {
+    "apiVersion": "v1",
+    "kind": "List",
+    "items": []
+  }
+}

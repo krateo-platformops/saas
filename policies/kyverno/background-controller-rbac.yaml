@@ -1,0 +1,102 @@
+# ClusterRole: extra permissions for the Kyverno background controller
+#
+# Kyverno's background controller runs as its own ServiceAccount and, out of the box,
+# has NO rights to create the objects the tenant-namespace-on-login policy generates
+# (Namespaces, ResourceQuotas, Roles, RoleBindings, NetworkPolicies). Without these
+# grants the generate rules silently fail on the background / synchronize path.
+#
+# The aggregation labels make Kyverno fold this ClusterRole into the background
+# controller's aggregated ClusterRole automatically — no separate binding is required.
+# Kyverno's aggregationRule selector matches the full triple
+# (app.kubernetes.io/component=background-controller AND .../instance=kyverno AND
+# .../part-of=kyverno); the `component` label alone is NOT selected (verified live on
+# Kyverno v1.18.x — its selector ANDs all three). All three are therefore set below.
+#
+# Note: this is embedded as step create-kyverno-background-controller-rbac in
+# krateo-saas-installer's krateo-installer.yaml. This file is documentation / reference.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:tenant-isolation:background-controller
+  labels:
+    app.kubernetes.io/component: background-controller
+    app.kubernetes.io/instance: kyverno
+    app.kubernetes.io/part-of: kyverno
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - namespaces
+      - resourcequotas
+    verbs:
+      - create
+      - update
+      - get
+      - list
+      - watch
+      - delete
+      - patch
+  # The generate rules are triggered by, and synchronize: true against, the
+  # <user>-clientconfig Secret. On the background/synchronize reconcile path the
+  # controller re-fetches (lists) that trigger Secret; without get/list/watch on
+  # secrets every rule fails with "failed to fetch trigger resource: secrets is
+  # forbidden" and NOTHING is generated (verified live on krateo-policy). read-only
+  # is sufficient — the controller never mutates the trigger.
+  - apiGroups:
+      - ""
+    resources:
+      - secrets
+    verbs:
+      - get
+      - list
+      - watch
+  - apiGroups:
+      - rbac.authorization.k8s.io
+    resources:
+      - roles
+      - rolebindings
+    verbs:
+      - create
+      - update
+      - get
+      - list
+      - watch
+      - delete
+      - patch
+  - apiGroups:
+      - networking.k8s.io
+    resources:
+      - networkpolicies
+    verbs:
+      - create
+      - update
+      - get
+      - list
+      - watch
+      - delete
+      - patch
+  # Kubernetes RBAC escalation-prevention: to CREATE the tenant Role (which grants
+  # composition.krateo.io/* and templates.krateo.io/*), the background controller SA must
+  # itself hold at least those verbs on those groups. Without this, generating the
+  # namespace/quota/netpol succeeds but the Role/RoleBinding fail with
+  # "attempting to grant RBAC permissions not currently held" (verified live).
+  - apiGroups:
+      - composition.krateo.io
+    resources:
+      - "*"
+    verbs:
+      - create
+      - get
+      - list
+      - watch
+      - delete
+      - update
+      - patch
+  - apiGroups:
+      - templates.krateo.io
+    resources:
+      - "*"
+    verbs:
+      - get
+      - list
+      - watch

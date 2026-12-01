@@ -1,0 +1,223 @@
+# Default values for krateo-capability-roles.
+#
+# This chart ships the *mechanism* only (tier-a):
+#   - per-capability annotated + aggregation-labeled ClusterRoles
+#   - predefined aggregating ClusterRoles (aggregationRule)
+#   - snowplow capability catalog (RESTAction + Table) and role composer (Forms)
+#
+# Actual capability entries and role bundles are configuration supplied by the
+# consuming assembly (service charts set `capabilities`, the assembly overrides
+# `aggregationRoles.roles`). The defaults below are reference examples only.
+
+# @schema
+# description: Capability entries to render as annotated, aggregation-labeled ClusterRoles. Empty by default - service charts provide their own entries.
+# type: array
+# @schema
+capabilities: []
+# Reference example (mechanism documentation only - do NOT ship contents here):
+# capabilities:
+#   - id: example-logs-read            # RFC-1123 id, becomes the ClusterRole name suffix
+#     title: Read workload logs        # human-readable label shown in the composer
+#     enforcement: rbac                # rbac | abac | acr | cross-org (layer tag)
+#     requiresAcr: ""                  # optional ACR/LoA value for step-up guarded actions
+#     aggregateTo:                     # predefined roles this capability auto-joins
+#       - operator
+#       - read-only
+#     rules:                           # native RBAC PolicyRules for this capability
+#       - apiGroups: [""]
+#         resources: ["pods/log"]
+#         verbs: ["get", "list"]
+
+# @schema
+# description: Naming and labeling knobs for the rendered capability ClusterRoles
+# type: object
+# @schema
+capabilityRoles:
+  # @schema
+  # description: Prefix for capability ClusterRole names
+  # type: string
+  # @schema
+  namePrefix: krateo-capability-
+
+# @schema
+# description: Predefined aggregating ClusterRoles (aggregationRule mechanism). Role names/titles here are overridable reference examples - the concrete bundles are assembly configuration.
+# type: object
+# @schema
+aggregationRoles:
+  # @schema
+  # description: Render the predefined aggregating ClusterRoles
+  # type: boolean
+  # default: true
+  # @schema
+  enabled: true
+  # @schema
+  # description: Prefix for aggregating ClusterRole names
+  # type: string
+  # @schema
+  namePrefix: krateo-role-
+  # @schema
+  # description: Aggregating roles to render. Capabilities join a role via the rbac.krateo.io/aggregate-to-<name> label.
+  # type: array
+  # @schema
+  roles:
+    - name: org-admin
+      title: Organization Admin
+    - name: tenant-admin
+      title: Tenant Admin
+    - name: operator
+      title: Operator
+    - name: read-only
+      title: Read-only
+    - name: auditor
+      title: Auditor
+
+# @schema
+# description: snowplow capability catalog + role composer widgets
+# type: object
+# @schema
+composer:
+  # @schema
+  # description: Render the snowplow RESTAction/Table/Form widgets
+  # type: boolean
+  # default: true
+  # @schema
+  enabled: true
+  # @schema
+  # description: Admin page for the composer, listed in the sidebar (portal sidebar-nav annotations). Visible only to identities that can read Flexes in the release namespace.
+  # type: object
+  # @schema
+  page:
+    # @schema
+    # description: Render the admin page (PageHeader + Flex) for the composer widgets
+    # type: boolean
+    # default: true
+    # @schema
+    enabled: true
+    # @schema
+    # description: Portal route of the page (krateo.io/nav-path)
+    # type: string
+    # @schema
+    navPath: /settings/capabilities
+    # @schema
+    # description: Sidebar label and page title (krateo.io/nav-label)
+    # type: string
+    # @schema
+    navLabel: Capabilities & roles
+    # @schema
+    # description: Sidebar group (krateo.io/nav-group)
+    # type: string
+    # @schema
+    navGroup: Administration
+    # @schema
+    # description: Sidebar order (krateo.io/nav-order); Administration holds Settings at 31 and Clusters at 32
+    # type: integer
+    # @schema
+    navOrder: 33
+    # @schema
+    # description: Font Awesome icon (krateo.io/nav-icon)
+    # type: string
+    # @schema
+    navIcon: fa-user-shield
+
+# @schema
+# description: Tenant read access to the resources a tenant's compositions manage. Renders the aggregating ClusterRole <aggregationRoles.namePrefix><roleName>, a Kyverno GeneratingPolicy that binds it with a namespaced RoleBinding in every tenant namespace, and a Kyverno ValidatingPolicy that keeps it read-only and Secret-free (policies.kyverno.io/v1). Requires Kyverno 3.9.2 (v1.19) installed with policies/kyverno/kyverno-values.yaml (the controller permissions these policies need).
+# type: object
+# @schema
+tenantReader:
+  # @schema
+  # description: Render the tenant reader role, its binding policy and its guard policy
+  # type: boolean
+  # default: true
+  # @schema
+  enabled: true
+  # @schema
+  # description: Aggregation name of the tenant reader role. Charts grant tenants read access to the kinds they manage by labeling a capability ClusterRole rbac.krateo.io/aggregate-to-<roleName>=true (or listing <roleName> in a capability's aggregateTo).
+  # type: string
+  # default: tenant-reader
+  # @schema
+  roleName: tenant-reader
+  # @schema
+  # description: Name of the RoleBinding generated in each tenant namespace. Changing it on a live install is not covered by the tests; reinstall the chart instead, which only recreates these RoleBindings.
+  # type: string
+  # default: krateo-tenant-reader
+  # @schema
+  bindingName: krateo-tenant-reader
+  # @schema
+  # description: Prefix of the two Kyverno ClusterPolicies (<prefix>binding and <prefix>guard)
+  # type: string
+  # default: krateo-tenant-reader-
+  # @schema
+  policyNamePrefix: krateo-tenant-reader-
+  # @schema
+  # description: Namespace label that marks a tenant namespace (value "true"), as set by the tenant onboarding policy
+  # type: string
+  # default: krateo.io/tenant
+  # @schema
+  tenantNamespaceLabel: krateo.io/tenant
+  # @schema
+  # description: Namespace label that carries the tenant's user name; the RoleBinding subject is User:<value>. Namespaces without it get no binding.
+  # type: string
+  # default: krateo.io/tenant-user
+  # @schema
+  tenantUserLabel: krateo.io/tenant-user
+
+# @schema
+# description: The tenant's role in their own namespace. Renders three Kyverno policies (policies.kyverno.io/v1). A GeneratingPolicy binds each tenant user, in their own namespace, to <aggregationRoles.namePrefix><defaultRole>, or to the role an admin lists for them in the ConfigMap <rolesConfigMap.namespace>/<rolesConfigMap.name> (data `<user>: <role>`). A ValidatingPolicy keeps that ConfigMap's entries to the catalog's roles, and a MutatingPolicy re-evaluates every tenant namespace when it changes. Kyverno's background controller needs `bind` on each role it may bind (policies/kyverno/kyverno-values.yaml).
+# type: object
+# @schema
+tenantAdmin:
+  # @schema
+  # description: Render the tenant role binding, its ConfigMap guard and its resync policy
+  # type: boolean
+  # default: true
+  # @schema
+  enabled: true
+  # @schema
+  # description: Role a tenant user gets in their own namespace when the ConfigMap lists no other. One of aggregationRoles.roles[].name.
+  # type: string
+  # default: tenant-admin
+  # @schema
+  defaultRole: tenant-admin
+  # @schema
+  # description: Prefix of the RoleBinding generated in each tenant namespace; the role name follows it (krateo-tenant-admin, krateo-tenant-auditor, ...). One name per role, because a RoleBinding's roleRef cannot change.
+  # type: string
+  # default: krateo-tenant-
+  # @schema
+  bindingNamePrefix: krateo-tenant-
+  # @schema
+  # description: The ConfigMap where an admin lists another role for a tenant user (data `<user>: <role>`). Tenants cannot write it.
+  # type: object
+  # @schema
+  rolesConfigMap:
+    # @schema
+    # description: Namespace of the roles ConfigMap
+    # type: string
+    # default: krateo-system
+    # @schema
+    namespace: krateo-system
+    # @schema
+    # description: Name of the roles ConfigMap
+    # type: string
+    # default: tenant-roles
+    # @schema
+    name: tenant-roles
+  # @schema
+  # description: Which tenant identities are machines. They get no tenant role binding.
+  # type: object
+  # @schema
+  machineIdentities:
+    # @schema
+    # description: Values of authn's annotation authn.krateo.io/strategy on <user>-clientconfig that mean a machine. Empty turns the check off, and every tenant user is bound.
+    # type: array
+    # items:
+    #   type: string
+    # @schema
+    strategies:
+      - serviceaccount
+      - self
+    # @schema
+    # description: Namespace of the <user>-clientconfig Secrets
+    # type: string
+    # default: krateo-system
+    # @schema
+    clientConfigNamespace: krateo-system

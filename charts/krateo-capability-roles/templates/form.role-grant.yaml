@@ -1,0 +1,112 @@
+{{- if .Values.composer.enabled }}
+{{- /*
+Role grant: binds a subject to any grantable role (predefined aggregating role,
+custom composed role, or a single capability ClusterRole) in a target namespace
+by emitting a native RoleBinding.
+
+A SINGLE static resource ref is enough (and deterministic). Verified against the
+snowplow + frontend codebases:
+  - the submit action picks the first status.resourcesRefs entry whose id matches
+    resourceRefId (frontend src/utils/utils.ts getResourceRef -> Array.find), so
+    the previous one-ref-per-namespace iteration under a shared id only ever used
+    the first namespace anyway;
+  - at submit time the frontend rewrites the /call URL's `name`/`namespace` query
+    params from payload.metadata (frontend src/hooks/useHandleActions.ts
+    updateNameNamespace), so the RoleBinding lands in the namespace the user
+    selected in the form. The ref's namespace is only the resolve-time
+    RBAC-precheck/path placeholder.
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: {{ .Release.Name }}-role-grant
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  widgetData:
+    schema:
+      type: object
+      required:
+        - name
+        - namespace
+        - role
+        - subjectKind
+        - subjectName
+      properties:
+        name:
+          type: string
+          description: RoleBinding name
+        namespace:
+          type: string
+          description: Target namespace for the grant
+          enum: []
+        role:
+          type: string
+          description: Role (or single capability) to grant
+          enum: []
+        subjectKind:
+          type: string
+          description: Subject kind
+          enum:
+            - User
+            - Group
+            - ServiceAccount
+        subjectName:
+          type: string
+          description: Subject name
+    submitActionId: create-role-grant
+    actions:
+      rest:
+        - id: create-role-grant
+          resourceRefId: rolebinding-to-post
+          type: rest
+          successMessage: '${ "Granted " + .response.roleRef.name + " in namespace " + .response.metadata.namespace }'
+          payloadToOverride:
+          - name: metadata
+            value: >
+              ${
+                {
+                  name: .json.name,
+                  namespace: .json.namespace,
+                  labels: { "krateo.io/capability-grant": "true" }
+                }
+              }
+          - name: roleRef
+            value: >
+              ${
+                {
+                  apiGroup: "rbac.authorization.k8s.io",
+                  kind: "ClusterRole",
+                  name: .json.role
+                }
+              }
+          - name: subjects
+            value: >
+              ${
+                [
+                  { kind: .json.subjectKind, name: .json.subjectName }
+                  + (if .json.subjectKind == "ServiceAccount"
+                     then { namespace: .json.namespace }
+                     else { apiGroup: "rbac.authorization.k8s.io" }
+                     end)
+                ]
+              }
+          headers:
+          - "Content-Type: application/json"
+  widgetDataTemplate:
+    - forPath: schema.properties.namespace.enum
+      expression: ${ .namespaces // [] }
+    - forPath: schema.properties.role.enum
+      expression: ${ .grantableRoles // [] }
+  resourcesRefs:
+    items:
+      - id: rolebinding-to-post
+        apiVersion: rbac.authorization.k8s.io/v1
+        namespace: {{ .Release.Namespace }}
+        resource: rolebindings
+        verb: POST
+  apiRef:
+    name: {{ .Release.Name }}-capability-catalog
+    namespace: {{ .Release.Namespace }}
+{{- end }}

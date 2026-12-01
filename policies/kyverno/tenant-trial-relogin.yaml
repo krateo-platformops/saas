@@ -1,0 +1,53 @@
+# Kyverno ClusterPolicy: an expired trial cannot restart by logging in again.
+#
+# The trial-reaper (krateo-selfservice-blueprint, chart trial-reaper) tears an expired trial down,
+# records the user in krateo-system/trial-ledger and deletes <user>-clientconfig. authn recreates
+# that Secret on the next login, which would make tenant-namespace-on-login generate a fresh
+# namespace: a fresh trial. This refuses the CREATE for a user in the ledger, with a message.
+#
+# Validate-only and owning nothing, so it is safe to change or delete, unlike
+# tenant-namespace-on-login, whose generate rules are immutable once created and whose deletion
+# deletes every tenant namespace it generated. A missing or empty ledger lets everyone through.
+# tenant-namespace-on-login still generates the namespace for the refused request; the
+# trial-reaper tears it down on its next pass because its tenant is in the ledger.
+#
+# Embedded in krateo-saas-installer (step create-kyverno-policy-tenant-trial-relogin); this file
+# is the reference and must stay in sync.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: tenant-trial-relogin
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+  - name: deny-expired-trial-relogin
+    match:
+      any:
+      - resources:
+          kinds:
+          - Secret
+          namespaces:
+          - krateo-system
+          operations:
+          - CREATE
+    preconditions:
+      all:
+      - key: '{{ ends_with(request.object.metadata.name, ''-clientconfig'') }}'
+        operator: Equals
+        value: true
+    context:
+    - name: ledger
+      apiCall:
+        urlPath: /api/v1/namespaces/krateo-system/configmaps/trial-ledger
+        default: {}
+    validate:
+      message: The trial of {{ replace_all(request.object.metadata.name, '-clientconfig',
+        '') }} has expired.
+      deny:
+        conditions:
+          any:
+          - key: '{{ lookup(ledger.data || parse_json(''{}''), replace_all(request.object.metadata.name,
+              ''-clientconfig'', '''')) || '''' }}'
+            operator: NotEquals
+            value: ''

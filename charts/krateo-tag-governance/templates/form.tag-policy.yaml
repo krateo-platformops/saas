@@ -1,0 +1,154 @@
+{{- /*
+Tag-policy authoring form: generates a Kyverno ValidatingPolicy (policies.kyverno.io/v1)
+from the form input. The legacy kyverno.io/v1 ClusterPolicy is deprecated from Kyverno
+1.19 and is being removed.
+
+Rule types become CEL validations (the concrete contents are authored per-assembly):
+  - required-tags:  every listed tag key is present and non-empty
+  - allowed-values: a tag key holds one of the allowed values
+  - naming-pattern: resource names match a regular expression
+The action sets validationActions: Audit -> [Audit] (report only), Enforce -> [Deny].
+Background evaluation is on, so existing resources are reported too.
+
+User input reaches CEL only through jq `tojson`. A tag key, value or pattern becomes a
+quoted CEL string or list literal, so a quote in it cannot break or extend the
+expression.
+
+The kinds offered come from .Values.governance.kinds. A ValidatingPolicy
+resourceRule needs group, version and plural resource, which a free-text Kind does not
+give.
+
+ValidatingPolicy is cluster-scoped. Since snowplow #156, /call routes a cluster-scoped
+write when the `namespace` query param is omitted, which the frontend does since
+frontend#528. The ref therefore declares no namespace.
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: {{ .Release.Name }}-tag-policy-form
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  widgetData:
+    schema:
+      type: object
+      required:
+        - name
+        - ruleType
+        - action
+        - matchKinds
+      properties:
+        name:
+          type: string
+          description: Policy name (suffix appended to {{ .Values.governance.policyNamePrefix }})
+        title:
+          type: string
+          description: Human-readable policy title
+        ruleType:
+          type: string
+          description: Governance rule type
+          enum:
+            - required-tags
+            - allowed-values
+            - naming-pattern
+        action:
+          type: string
+          description: Audit (report only) or Enforce (block at admission)
+          default: Audit
+          enum:
+            - Audit
+            - Enforce
+        matchKinds:
+          type: array
+          description: Resource kinds the policy applies to
+          items:
+            type: string
+            enum:
+            {{- range .Values.governance.kinds }}
+              - {{ .kind | quote }}
+            {{- end }}
+        tags:
+          type: array
+          description: Mandatory tag keys (required-tags)
+          items:
+            type: string
+        tagKey:
+          type: string
+          description: Tag key to constrain (allowed-values)
+        allowedValues:
+          type: array
+          description: Allowed values for the tag key (allowed-values)
+          items:
+            type: string
+        pattern:
+          type: string
+          description: Regular expression resource names must match (naming-pattern)
+        message:
+          type: string
+          description: Violation message shown in reports
+    submitActionId: create-tag-policy
+    actions:
+      rest:
+        - id: create-tag-policy
+          resourceRefId: validatingpolicy-to-post
+          type: rest
+          successMessage: '${ "Tag policy " + .response.metadata.name + " created (" + (.response.spec.validationActions | join(",")) + ")" }'
+          payloadToOverride:
+          - name: metadata
+            value: >-
+              ${
+                {
+                  name: ("{{ .Values.governance.policyNamePrefix }}" + .json.name),
+                  labels: { "krateo.io/tag-policy": "true" },
+                  annotations: { "krateo.io/title": (.json.title // .json.name) }
+                }
+              }
+          - name: spec
+            value: >-
+              ${
+                ({{ toJson .Values.governance.kinds }}) as $kinds
+                | .json.ruleType as $type
+                | {
+                    validationActions: (if .json.action == "Enforce" then ["Deny"] else ["Audit"] end),
+                    evaluation: { background: { enabled: true } },
+                    matchConstraints: {
+                      resourceRules: [
+                        (.json.matchKinds // [])[] as $m
+                        | $kinds[] | select(.kind == $m)
+                        | {
+                            apiGroups: [ (if (.apiVersion | contains("/")) then (.apiVersion | split("/")[0]) else "" end) ],
+                            apiVersions: [ (.apiVersion | split("/") | last) ],
+                            operations: [ "CREATE", "UPDATE" ],
+                            resources: [ .resource ]
+                          }
+                      ]
+                    },
+                    validations: [
+                      if $type == "required-tags" then
+                        {
+                          expression: (((.json.tags // []) | tojson) + ".all(t, object.metadata.?labels[t].orValue('') != '')"),
+                          message: (.json.message // "Required tags are missing.")
+                        }
+                      elif $type == "allowed-values" then
+                        {
+                          expression: ("object.metadata.?labels[" + (.json.tagKey | tojson) + "].orValue('') in " + ((.json.allowedValues // []) | tojson)),
+                          message: (.json.message // "Tag value is not allowed.")
+                        }
+                      else
+                        {
+                          expression: ("object.metadata.name.matches(" + (.json.pattern | tojson) + ")"),
+                          message: (.json.message // "Resource name violates the naming policy.")
+                        }
+                      end
+                    ]
+                  }
+              }
+          headers:
+          - "Content-Type: application/json"
+  resourcesRefs:
+    items:
+      - id: validatingpolicy-to-post
+        apiVersion: policies.kyverno.io/v1
+        resource: validatingpolicies
+        verb: POST
