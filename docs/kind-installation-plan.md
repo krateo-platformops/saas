@@ -25,7 +25,6 @@
 | **kind** | 0.20+ | Creates local Kubernetes cluster |
 | **kubectl** | 1.28+ | Kubernetes CLI |
 | **helm** | 3.14+ | Chart installation and OCI registry support |
-| **krateoctl** | latest | Schema generation (only needed if building charts locally) |
 
 ### System Requirements
 
@@ -40,8 +39,6 @@ docker version
 kind version
 kubectl version --client
 helm version
-# Optional:
-krateoctl version
 ```
 
 ---
@@ -141,14 +138,15 @@ helm --kubeconfig ~/.kube/krateo-kind.yaml \
 ```bash
 # From the repository root
 make deps      # pulls vcluster subchart for krateo-tenant
-make lint      # validate all charts
-make gen-schema  # generate schemas (requires krateoctl)
+make lint      # validate all charts (helm lint --strict)
 
 helm --kubeconfig ~/.kube/krateo-kind.yaml \
   install krateo-saas ./charts/krateo-saas-installer \
   --namespace krateo-system --create-namespace \
   -f kind-values.yaml
 ```
+
+**Schemas**: `values.schema.json` is maintained by hand. Every `default` in it must equal the value in `values.yaml` (CI: `chart-defaults`), and a new values key needs a matching schema entry. There is no schema generator to run.
 
 **Note**: When using local charts, `saas.tenant.chart.url` and `saas.tenant.portal.chart.url` still point to the OCI registry. The installer uses these URLs at runtime to register CompositionDefinitions. Internet access is required.
 
