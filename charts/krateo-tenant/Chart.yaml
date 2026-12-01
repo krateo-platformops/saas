@@ -27,5 +27,8 @@ dependencies:
     version: "0.24.1"
     repository: "https://charts.loft.sh"
   - name: krateo-tenant-composition-page
-    version: "0.2.0"
-    repository: "oci://ghcr.io/krateo-platformops/krateo-saas"
+    # Sibling chart in this repository, vendored from the same commit. helm checks the sibling's committed
+    # version against this constraint; the release stamps every chart to the tag, so the constraint is a range
+    # (including prereleases) rather than a literal version that would stop matching at release time.
+    version: ">=0.0.0-0"
+    repository: "file://../krateo-tenant-composition-page"
