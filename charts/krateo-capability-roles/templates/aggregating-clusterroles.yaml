@@ -1,0 +1,25 @@
+{{- /*
+Predefined aggregating ClusterRoles.
+Each role uses an aggregationRule selecting rbac.krateo.io/aggregate-to-<name>=true,
+so capability ClusterRoles installed by any service chart are absorbed automatically
+by the control plane - installing a service self-extends the role model with no
+CMP-core change. Role names/titles are reference examples, overridable via values.
+*/}}
+{{- if .Values.aggregationRoles.enabled }}
+{{- range .Values.aggregationRoles.roles }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $.Values.aggregationRoles.namePrefix }}{{ .name }}
+  labels:
+    krateo.io/aggregated-role: "true"
+  annotations:
+    krateo.io/title: {{ .title | default .name | quote }}
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        rbac.krateo.io/aggregate-to-{{ .name }}: "true"
+rules: []
+{{- end }}
+{{- end }}

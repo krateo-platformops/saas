@@ -1,0 +1,242 @@
+{{- /*
+The tenant's role in their own namespace, on the policies.kyverno.io/v1 API.
+
+These policies are SEPARATE from the tenant onboarding policy (tenant-namespace-on-login) on
+purpose: its generate rules are immutable, and deleting it deletes every tenant namespace it
+generated. They only read the labels onboarding sets, as the tenant reader binding does.
+
+binding (GeneratingPolicy <tenantAdmin.bindingPolicyName>): in each tenant namespace, ONE
+  RoleBinding, to <aggregationRoles.namePrefix><role>, for User:<tenantUserLabel>.
+  - The role is the user's entry in the roles ConfigMap, else tenantAdmin.defaultRole. An entry
+    that is not one of the catalog's roles binds NOTHING here (never the default): the user
+    keeps only the tenant reader binding, and the guard refuses such an entry at admission.
+    tenant-reader binds nothing here either: the tenant reader binding already grants it.
+  - No ConfigMap (not found) means no exceptions: every tenant gets the default. Any other
+    failure to read it (e.g. forbidden) fails the evaluation, so nothing changes.
+  - A machine is bound NOTHING here, whatever the ConfigMap lists. The legacy onboarding policy
+    gave a tenant namespace to every login, services included (core-provider, the CDC identities,
+    snowplow-seed, authn). What tells them apart is authn's annotation authn.krateo.io/strategy on
+    the login's <user>-clientconfig Secret: tenantAdmin.machineIdentities.strategies are machines,
+    the same rule the trial reaper uses. Only that annotation is read. A login without the
+    annotation, or no such Secret, is not provably a machine and is bound as before. A Secret that
+    cannot be read fails the evaluation, so nothing changes.
+  - One binding name per role (<bindingNamePrefix><role>, krateo-tenant-admin for tenant-admin).
+    A RoleBinding's roleRef is immutable, so a role change generates a new binding and
+    synchronize deletes the old one; for a moment the user holds both.
+  - skipBackgroundRequests: false. Onboarding creates the tenant namespace through Kyverno's
+    background controller, and the resync updates it through that controller too; a
+    GeneratingPolicy ignores that controller's requests unless this is false (Kyverno v1.19.2
+    defaults it to true). No loop: it generates RoleBindings, which it does not match.
+  - generateExisting: tenants onboarded before the policy get the binding too.
+  - synchronize: the binding follows the namespace and the ConfigMap, and comes back if
+    deleted. Change a tenant's role in the ConfigMap, never by deleting the binding.
+  - orphanDownstreamOnPolicyDelete is left false: deleting the policy deletes only these
+    RoleBindings; no tenant namespace is touched.
+  - A RoleBinding, never a ClusterRoleBinding: the grant stays in the tenant's namespace.
+
+guard (ValidatingPolicy <tenantAdmin.guardPolicyName>): every entry of the roles ConfigMap maps
+  a lowercase user name to one of the catalog's roles; refused at admission, reported in the
+  background.
+
+resync (MutatingPolicy <tenantAdmin.resyncPolicyName>): a ConfigMap edit is not an event of the
+  tenant namespaces, so this touches every tenant namespace (annotation
+  krateo.io/tenant-roles-sync = the ConfigMap's resourceVersion) and the binding is re-evaluated.
+
+Kyverno's background controller creates the RoleBindings, reads the ConfigMap and updates the
+namespaces. To bind a ClusterRole it does not hold it needs `bind` on it by name (Kubernetes RBAC
+escalation prevention), for every role it may bind: policies/kyverno/kyverno-values.yaml.
+*/ -}}
+{{- if .Values.tenantAdmin.enabled }}
+{{- $ta := .Values.tenantAdmin }}
+{{- $tr := .Values.tenantReader }}
+{{- $prefix := .Values.aggregationRoles.namePrefix }}
+{{- $roles := list }}
+{{- range .Values.aggregationRoles.roles }}{{- $roles = append $roles .name }}{{- end }}
+{{- $roles = append $roles $tr.roleName }}
+{{- if not (has $ta.defaultRole $roles) }}
+{{- fail (printf "tenantAdmin.defaultRole %q is not one of the catalog's roles %v" $ta.defaultRole $roles) }}
+{{- end }}
+{{- $cmNs := $ta.rolesConfigMap.namespace }}
+{{- $cmName := $ta.rolesConfigMap.name }}
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: tenant-admin-binding
+  annotations:
+    policies.kyverno.io/title: Tenant role binding
+    policies.kyverno.io/description: >-
+      Binds each tenant user, in their own namespace, to {{ $prefix }}{{ $ta.defaultRole }}, or to the
+      role an admin lists for them in the ConfigMap {{ $cmNs }}/{{ $cmName }}. A machine identity is
+      bound nothing.
+spec:
+  evaluation:
+    skipBackgroundRequests: false
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+    objectSelector:
+      matchLabels:
+        {{ $tr.tenantNamespaceLabel }}: "true"
+  matchConditions:
+    - name: has-tenant-user
+      expression: 'object.metadata.?labels[{{ $tr.tenantUserLabel | toJson }}].orValue("") != ""'
+  variables:
+    - name: user
+      expression: 'string(object.metadata.labels[{{ $tr.tenantUserLabel | toJson }}])'
+    - name: roles
+      expression: {{ $roles | toJson | squote }}
+    # null when the ConfigMap does not exist; an error (and no generation) when it cannot be read.
+    - name: tenantRoles
+      expression: 'dyn(resource.Get("v1", "configmaps", {{ $cmNs | toJson }}, {{ $cmName | toJson }}))'
+    - name: role
+      expression: >-
+        variables.tenantRoles != null && has(variables.tenantRoles.data) &&
+        variables.user in variables.tenantRoles.data
+          ? string(variables.tenantRoles.data[variables.user])
+          : {{ $ta.defaultRole | toJson }}
+    {{- if $ta.machineIdentities.strategies }}
+    # null when the login's Secret does not exist; an error (and no generation) when it cannot be read.
+    - name: clientConfig
+      expression: 'dyn(resource.Get("v1", "secrets", {{ $ta.machineIdentities.clientConfigNamespace | toJson }}, variables.user + "-clientconfig"))'
+    - name: isMachine
+      expression: >-
+        variables.clientConfig != null && has(variables.clientConfig.metadata.annotations) &&
+        "authn.krateo.io/strategy" in variables.clientConfig.metadata.annotations &&
+        string(variables.clientConfig.metadata.annotations["authn.krateo.io/strategy"]) in {{ $ta.machineIdentities.strategies | toJson }}
+    {{- end }}
+    - name: bindings
+      expression: >-
+        {{ if $ta.machineIdentities.strategies }}!variables.isMachine && {{ end }}variables.role in variables.roles && variables.role != {{ $tr.roleName | toJson }}
+        ? [
+            {
+              "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+              "kind": dyn("RoleBinding"),
+              "metadata": dyn({
+                "name": dyn({{ printf "%s" $ta.bindingNamePrefix | toJson }} + (variables.role == "tenant-admin" ? "admin" : variables.role)),
+                "namespace": dyn(string(object.metadata.name))
+              }),
+              "roleRef": dyn({
+                "apiGroup": dyn("rbac.authorization.k8s.io"),
+                "kind": dyn("ClusterRole"),
+                "name": dyn({{ $prefix | toJson }} + variables.role)
+              }),
+              "subjects": dyn([
+                {
+                  "apiGroup": dyn("rbac.authorization.k8s.io"),
+                  "kind": dyn("User"),
+                  "name": dyn(variables.user)
+                }
+              ])
+            }
+          ]
+        : []
+  generate:
+    - expression: generator.Apply(object.metadata.name, variables.bindings)
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: tenant-roles-guard
+  annotations:
+    policies.kyverno.io/title: Tenant roles guard
+    policies.kyverno.io/description: >-
+      Every entry of the ConfigMap {{ $cmNs }}/{{ $cmName }} maps a tenant user to one of the
+      catalog's roles.
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $cmNs }}
+  matchConditions:
+    - name: is-tenant-roles
+      expression: object.metadata.name == {{ $cmName | toJson }}
+  variables:
+    - name: roles
+      expression: {{ $roles | toJson | squote }}
+    - name: data
+      expression: 'object.?data.orValue({})'
+    - name: badRoles
+      expression: 'variables.data.filter(u, !(variables.data[u] in variables.roles))'
+    - name: badUsers
+      expression: 'variables.data.filter(u, !u.matches("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"))'
+  validations:
+    - expression: size(variables.badRoles) == 0
+      messageExpression: >-
+        "{{ $cmName }}: not one of " + variables.roles.join(", ") + ": " +
+        variables.badRoles.map(u, u + "=" + variables.data[u]).join(", ") +
+        ". Such an entry binds no role (the user keeps only {{ $tr.roleName }})."
+    - expression: size(variables.badUsers) == 0
+      messageExpression: >-
+        "{{ $cmName }}: not a tenant user name (lowercase a-z0-9-): " + variables.badUsers.join(", ")
+    - expression: '!has(object.binaryData)'
+      message: {{ $cmName }} must not have binaryData; list each user under data.
+---
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: tenant-roles-resync
+  annotations:
+    policies.kyverno.io/title: Tenant roles resync
+    policies.kyverno.io/description: >-
+      When the ConfigMap {{ $cmNs }}/{{ $cmName }} changes, touches every tenant namespace so that
+      tenant-admin-binding binds each tenant the role it now lists.
+spec:
+  evaluation:
+    mutateExisting:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $cmNs }}
+  # request.*, not object: in the background, `object` is each target Namespace and `request` is
+  # still the ConfigMap's admission request.
+  matchConditions:
+    - name: is-tenant-roles
+      expression: request.namespace == {{ $cmNs | toJson }} && request.name == {{ $cmName | toJson }}
+  targetMatchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+    objectSelector:
+      matchLabels:
+        {{ $tr.tenantNamespaceLabel }}: "true"
+  variables:
+    - name: tenantRoles
+      expression: 'dyn(resource.Get("v1", "configmaps", {{ $cmNs | toJson }}, {{ $cmName | toJson }}))'
+    - name: revision
+      expression: 'variables.tenantRoles != null ? string(variables.tenantRoles.metadata.resourceVersion) : "absent"'
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{
+            metadata: Object.metadata{
+              annotations: {"krateo.io/tenant-roles-sync": variables.revision}
+            }
+          }
+{{- end }}

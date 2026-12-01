@@ -1,0 +1,84 @@
+{{- /*
+Per export:
+- the Krateo identity (User <identity>) may read what its export resolves: each `read`
+  entry grants its rules in one namespace (default: the target's), and `clusterRead`
+  grants cluster-wide only when declared. snowplow runs
+  /export as this identity, so the export never holds more than these grants allow;
+- the CronJob's ServiceAccount may create Events in the release namespace, to report
+  each run.
+*/}}
+{{- range $e := .Values.exports }}
+{{- $id := include "export.identity" $e }}
+{{- $ns := $e.target.namespace | default $.Release.Namespace }}
+{{- range $i, $g := $e.read }}
+{{- $gns := $g.namespace | default $ns }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $id }}-read
+  namespace: {{ $gns }}
+rules:
+{{ toYaml $g.rules | indent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $id }}-read
+  namespace: {{ $gns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $id }}-read
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: {{ $id }}
+{{- end }}
+{{- with $e.clusterRead }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $id }}-read
+rules:
+{{ toYaml . | indent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $id }}-read
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $id }}-read
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: {{ $id }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $id }}-events
+  namespace: {{ $.Release.Namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $id }}-events
+  namespace: {{ $.Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $id }}-events
+subjects:
+  - kind: ServiceAccount
+    name: {{ $id }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}

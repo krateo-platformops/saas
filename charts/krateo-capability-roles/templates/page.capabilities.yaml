@@ -1,0 +1,50 @@
+{{- if and .Values.composer.enabled .Values.composer.page.enabled }}
+{{- /*
+The admin page for the role composer: the capability catalog, the role-grant form
+and the custom-role composer, reachable from the sidebar under the Administration group.
+The portal's sidebar-nav RESTAction lists every Flex carrying krateo.io/nav-path and runs
+as the signed-in user, so this page is visible only to identities that can read Flexes
+in {{ .Release.Namespace }}: platform admins, never tenants. No extra gating is needed.
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: PageHeader
+metadata:
+  name: {{ .Release.Name }}-page-header
+  namespace: {{ .Release.Namespace }}
+spec:
+  # Required by the PageHeader CRD (spec.required: [resourcesRefs, widgetData]) even when
+  # the header has no child widgets, as on every live PageHeader.
+  resourcesRefs:
+    items: []
+  widgetData:
+    title: {{ .Values.composer.page.navLabel | quote }}
+    subtitle: "Capabilities installed by service charts, the predefined roles they join, and the grants and custom roles built from them."
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: page-{{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    krateo.io/nav-path: {{ .Values.composer.page.navPath | quote }}
+    krateo.io/nav-label: {{ .Values.composer.page.navLabel | quote }}
+    krateo.io/nav-group: {{ .Values.composer.page.navGroup | quote }}
+    krateo.io/nav-order: {{ .Values.composer.page.navOrder | quote }}
+    krateo.io/nav-icon: {{ .Values.composer.page.navIcon | quote }}
+spec:
+  resourcesRefs:
+    items:
+      - {id: page-header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: {{ .Release.Name }}-page-header, namespace: {{ .Release.Namespace }}}
+      - {id: catalog, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ .Release.Name }}-capability-catalog-table, namespace: {{ .Release.Namespace }}}
+      - {id: role-grant, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: {{ .Release.Name }}-role-grant, namespace: {{ .Release.Namespace }}}
+      - {id: custom-role-composer, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: {{ .Release.Name }}-custom-role-composer, namespace: {{ .Release.Namespace }}}
+  widgetData:
+    allowedResources: [pageheaders, tables, forms]
+    vertical: true
+    gap: middle
+    items:
+      - resourceRefId: page-header
+      - resourceRefId: catalog
+      - resourceRefId: role-grant
+      - resourceRefId: custom-role-composer
+{{- end }}

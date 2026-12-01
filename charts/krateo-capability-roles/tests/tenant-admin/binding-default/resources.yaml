@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-acme
+  labels:
+    kubernetes.io/metadata.name: tenant-acme
+    krateo.io/tenant: "true"
+    krateo.io/tenant-user: acme

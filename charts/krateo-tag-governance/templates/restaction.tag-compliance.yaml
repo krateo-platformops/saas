@@ -1,0 +1,60 @@
+{{- /*
+Tag-compliance RESTAction: reads Kyverno PolicyReports + ClusterPolicyReports and
+flattens all failed results of tag policies (selected by name prefix) into a single
+violations list. The remediation and delegation forms derive their own target enums
+and resource refs from `violations` / `targets`.
+
+Note: no kind->plural inference happens here. snowplow resolves the Kind FROM the
+plural resource (snowplow internal/resolvers/widgets/resourcesrefs/resolve.go,
+cache.KindForGVR); the plural for the remediation ref is explicitly configured in
+.Values.governance.remediation.targets (naive `lowercase+s` breaks Ingress ->
+ingresses, NetworkPolicy -> networkpolicies, ...).
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: {{ .Release.Name }}-tag-compliance
+  namespace: {{ .Release.Namespace }}
+spec:
+  api:
+  - name: policyReports
+    path: "/apis/wgpolicyk8s.io/v1alpha2/policyreports"
+    verb: GET
+    continueOnError: true
+    errorKey: policyReportsError
+  - name: clusterPolicyReports
+    path: "/apis/wgpolicyk8s.io/v1alpha2/clusterpolicyreports"
+    verb: GET
+    continueOnError: true
+    errorKey: clusterPolicyReportsError
+  # The offending resource is read from the result's own `resources` (aggregated
+  # reports) or, failing that, from the report's `scope`. Kyverno's current
+  # per-resource reports carry the identity ONLY in `scope` and omit
+  # results[].resources; reading `resources` alone yielded rows with an empty
+  # kind/name, which also left every remediation form's target list empty.
+  filter: >
+    (
+      [
+        ((.policyReports.items // []) + (.clusterPolicyReports.items // []))[]
+        | (.metadata.namespace // "") as $reportNs
+        | (.scope // {}) as $scope
+        | (.results // [])[]
+        | select(.result == "fail")
+        | select(.policy | startswith("{{ .Values.governance.policyNamePrefix }}"))
+        | ((.resources // [])[0] // $scope) as $res
+        | {
+            policy: .policy,
+            rule: (.rule // ""),
+            severity: (.severity // ""),
+            message: (.message // ""),
+            resourceKind: ($res.kind // ""),
+            resourceName: ($res.name // ""),
+            resourceNamespace: ($res.namespace // $reportNs),
+            resourceApiVersion: ($res.apiVersion // "v1")
+          }
+      ]
+    ) as $violations
+    | {
+        violations: $violations,
+        targets: [ $violations[] | (.resourceNamespace + "/" + .resourceKind + "/" + .resourceName) ] | unique
+      }

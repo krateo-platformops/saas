@@ -1,0 +1,261 @@
+{
+  "policyReports": {
+    "apiVersion": "wgpolicyk8s.io/v1alpha2",
+    "items": [
+      {
+        "apiVersion": "wgpolicyk8s.io/v1alpha2",
+        "kind": "PolicyReport",
+        "metadata": {
+          "creationTimestamp": "2026-10-28T19:43:27Z",
+          "generation": 1,
+          "labels": {
+            "app.kubernetes.io/managed-by": "kyverno"
+          },
+          "name": "4d9813c7-7b6d-4f2a-933d-9e6be1db8ee0",
+          "namespace": "team-a",
+          "resourceVersion": "1961",
+          "uid": "e123ba6d-3952-4928-bb23-b0cda67754e1"
+        },
+        "results": [
+          {
+            "message": "validation error: Required tags are missing. rule required-tags failed at path /metadata/labels/cost-center/",
+            "policy": "tag-policy-cost-center",
+            "result": "fail",
+            "rule": "required-tags",
+            "scored": true,
+            "source": "kyverno",
+            "timestamp": {
+              "nanos": 0,
+              "seconds": 1793216587
+            }
+          },
+          {
+            "message": "validation error: Tag value is not allowed. rule allowed-values failed at path /metadata/labels/env/",
+            "policy": "tag-policy-env-values",
+            "result": "fail",
+            "rule": "allowed-values",
+            "scored": true,
+            "source": "kyverno",
+            "timestamp": {
+              "nanos": 0,
+              "seconds": 1793216587
+            }
+          }
+        ],
+        "scope": {
+          "apiVersion": "apps/v1",
+          "kind": "Deployment",
+          "name": "fixture-bad",
+          "namespace": "team-a",
+          "uid": "4d9813c7-7b6d-4f2a-933d-9e6be1db8ee0"
+        },
+        "summary": {
+          "error": 0,
+          "fail": 2,
+          "pass": 0,
+          "skip": 0,
+          "warn": 0
+        }
+      },
+      {
+        "apiVersion": "wgpolicyk8s.io/v1alpha2",
+        "kind": "PolicyReport",
+        "metadata": {
+          "creationTimestamp": "2026-10-28T19:40:42Z",
+          "generation": 4,
+          "labels": {
+            "app.kubernetes.io/managed-by": "kyverno"
+          },
+          "name": "ab6c4a76-8960-4510-8dab-a9825db6d805",
+          "namespace": "team-a",
+          "resourceVersion": "1882",
+          "uid": "a7692da7-3732-4d64-9ccb-553e4ed591e9"
+        },
+        "results": [
+          {
+            "message": "validation rule 'required-tags' passed.",
+            "policy": "tag-policy-cost-center",
+            "result": "pass",
+            "rule": "required-tags",
+            "scored": true,
+            "source": "kyverno",
+            "timestamp": {
+              "nanos": 0,
+              "seconds": 1793216582
+            }
+          },
+          {
+            "message": "validation rule 'allowed-values' passed.",
+            "policy": "tag-policy-env-values",
+            "result": "pass",
+            "rule": "allowed-values",
+            "scored": true,
+            "source": "kyverno",
+            "timestamp": {
+              "nanos": 0,
+              "seconds": 1793216582
+            }
+          }
+        ],
+        "scope": {
+          "apiVersion": "apps/v1",
+          "kind": "Deployment",
+          "name": "ok-app",
+          "namespace": "team-a",
+          "uid": "ab6c4a76-8960-4510-8dab-a9825db6d805"
+        },
+        "summary": {
+          "error": 0,
+          "fail": 0,
+          "pass": 2,
+          "skip": 0,
+          "warn": 0
+        }
+      },
+      {
+        "apiVersion": "wgpolicyk8s.io/v1alpha2",
+        "kind": "PolicyReport",
+        "metadata": {
+          "creationTimestamp": "2026-10-28T19:40:42Z",
+          "generation": 4,
+          "labels": {
+            "app.kubernetes.io/managed-by": "kyverno"
+          },
+          "name": "d1038acc-bc63-4422-a83f-a3eab7160abf",
+          "namespace": "team-a",
+          "resourceVersion": "1881",
+          "uid": "cfb07ca6-63cd-4677-b416-c9ab8e343abe"
+        },
+        "results": [
+          {
+            "message": "validation rule 'required-tags' passed.",
+            "policy": "tag-policy-cost-center",
+            "result": "pass",
+            "rule": "required-tags",
+            "scored": true,
+            "source": "kyverno",
+            "timestamp": {
+              "nanos": 0,
+              "seconds": 1793216582
+            }
+          },
+          {
+            "message": "validation rule 'allowed-values' passed.",
+            "policy": "tag-policy-env-values",
+            "result": "pass",
+            "rule": "allowed-values",
+            "scored": true,
+            "source": "kyverno",
+            "timestamp": {
+              "nanos": 0,
+              "seconds": 1793216582
+            }
+          }
+        ],
+        "scope": {
+          "apiVersion": "apps/v1",
+          "kind": "Deployment",
+          "name": "bad-app",
+          "namespace": "team-a",
+          "uid": "d1038acc-bc63-4422-a83f-a3eab7160abf"
+        },
+        "summary": {
+          "error": 0,
+          "fail": 0,
+          "pass": 2,
+          "skip": 0,
+          "warn": 0
+        }
+      }
+    ],
+    "kind": "PolicyReportList"
+  },
+  "clusterPolicyReports": {
+    "apiVersion": "wgpolicyk8s.io/v1alpha2",
+    "items": [
+      {
+        "apiVersion": "wgpolicyk8s.io/v1alpha2",
+        "kind": "ClusterPolicyReport",
+        "metadata": {
+          "creationTimestamp": "2026-10-28T19:40:41Z",
+          "generation": 4,
+          "labels": {
+            "app.kubernetes.io/managed-by": "kyverno"
+          },
+          "name": "287bb0bd-8516-4c14-bed1-a7b353c05bd7",
+          "resourceVersion": "1896",
+          "uid": "5f2eece2-b877-47df-a4ba-ccb4873938d2"
+        },
+        "results": [
+          {
+            "message": "Validation rule 'naming-pattern' passed.",
+            "policy": "tag-policy-ns-naming",
+            "result": "pass",
+            "rule": "naming-pattern",
+            "scored": true,
+            "source": "kyverno",
+            "timestamp": {
+              "nanos": 0,
+              "seconds": 1793216582
+            }
+          }
+        ],
+        "scope": {
+          "apiVersion": "v1",
+          "kind": "Namespace",
+          "name": "tenant-acme",
+          "uid": "287bb0bd-8516-4c14-bed1-a7b353c05bd7"
+        },
+        "summary": {
+          "error": 0,
+          "fail": 0,
+          "pass": 1,
+          "skip": 0,
+          "warn": 0
+        }
+      },
+      {
+        "apiVersion": "wgpolicyk8s.io/v1alpha2",
+        "kind": "ClusterPolicyReport",
+        "metadata": {
+          "creationTimestamp": "2026-10-28T19:40:41Z",
+          "generation": 4,
+          "labels": {
+            "app.kubernetes.io/managed-by": "kyverno"
+          },
+          "name": "4f63102d-3851-4d0e-a9cd-c03e53f0d066",
+          "resourceVersion": "1898",
+          "uid": "9e2c062c-8efc-4046-a5c5-ffa82a854223"
+        },
+        "results": [
+          {
+            "message": "Resource name violates the naming policy.",
+            "policy": "tag-policy-ns-naming",
+            "result": "fail",
+            "rule": "naming-pattern",
+            "scored": true,
+            "source": "kyverno",
+            "timestamp": {
+              "nanos": 0,
+              "seconds": 1793216582
+            }
+          }
+        ],
+        "scope": {
+          "apiVersion": "v1",
+          "kind": "Namespace",
+          "name": "team-a",
+          "uid": "4f63102d-3851-4d0e-a9cd-c03e53f0d066"
+        },
+        "summary": {
+          "error": 0,
+          "fail": 1,
+          "pass": 0,
+          "skip": 0,
+          "warn": 0
+        }
+      }
+    ],
+    "kind": "ClusterPolicyReportList"
+  }
+}

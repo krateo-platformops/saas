@@ -1,0 +1,171 @@
+# Values every Kyverno install on a Krateo platform must carry (Kyverno chart 3.9.2,
+# app v1.19.2). Pass this file explicitly with -f on every install and upgrade.
+#
+# Never use --reuse-values. Releases installed from chart 3.3.7 may carry hand-set
+# hook image pins (bitnami/kubectl or bitnamilegacy/kubectl). Chart 3.9.2 replaced
+# those hooks with Kyverno's own readiness-checker image, so a carried-over pin breaks
+# them.
+#
+# Policy charts never ship grants for Kyverno's own controllers; they go here.
+# Kyverno checks, when a policy is CREATED, that its controllers can read and write
+# what the policy generates. Grants shipped next to a policy reach Kyverno's roles
+# through RBAC aggregation, which is asynchronous, so the policy is rejected.
+# Granting them in the Kyverno install guarantees they exist before any policy chart
+# is installed. Add them under <controller>.rbac.clusterRole.extraResources.
+#
+# Upgrade proof (chart 3.3.7 -> 3.9.2 against the demo's live onboarding policy and
+# tenants): upgrade/README.md.
+
+backgroundController:
+  # The background controller watches every Secret cluster-wide (the tenant
+  # onboarding trigger is a Secret) and holds large Helm release Secrets in memory.
+  # At the chart default 128Mi it was OOM-killed in a loop on krateo-demo, and new
+  # sign-ins got no tenant namespace. 512Mi was still not enough. Steady state was
+  # about 108Mi after the backlog drained.
+  resources:
+    limits:
+      memory: 2Gi
+    requests:
+      memory: 256Mi
+  rbac:
+    clusterRole:
+      extraResources:
+        # krateo-capability-roles tenantReader: generates and synchronizes
+        # RoleBinding/krateo-tenant-reader in each tenant namespace. Kubernetes RBAC
+        # escalation prevention only lets a subject bind a role it holds or may `bind`.
+        # `bind` on the tenant reader role, by name, means the controller never holds
+        # the role's growing aggregated permissions itself.
+        - apiGroups: [""]
+          resources: [namespaces]
+          verbs: [get, list, watch]
+        - apiGroups: [rbac.authorization.k8s.io]
+          resources: [rolebindings]
+          verbs: [get, list, watch, create, update, patch, delete]
+        - apiGroups: [rbac.authorization.k8s.io]
+          resources: [clusterroles]
+          # krateo-role-tenant-reader: bound by the capability-roles chart's tenant reader binding.
+          # krateo-role-tenant-admin: the default role of a tenant user in their own namespace
+          # (the capability-roles chart's GeneratingPolicy tenant-admin-binding). Without bind on
+          # it the background controller is refused ("attempting to grant RBAC permissions not
+          # currently held"), proven on kind.
+          # krateo-role-{org-admin,operator,read-only,auditor}: the same policy binds one of
+          # these instead when an admin lists the user in krateo-system/tenant-roles
+          # (<user>: <role>), always as a RoleBinding in that user's own namespace.
+          resourceNames:
+            - krateo-role-tenant-reader
+            - krateo-role-tenant-admin
+            - krateo-role-org-admin
+            - krateo-role-operator
+            - krateo-role-read-only
+            - krateo-role-auditor
+          verbs: [bind]
+        # Tenant onboarding (GeneratingPolicy tenant-onboarding): generates and
+        # synchronizes each tenant's Namespace, Role, RoleBinding, LimitRange and
+        # ResourceQuota from a <user>-clientconfig Secret in krateo-system.
+        - apiGroups: [""]
+          resources: [namespaces, resourcequotas, limitranges]
+          verbs: [get, list, watch, create, update, patch, delete]
+        - apiGroups: [""]
+          resources: [secrets]
+          verbs: [get, list, watch]
+        - apiGroups: [rbac.authorization.k8s.io]
+          resources: [roles]
+          verbs: [get, list, watch, create, update, patch, delete]
+        # RBAC escalation prevention: to create the tenant Role, the controller must hold
+        # what that Role grants.
+        - apiGroups: [composition.krateo.io]
+          resources: ["*"]
+          verbs: [get, list, watch, create, update, patch, delete]
+        - apiGroups: [templates.krateo.io]
+          resources: ["*"]
+          verbs: [get, list, watch]
+        # Tenant cost view (GeneratingPolicy
+        # showback-tenant-restaction): generates and synchronizes the RESTAction
+        # showback-tenant in each tenant namespace. Read comes from the rule above.
+        # Without it nothing generates: "cannot create resource restactions" (kind).
+        - apiGroups: [templates.krateo.io]
+          resources: [restactions]
+          verbs: [create, update, patch, delete]
+
+admissionController:
+  rbac:
+    clusterRole:
+      extraResources:
+        # krateo-capability-roles tenantReader: checked when the binding policy is
+        # created, and read by the guard at admission.
+        - apiGroups: [""]
+          resources: [namespaces]
+          verbs: [get, list, watch]
+        - apiGroups: [rbac.authorization.k8s.io]
+          resources: [rolebindings, clusterroles]
+          verbs: [get, list, watch]
+        # Tenant onboarding: checked when the GeneratingPolicy is created.
+        - apiGroups: [""]
+          resources: [resourcequotas, limitranges, secrets]
+          verbs: [get, list, watch]
+        - apiGroups: [rbac.authorization.k8s.io]
+          resources: [roles]
+          verbs: [get, list, watch]
+
+reportsController:
+  rbac:
+    clusterRole:
+      extraResources:
+        # krateo-capability-roles tenantReader: the guard runs in background mode
+        # and scans ClusterRoles.
+        - apiGroups: [rbac.authorization.k8s.io]
+          resources: [clusterroles]
+          verbs: [get, list, watch]
+        # TRAP, proven on a disposable kind cluster (Kyverno 3.9.2, a frozen copy of these
+        # values): Kyverno re-checks a policy's RBAC readiness only on a POLICY EVENT, not when
+        # the grant changes. After adding a grant here, TOUCH existing policies of that kind --
+        # any metadata update -- or they stay ready:false indefinitely.
+        #   control, no grant                  can-i=no   ready=false  noncompliant=[]
+        #   helm upgrade adding the grant      can-i=yes
+        #   existing policy, 120s and 918s     ready=false              <- NOT re-checked
+        #   (a) metadata-only annotate         ready=true  same-uid     noncompliant=[fail]
+        #   (b) policy created after the grant ready=true in 16s        noncompliant=[fail]
+        # So the grant is sufficient for new policies, and an existing stuck one recovers IN
+        # PLACE with a touch -- no recreation, same UID.
+        # tag-governance fixture: krateo-tag-governance governs PodTemplate on the demo
+        # because nothing runs a PodTemplate, so the policy is provably inert. The reports
+        # controller reads every governed kind to build a PolicyReport, and podtemplates is
+        # the one kind it does NOT already hold: it inherits namespaces, deployments, pods,
+        # statefulsets, daemonsets, cronjobs and jobs via kyverno:reports-controller:view
+        # -> view, and podtemplates is absent from that role. Measured with `can-i` as
+        # kyverno-reports-controller on krateo-demo: podtemplates no, every other governed
+        # kind yes. Without this, ValidatingPolicy/tag-policy-e2e-required stays
+        # ready:false with "missing permissions: get/list/watch podtemplates".
+        # It lives HERE, not aggregated from the policy chart, per this file's own rule:
+        # Kyverno validates a policy's controller permissions AT CREATION, and a grant
+        # arriving by RBAC aggregation alongside the policy races that check.
+        - apiGroups: [""]
+          resources: [podtemplates]
+          verbs: [get, list, watch]
+        # Tenant cost view: the
+        # ValidatingPolicy showback-endpoint-guard runs in background mode and scans
+        # RESTActions. Without it the policy stays ready:false with "missing permissions:
+        # get/list/watch restactions" (kind); admission is enforced either way.
+        - apiGroups: [templates.krateo.io]
+          resources: [restactions]
+          verbs: [get, list, watch]
+        # CMP tag governance: krateo-tag-governance
+        # governs the CMP's composition kinds, and the reports controller must read every
+        # governed kind to build a PolicyReport; nothing else grants composition.krateo.io to
+        # it (the background controller's composition.krateo.io/* does not count: reports are
+        # built by the reports controller). Proven on kind (Kyverno 3.9.2): without it the four
+        # tag policies stay ready:false ("missing permissions"); with it all four are ready and
+        # report pass/fail. After rolling this, TOUCH existing tag policies (see the TRAP above).
+        - apiGroups: [composition.krateo.io]
+          resources: [selfservicekrateoes, openstacks]
+          verbs: [get, list, watch]
+        # Tenant onboarding: Kyverno v1.19.2 marks a GeneratingPolicy Ready only if the
+        # reports controller can read its trigger kind (here the <user>-clientconfig
+        # Secrets). For GeneratingPolicy this check is unconditional
+        # (pkg/controllers/policystatus); generation itself works without it (proven on
+        # kind). The admission and background controllers already read Secrets for
+        # onboarding. Remove this rule once Kyverno drops the check for
+        # GeneratingPolicy (kyverno/kyverno#18351).
+        - apiGroups: [""]
+          resources: [secrets]
+          verbs: [get, list, watch]

@@ -1,0 +1,249 @@
+{
+  "description": "The properties Table renders. Where Table wraps an antd component these are antd's own prop names, so antd's documentation for that component describes them.",
+  "properties": {
+    "allowedResources": {
+      "description": "the resource plurals this container may hold as children. Typed loosely on purpose — the per-widget enums drifted and enforced nothing; containment is checked by the chart lint (design rule X5) against the real widget registry.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "bordered": {
+      "description": "antd Table bordered",
+      "type": "boolean"
+    },
+    "columns": {
+      "description": "configuration of the table's columns",
+      "items": {
+        "properties": {
+          "color": {
+            "description": "the color of the value (or the icon) to be represented. These are KRATEO PALETTE names resolved through the shared palette — not antd presets. The same name on a Button takes antd's vocabulary instead and renders a different shade.",
+            "enum": [
+              "blue",
+              "darkBlue",
+              "orange",
+              "gray",
+              "red",
+              "green",
+              "violet"
+            ],
+            "type": "string"
+          },
+          "minWidth": {
+            "description": "antd Table column minWidth in px. Mirrors antd ColumnType.minWidth. Usually the better lever under fitContent: a fixed width re-creates the overflow it was meant to fix, while a floor keeps a column readable and lets the others flex.",
+            "format": "int32",
+            "type": "integer"
+          },
+          "title": {
+            "description": "column header label",
+            "type": "string"
+          },
+          "valueKey": {
+            "description": "key used to extract the value from row data",
+            "type": "string"
+          },
+          "width": {
+            "description": "antd Table column width — a pixel number, or any CSS length string. Mirrors antd ColumnType.width. Optional: omitted, antd sizes the column as it does today.",
+            "x-kubernetes-int-or-string": true
+          }
+        },
+        "required": [
+          "title",
+          "valueKey"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "dataSource": {
+      "description": "antd Table dataSource — the table rows (renamed from `data`; `data` still accepted for back-compat)",
+      "items": {
+        "items": {
+          "properties": {
+            "arrayValue": {
+              "description": "value if type = array",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "booleanValue": {
+              "description": "value if type = boolean",
+              "type": "boolean"
+            },
+            "color": {
+              "description": "per-cell color — for a `tag` cell, an antd Tag color (e.g. green / red / gold / blue); for a jsonSchemaType cell it overrides the column color. Lets each row carry its own color (e.g. status).",
+              "type": "string"
+            },
+            "decimalValue": {
+              "description": "value if type = number or decimal",
+              "type": "string"
+            },
+            "format": {
+              "description": "optional display format for a string value — `relative` (e.g. \"14d ago\"), `date`, or `datetime`. The raw value stays in the data; only the rendering changes.",
+              "enum": [
+                "relative",
+                "date",
+                "datetime"
+              ],
+              "type": "string"
+            },
+            "kind": {
+              "description": "type of cell value. `tag` renders the stringValue as a colored antd Tag (use the cell `color`). `bar` renders a reconciliation-rail Progress gauge (stringValue = percent 0-100, `color` = bar/state color, amber target-tick at 100%). `conditions` renders `arrayValue` (an array of {type,status}) as small status pills, each coloured cyan (True) / crimson (False).",
+              "enum": [
+                "jsonSchemaType",
+                "icon",
+                "widget",
+                "tag",
+                "bar",
+                "conditions"
+              ],
+              "type": "string"
+            },
+            "numberValue": {
+              "description": "value if type = number or integer",
+              "format": "int32",
+              "type": "integer"
+            },
+            "resourceRefId": {
+              "description": "used if kind = widget",
+              "type": "string"
+            },
+            "stringValue": {
+              "description": "value if type = string",
+              "type": "string"
+            },
+            "type": {
+              "description": "used if kind = jsonSchemaType",
+              "enum": [
+                "string",
+                "number",
+                "integer",
+                "decimal",
+                "boolean",
+                "array",
+                "null"
+              ],
+              "type": "string"
+            },
+            "valueKey": {
+              "description": "the key of the column this cell belongs to",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "valueKey"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "type": "array"
+    },
+    "fitContent": {
+      "description": "Fit columns to the container instead of horizontal-scrolling: a wide cell ellipsis-truncates (full text on hover) rather than pushing a scrollbar. Ignored for virtualized (very large) tables.",
+      "type": "boolean"
+    },
+    "pagination": {
+      "description": "antd Table pagination config (subproperties mirror antd).",
+      "properties": {
+        "current": {
+          "description": "server-side pagination: the 1-based current page (controlled). Usually driven by the request `page` param, not the CR.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "defaultPageSize": {
+          "description": "default page size",
+          "format": "int32",
+          "type": "integer"
+        },
+        "hideOnSinglePage": {
+          "description": "hide the pager when there is a single page",
+          "type": "boolean"
+        },
+        "pageSize": {
+          "description": "number of rows per page",
+          "format": "int32",
+          "type": "integer"
+        },
+        "position": {
+          "description": "pager position(s)",
+          "items": {
+            "enum": [
+              "topLeft",
+              "topCenter",
+              "topRight",
+              "bottomLeft",
+              "bottomCenter",
+              "bottomRight"
+            ],
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "simple": {
+          "description": "use the simple pager",
+          "type": "boolean"
+        },
+        "total": {
+          "description": "server-side pagination: the TOTAL row count across all pages (the widget's `dataSource` holds only the current page/window). Set by the widgetDataTemplate from the full list length so the pager renders the correct number of pages. When present, the Table uses controlled server-side pagination (each page fetched on demand) instead of client-side slicing of dataSource.",
+          "format": "int32",
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "prefix": {
+      "description": "it's the filters prefix to get right values",
+      "type": "string"
+    },
+    "rowNavigateTo": {
+      "description": "optional route path to navigate to on row click; `{valueKey}` placeholders are filled from that row's cells (e.g. /compositions/{ns}/{name})",
+      "type": "string"
+    },
+    "size": {
+      "description": "antd Table size. Defaults to 'middle' when omitted (matching Button), so an unset value has a documented, Brand-consistent density rather than antd's raw default",
+      "enum": [
+        "large",
+        "middle",
+        "small"
+      ],
+      "type": "string"
+    },
+    "watch": {
+      "description": "live-refresh watch: involvedObject(s) this widget is tied to (see src/schemas/watch.schema.json). A matching k8s event refetches the widget.",
+      "items": {
+        "properties": {
+          "apiVersion": {
+            "description": "group/version, e.g. composition.krateo.io/v1alpha1",
+            "type": "string"
+          },
+          "kind": {
+            "description": "e.g. DemoClaim",
+            "type": "string"
+          },
+          "name": {
+            "description": "a specific object; omit to match any object of this kind (\"GVR-level\")",
+            "type": "string"
+          },
+          "namespace": {
+            "description": "scope to a namespace; omit to match any",
+            "type": "string"
+          }
+        },
+        "required": [
+          "apiVersion",
+          "kind"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "allowedResources",
+    "columns"
+  ],
+  "type": "object"
+}

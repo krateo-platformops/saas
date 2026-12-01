@@ -1,0 +1,21 @@
+# `kyverno test` case for the tenant role policies, run against the policies as the chart
+# renders them (policies.yaml is written into each case by ../../test_tenant_admin.sh).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-admin-guard-bad-user
+policies:
+  - policies.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: tenant-roles-guard
+    isValidatingPolicy: true
+    kind: ConfigMap
+    resources: [tenant-roles]
+    result: fail
+  - policy: tenant-roles-guard
+    isValidatingPolicy: true
+    kind: ConfigMap
+    resources: [other-config]
+    result: skip

@@ -1,0 +1,46 @@
+{{- if .Values.composer.enabled }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: {{ .Release.Name }}-capability-catalog-table
+  namespace: {{ .Release.Namespace }}
+spec:
+  widgetData:
+    allowedResources: []
+    columns:
+    - title: Title
+      valueKey: title
+    - title: Capability
+      valueKey: id
+    - title: ClusterRole
+      valueKey: name
+    - title: Enforcement
+      valueKey: enforcement
+    - title: Requires ACR
+      valueKey: requiresAcr
+    - title: Aggregates to
+      valueKey: aggregateTo
+    # Rows are bound through `dataSource` (with `pagination`), the current Table widget
+    # schema. The older `data`/`pageSize` are not in the Table CRD: the apiserver prunes
+    # them, and snowplow rejects a resolved widget carrying `data` ("forbidden property").
+    dataSource: []
+    pagination:
+      defaultPageSize: 10
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >
+        ${
+          (.capabilities // [])
+          | map([
+              { valueKey:"title",       kind:"jsonSchemaType", type:"string", stringValue:(.title // "") },
+              { valueKey:"id",          kind:"jsonSchemaType", type:"string", stringValue:(.id // "") },
+              { valueKey:"name",        kind:"jsonSchemaType", type:"string", stringValue:(.name // "") },
+              { valueKey:"enforcement", kind:"jsonSchemaType", type:"string", stringValue:(.enforcement // "") },
+              { valueKey:"requiresAcr", kind:"jsonSchemaType", type:"string", stringValue:(.requiresAcr // "") },
+              { valueKey:"aggregateTo", kind:"jsonSchemaType", type:"string", stringValue:(.aggregateTo // "") }
+          ])
+        }
+  apiRef:
+    name: {{ .Release.Name }}-capability-catalog
+    namespace: {{ .Release.Namespace }}
+{{- end }}

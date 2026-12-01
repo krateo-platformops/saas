@@ -1,0 +1,31 @@
+{{- /*
+Per-capability ClusterRole:
+  - label krateo.io/capability=true marks it as a catalog entry
+  - label krateo.io/capability-id allows custom roles to aggregate it via aggregationRule
+  - labels rbac.krateo.io/aggregate-to-<role> auto-join predefined aggregating roles
+  - annotations carry the human-readable metadata (title / enforcement layer / required ACR)
+*/}}
+{{- range .Values.capabilities }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $.Values.capabilityRoles.namePrefix }}{{ .id }}
+  labels:
+    krateo.io/capability: "true"
+    krateo.io/capability-id: {{ .id | quote }}
+    {{- range .aggregateTo }}
+    rbac.krateo.io/aggregate-to-{{ . }}: "true"
+    {{- end }}
+  annotations:
+    krateo.io/title: {{ .title | default .id | quote }}
+    krateo.io/enforcement: {{ .enforcement | default "rbac" | quote }}
+    {{- with .requiresAcr }}
+    krateo.io/requires-acr: {{ . | quote }}
+    {{- end }}
+rules:
+{{- if .rules }}
+{{ toYaml .rules | indent 2 }}
+{{- else }} []
+{{- end }}
+{{- end }}

@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-roles
+  namespace: krateo-system
+data:
+  acme: auditor
+  globex: tenant-admin
+  initech: tenant-reader
+---
+# Another ConfigMap in the same namespace: the guard does not apply to it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: other-config
+  namespace: krateo-system
+data:
+  acme: emperor

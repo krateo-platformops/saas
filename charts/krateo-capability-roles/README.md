@@ -1,0 +1,194 @@
+# krateo-capability-roles
+
+Mechanism chart for the capability catalog + role model. CRD-free, native RBAC only.
+
+## What it renders
+
+1. **Capability ClusterRoles** — one per entry in `capabilities`:
+   - labels: `krateo.io/capability: "true"`, `krateo.io/capability-id: <id>`, and one
+     `rbac.krateo.io/aggregate-to-<role>: "true"` per `aggregateTo` entry
+   - annotations: `krateo.io/title`, `krateo.io/enforcement` (`rbac|abac|acr|cross-org`),
+     `krateo.io/requires-acr` (optional)
+2. **Predefined aggregating ClusterRoles** (`aggregationRoles.roles`) — each carries an
+   `aggregationRule` selecting `rbac.krateo.io/aggregate-to-<name>=true`. Installing any
+   service chart that ships capability ClusterRoles self-extends these roles: the
+   apiserver aggregates the rules automatically, no CMP-core change.
+3. **snowplow composer** (`composer.enabled`):
+   - `RESTAction` capability catalog — lists labeled ClusterRoles with their metadata
+   - `Table` — catalog view (title / enforcement / required ACR / aggregation targets)
+   - `Form` custom-role composer — emits a ClusterRole whose `aggregationRule` selects the
+     chosen `krateo.io/capability-id` labels (compose from capabilities, never raw verbs)
+   - `Form` role grant — emits a `RoleBinding` binding a User/Group/ServiceAccount to a
+     predefined role, custom role, or single capability in a target namespace
+   - Admin page (`composer.page.enabled`, on by default): a `Flex` + `PageHeader` laying
+     out the catalog, the role-grant form and the custom-role composer, listed in the
+     sidebar at `/settings/capabilities` under **Administration** through the portal's
+     `krateo.io/nav-*` annotations. The sidebar is resolved as the signed-in user, so the
+     page shows only for identities that can read Flexes in the release namespace:
+     platform admins, never tenants. `tests/test_page.py` (CI) checks that every ref
+     resolves to a widget the chart renders.
+
+## snowplow ref-resolution rules (verified)
+
+The composer widgets follow rules verified in the snowplow and frontend codebases:
+
+1. **First id match wins.** A rest action's `resourceRefId` is resolved against
+   `status.resourcesRefs` with `Array.find` (frontend `src/utils/utils.ts`,
+   `getResourceRef`). The role-grant form therefore binds exactly ONE static
+   `rolebindings` POST ref instead of iterating one ref per namespace under a
+   shared id (only the first was ever used).
+2. **The payload drives `name`/`namespace` at submit.** For actions with a form
+   payload, the frontend rewrites the `/call` URL's `name` and `namespace` query
+   params from `payload.metadata` (frontend `src/hooks/useHandleActions.ts`,
+   `updateNameNamespace`) — the RoleBinding lands in the namespace selected in
+   the form; the ref's namespace is only a resolve-time placeholder.
+3. **Cluster-scoped writes omit `namespace`.** Since snowplow#156, `/call` serves
+   cluster-scoped objects when the `namespace` query param is absent. It resolves
+   the resource's scope and drops the `namespaces/<ns>` path segment
+   (`internal/handlers/call.go`, `validateRequest`). A namespaced resource without a
+   namespace is still rejected.
+
+### Known limitation
+
+The custom-role composer emits a `ClusterRole` (cluster-scoped). Rule 3 covers it
+on the snowplow side. The portal must also leave `namespace` out instead of
+sending `namespace=undefined`, which frontend#528 fixes (frontend#529). Until a
+frontend with that fix is deployed, the custom-role composer submit fails with a
+404. The role-grant form (namespaced `RoleBinding`) works either way.
+
+## Tenant reader (`tenantReader`)
+
+Tenants need to read the resources their compositions manage. The portal's
+composition Relations graph fetches them as the tenant. A tenant must never see
+Secrets, and must never hold a cluster-scoped grant. With `tenantReader.enabled`
+(the default) the chart renders:
+
+| Object | Purpose |
+|---|---|
+| ClusterRole `krateo-role-tenant-reader` | Aggregating, empty by itself. It absorbs every ClusterRole labeled `rbac.krateo.io/aggregate-to-tenant-reader: "true"`. |
+| GeneratingPolicy `krateo-tenant-reader-binding` | `policies.kyverno.io/v1`. In every Namespace labeled `krateo.io/tenant: "true"` it creates the RoleBinding `krateo-tenant-reader` for `User:<krateo.io/tenant-user>`. It applies to existing tenants too (`generateExisting`), recreates the binding every time it is deleted (`synchronize`), and sees namespaces that Kyverno's background controller creates or updates, as tenant onboarding does (`skipBackgroundRequests: false`; Kyverno's default skips them). |
+| ValidatingPolicy `krateo-tenant-reader-guard` | `policies.kyverno.io/v1`, `Deny`. Rejects any ClusterRole aggregated into the tenant reader unless it only grants `get`/`list`/`watch`. Secrets, wildcard resources or API groups, `nonResourceURLs` and nested aggregation are all rejected. Background evaluation reports existing ClusterRoles too. |
+
+Both policies use the `policies.kyverno.io/v1` API. The legacy `kyverno.io/v1`
+ClusterPolicy is deprecated from Kyverno 1.19 and is being removed (kyverno#17493).
+
+**Prerequisite: Kyverno 3.9.2 with the platform values.** The Kyverno install must
+carry [`policies/kyverno/kyverno-values.yaml`](../../policies/kyverno/kyverno-values.yaml)
+before this chart is installed. It grants Kyverno's admission, background and reports
+controllers what these two policies need. That includes `bind` on the tenant reader
+role by name, so the background controller never holds the aggregated permissions
+itself.
+
+These grants live with the Kyverno install, not in this chart. Kyverno checks its own
+permissions when a policy is created. Grants shipped next to the policies reach
+Kyverno's roles through RBAC aggregation, which is asynchronous, so in a single
+release the binding policy is rejected (`kyverno-admission-controller requires
+permissions get for resource …/RoleBinding`). Without the prerequisite the install
+fails with that message. To upgrade an existing Kyverno, see
+[`policies/kyverno/upgrade`](../../policies/kyverno/upgrade/README.md).
+
+**Granting tenants read on your kinds.** A chart that creates resources in tenant
+namespaces declares a read-only capability that joins the tenant reader. No change
+to this chart or to the policy is needed:
+
+```yaml
+capabilities:
+  - id: selfservice-resources-read
+    title: Read self-service resources
+    aggregateTo: [tenant-reader]
+    rules:
+      - apiGroups: [""]
+        resources: [services]
+        verbs: [get, list, watch]
+      - apiGroups: [gateway.networking.k8s.io]
+        resources: [gateways, httproutes]
+        verbs: [get, list, watch]
+```
+
+A tenant user can read those kinds only in their own namespace. They cannot
+read them in other tenants' namespaces or cluster-wide, and they can never read
+Secrets.
+
+**Why a separate policy.** The tenant onboarding policy (`tenant-namespace-on-login`)
+must not be edited. Its legacy generate rules are immutable, and deleting that policy
+deletes every tenant namespace it generated. Deleting or uninstalling
+`krateo-tenant-reader-binding` only removes the RoleBindings it generated.
+
+**Changing names later.** Changing `bindingName`, `roleName`, `tenantNamespaceLabel` or
+`tenantUserLabel` on a live install is not covered by the tests. Uninstall and
+reinstall the chart instead; that only recreates the tenant RoleBindings.
+
+**Proof.** Proven end to end on kind against Kyverno chart 3.9.2 (v1.19.2) installed
+with the platform values. The run covers:
+- bindings for tenants that existed before the chart and tenants created after it;
+- a tenant onboarded by Kyverno (`policies/kyverno/tenant-onboarding.yaml` creating the
+  namespace from a `<user>-clientconfig` Secret), bound with no other namespace update;
+- the access boundary, checked by impersonating the tenant user;
+- extending tenant access by aggregation alone;
+- all seven guard rejections, and the guard ignoring unrelated ClusterRoles;
+- re-creation after repeated deletion;
+- an uninstall that touches only its own RoleBindings.
+
+`tests/test_tenant_reader.sh` runs the rendered policies through `kyverno test`
+(CLI v1.19.2) in CI, and it fails when the guard or the binding is weakened, or when the
+binding stops evaluating the background controller's requests.
+
+## Tenant role (`tenantAdmin`)
+
+Every tenant user is, by default, **`tenant-admin` of their own namespace**: the catalog role
+`krateo-role-tenant-admin`, bound with a RoleBinding in that namespace (never a
+ClusterRoleBinding). An admin can give one user another of the catalog's roles by listing
+them in the ConfigMap `krateo-system/tenant-roles`:
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-roles
+  namespace: krateo-system
+data:
+  acme: auditor        # acme's namespace binding becomes krateo-tenant-auditor
+  globex: read-only
+```
+
+| Object | What it does |
+|---|---|
+| GeneratingPolicy `tenant-admin-binding` | In each tenant namespace (label `tenantReader.tenantNamespaceLabel=true`, user from `tenantReader.tenantUserLabel`), one RoleBinding to `<aggregationRoles.namePrefix><role>`: the user's entry in the ConfigMap, else `tenantAdmin.defaultRole`. Binding names are per role (`krateo-tenant-admin`, `krateo-tenant-auditor`, ...) because a RoleBinding's roleRef cannot change. A role change creates the new binding first, then removes the old one. An entry that names no catalog role binds nothing (the user keeps only the tenant reader binding). A **machine** is bound nothing: an identity whose `<user>-clientconfig` carries an `authn.krateo.io/strategy` listed in `tenantAdmin.machineIdentities.strategies` (`serviceaccount`, `self`). |
+| ValidatingPolicy `tenant-roles-guard` | `Deny`: each entry of the ConfigMap names one of the catalog's roles under a lowercase user name, and there is no `binaryData`. Background evaluation reports an existing bad entry. |
+| MutatingPolicy `tenant-roles-resync` | A ConfigMap edit is not an event of the tenant namespaces, so this touches every tenant namespace (annotation `krateo.io/tenant-roles-sync`), and the binding is re-evaluated at once. |
+
+Change a tenant's role in the ConfigMap, never by deleting the binding: `synchronize` brings it
+back. Kyverno's background controller needs `bind` on each role it may bind, plus `update` on
+namespaces and `get` on the ConfigMap and on the clientconfig Secrets: `policies/kyverno/kyverno-values.yaml`. Like the tenant
+reader policies, these never touch the tenant onboarding policy (`tenant-namespace-on-login`),
+whose generate rules are immutable and whose deletion deletes every tenant namespace.
+
+Onboarding owns the tenant namespace's metadata and removes the resync annotation at the user's next
+sign-in. That is harmless: the annotation only wakes the binding up, nothing puts it back until the
+ConfigMap changes again, and the bindings stay (checked on a cluster with Kyverno 3.9.2 and the legacy
+onboarding policy: no rewriting over idle minutes, and a later role change still takes effect).
+
+Tests: `tests/test_tenant_admin.sh` (rendered structure, the guard, and the default binding). A
+role change through the ConfigMap and the machine rule need a cluster and are verified on a live
+install.
+
+## Tier split
+
+This chart ships only the generic mechanism. Concrete capability entries belong to each
+service's chart (its `values.schema.json` contract), and the actual predefined-role
+bundles/names are assembly configuration overriding `aggregationRoles.roles`. The
+defaults here are reference examples.
+
+## Usage (reference example)
+
+```yaml
+capabilities:
+  - id: example-logs-read
+    title: Read workload logs
+    enforcement: rbac
+    aggregateTo: [operator, read-only]
+    rules:
+      - apiGroups: [""]
+        resources: ["pods/log"]
+        verbs: ["get", "list"]
+```

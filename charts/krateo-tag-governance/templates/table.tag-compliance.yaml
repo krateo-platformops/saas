@@ -1,0 +1,48 @@
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: {{ .Release.Name }}-tag-compliance-table
+  namespace: {{ .Release.Namespace }}
+spec:
+  widgetData:
+    allowedResources: []
+    columns:
+    - title: Policy
+      valueKey: policy
+    - title: Rule
+      valueKey: rule
+    - title: Kind
+      valueKey: resourceKind
+    - title: Name
+      valueKey: resourceName
+    - title: Namespace
+      valueKey: resourceNamespace
+    - title: Severity
+      valueKey: severity
+    - title: Message
+      valueKey: message
+    # Rows are bound through `dataSource` (with `pagination`), the current Table
+    # widget schema. The older `data`/`pageSize` fields are no longer in the Table
+    # CRD: the apiserver prunes them, and a template writing to `data` left the
+    # compliance table empty.
+    dataSource: []
+    pagination:
+      defaultPageSize: {{ .Values.governance.reportPageSize }}
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${
+          (.violations // [])
+          | map([
+              { valueKey:"policy",            kind:"jsonSchemaType", type:"string", stringValue:(.policy // "") },
+              { valueKey:"rule",              kind:"jsonSchemaType", type:"string", stringValue:(.rule // "") },
+              { valueKey:"resourceKind",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceKind // "") },
+              { valueKey:"resourceName",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceName // "") },
+              { valueKey:"resourceNamespace", kind:"jsonSchemaType", type:"string", stringValue:(.resourceNamespace // "") },
+              { valueKey:"severity",          kind:"jsonSchemaType", type:"string", stringValue:(.severity // "") },
+              { valueKey:"message",           kind:"jsonSchemaType", type:"string", stringValue:(.message // "") }
+          ])
+        }
+  apiRef:
+    name: {{ .Release.Name }}-tag-compliance
+    namespace: {{ .Release.Namespace }}

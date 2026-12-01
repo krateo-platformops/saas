@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Regression test for the tenant role policies (templates/tenant-admin-policies.yaml).
+#
+# 1. The rendered policies agree with the chart: the role list is exactly the catalog's roles
+#    (aggregationRoles.roles plus tenantReader.roleName), every GeneratingPolicy evaluates the
+#    background controller's requests (onboarding creates tenant namespaces through it), and the
+#    chart renders no ClusterRoleBinding.
+#    The binding is conditioned on the login not being a machine, read from the one annotation
+#    of its clientconfig Secret; with no strategies listed, no Secret is looked up at all.
+# 2. An invalid tenantAdmin.defaultRole fails the render.
+# 3. `kyverno test` runs each case in tests/tenant-admin against the policies as rendered:
+#    the guard accepts a valid roles ConfigMap, refuses an unknown role, a malformed user name
+#    and binaryData, and ignores other ConfigMaps; the binding gives a tenant the default
+#    RoleBinding when no roles ConfigMap exists.
+# Role changes through the ConfigMap, the resync and the machine rule need a cluster (resource.Get,
+# background controller): they are verified on a live install.
+#
+# Requires: helm, kyverno CLI (>= 1.19), python3 with PyYAML. Run from anywhere.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+CHART="$(dirname "$HERE")"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+
+helm template cr "$CHART" --show-only templates/tenant-admin-policies.yaml > "$WORK/policies.yaml"
+helm template cr "$CHART" > "$WORK/all.yaml"
+
+python3 -I - "$WORK/policies.yaml" "$WORK/all.yaml" "$CHART/values.yaml" <<'PY'
+import json, sys, yaml
+pol = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+allk = [d.get("kind") for d in yaml.safe_load_all(open(sys.argv[2])) if d]
+vals = yaml.safe_load(open(sys.argv[3]))
+want = [r["name"] for r in vals["aggregationRoles"]["roles"]] + [vals["tenantReader"]["roleName"]]
+byname = {p["metadata"]["name"]: p for p in pol}
+assert set(byname) == {"tenant-admin-binding", "tenant-roles-guard", "tenant-roles-resync"}, \
+    "FAIL  rendered policies: %s" % sorted(byname)
+for name in ("tenant-admin-binding", "tenant-roles-guard"):
+    roles = {v["name"]: v["expression"] for v in byname[name]["spec"]["variables"]}["roles"]
+    assert json.loads(roles) == want, "FAIL  %s roles %s, want the catalog's %s" % (name, roles, want)
+print("PASS  binding and guard list exactly the catalog's roles: %s" % want)
+skip = (byname["tenant-admin-binding"]["spec"].get("evaluation") or {}).get("skipBackgroundRequests")
+assert skip is False, "FAIL  tenant-admin-binding: evaluation.skipBackgroundRequests is %r, want false" % skip
+print("PASS  tenant-admin-binding evaluates the background controller's requests")
+bvars = {v["name"]: v["expression"] for v in byname["tenant-admin-binding"]["spec"]["variables"]}
+assert bvars["bindings"].lstrip().startswith("!variables.isMachine &&"), \
+    "FAIL  tenant-admin-binding: the binding is not conditioned on the login not being a machine"
+for s in vals["tenantAdmin"]["machineIdentities"]["strategies"]:
+    assert json.dumps(s) in bvars["isMachine"], "FAIL  isMachine does not name strategy %r" % s
+assert ".data" not in bvars["isMachine"] and "authn.krateo.io/strategy" in bvars["isMachine"], \
+    "FAIL  isMachine must read the strategy annotation and never the Secret's data"
+print("PASS  the binding skips machines, by the strategy annotation only")
+assert "ClusterRoleBinding" not in allk, "FAIL  the chart renders a ClusterRoleBinding; tenant grants must be namespaced"
+print("PASS  chart renders no ClusterRoleBinding")
+PY
+
+if helm template cr "$CHART" --set tenantAdmin.defaultRole=emperor >/dev/null 2>&1; then
+  echo "FAIL  an invalid tenantAdmin.defaultRole rendered"; exit 1
+fi
+echo "PASS  an invalid tenantAdmin.defaultRole fails the render"
+
+if helm template cr "$CHART" --set-json 'tenantAdmin.machineIdentities.strategies=[]' \
+     --show-only templates/tenant-admin-policies.yaml | grep -E 'isMachine|"secrets"' >/dev/null; then
+  echo "FAIL  with no machine strategies the binding still looks a Secret up"; exit 1
+fi
+echo "PASS  with no machine strategies no Secret is looked up"
+
+for c in "$HERE"/tenant-admin/*/; do
+  name="$(basename "$c")"
+  mkdir -p "$WORK/cases/$name"
+  cp "$c"* "$WORK/cases/$name/"
+  cp "$WORK/policies.yaml" "$WORK/cases/$name/"
+done
+kyverno test "$WORK/cases"

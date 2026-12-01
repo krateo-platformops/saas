@@ -1,0 +1,2 @@
+# Test script and recorded fixtures: CI-only, not part of the published chart.
+tests/

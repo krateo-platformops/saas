@@ -1,0 +1,142 @@
+# Tenant onboarding, as a Kyverno GeneratingPolicy (policies.kyverno.io/v1).
+#
+# It replaces the ClusterPolicy tenant-namespace-on-login (kyverno.io/v1, deprecated
+# from Kyverno 1.19 and being removed, kyverno#17493). It renders exactly what the live
+# policy renders: the Namespace tenant-<user> (labels krateo.io/tenant=true and
+# krateo.io/tenant-user=<user>), Role tenant-composition-role, RoleBinding
+# tenant-composition-rolebinding for User:<user>, LimitRange tenant-default-requests and
+# ResourceQuota tenant-quota. The trigger is the <user>-clientconfig Secret that authn
+# writes into krateo-system on every login. What changes:
+# - Only tenants are onboarded. authn (0.28.0+) stamps every clientconfig with the
+#   identity's certificate groups (annotation authn.krateo.io/groups, one group per
+#   line). A login becomes a tenant only when those groups include `tenants`. Platform
+#   admins (admins), authn's own identity (authn), service identities (krateo:services,
+#   krateo:snowplow-seed, ...) and any login without the annotation get no tenant: the
+#   rule fails closed. The legacy policy onboarded every login, services included
+#   (e.g. tenant-snowplow-seed).
+# - Self-healing. A deleted Role, quota, etc. is recreated (synchronize). The legacy
+#   policy never did this, on Kyverno 1.13 or 1.19.
+# - Deleting this policy never deletes tenants (orphanDownstreamOnPolicyDelete). Deleting
+#   the legacy policy deleted every tenant namespace it had generated.
+# - generateExisting onboards every existing tenant login. useServerSideApply updates existing
+#   managed objects in place.
+#
+# Requires authn 0.28.0+ (the groups annotation, and its startup backfill of existing
+# clientconfigs) and Kyverno 3.9.2 with kyverno-values.yaml: grants for onboarding and
+# the reports-controller Secret read without which a GeneratingPolicy
+# never reports Ready (kyverno#18351). The migration from the legacy policy, and its proof
+# on kind, are in onboarding-migration/.
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: tenant-onboarding
+spec:
+  # Server-side apply: a tenant the legacy policy created is patched in place (same
+  # UID) and becomes managed, so it is self-healed like a new one.
+  useServerSideApply: true
+  evaluation:
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+    orphanDownstreamOnPolicyDelete:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [secrets]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: krateo-system
+  matchConditions:
+    - name: is-a-login
+      expression: object.metadata.name.endsWith("-clientconfig")
+    # The group a login must hold to be onboarded. Literal "\n": the YAML block scalar
+    # keeps the backslash, and CEL reads it as a newline (authn's separator).
+    - name: is-a-tenant
+      expression: >-
+        has(object.metadata.annotations) &&
+        "authn.krateo.io/groups" in object.metadata.annotations &&
+        object.metadata.annotations["authn.krateo.io/groups"].split("\n").exists(g, g == "tenants")
+  variables:
+    - name: user
+      expression: object.metadata.name.substring(0, size(object.metadata.name) - size("-clientconfig"))
+    - name: ns
+      expression: '"tenant-" + variables.user'
+    - name: namespace
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("Namespace"),
+            "metadata": dyn({
+              "name": dyn(variables.ns),
+              "labels": dyn({
+                "krateo.io/tenant": dyn("true"),
+                "krateo.io/tenant-user": dyn(variables.user)
+              })
+            })
+          }
+        ]
+    - name: inNamespace
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("Role"),
+            "metadata": dyn({"name": dyn("tenant-composition-role"), "namespace": dyn(variables.ns)}),
+            "rules": dyn([
+              {
+                "apiGroups": dyn(["composition.krateo.io"]),
+                "resources": dyn(["*"]),
+                "verbs": dyn(["create", "get", "list", "watch", "delete", "update", "patch"])
+              },
+              {
+                "apiGroups": dyn(["templates.krateo.io"]),
+                "resources": dyn(["*"]),
+                "verbs": dyn(["get", "list", "watch"])
+              }
+            ])
+          },
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("RoleBinding"),
+            "metadata": dyn({"name": dyn("tenant-composition-rolebinding"), "namespace": dyn(variables.ns)}),
+            "roleRef": dyn({
+              "apiGroup": dyn("rbac.authorization.k8s.io"),
+              "kind": dyn("Role"),
+              "name": dyn("tenant-composition-role")
+            }),
+            "subjects": dyn([
+              {"apiGroup": dyn("rbac.authorization.k8s.io"), "kind": dyn("User"), "name": dyn(variables.user)}
+            ])
+          },
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("LimitRange"),
+            "metadata": dyn({"name": dyn("tenant-default-requests"), "namespace": dyn(variables.ns)}),
+            "spec": dyn({
+              "limits": dyn([
+                {"type": dyn("Container"), "defaultRequest": dyn({"cpu": dyn("50m"), "memory": dyn("64Mi")})}
+              ])
+            })
+          },
+          {
+            "apiVersion": dyn("v1"),
+            "kind": dyn("ResourceQuota"),
+            "metadata": dyn({"name": dyn("tenant-quota"), "namespace": dyn(variables.ns)}),
+            "spec": dyn({
+              "hard": dyn({
+                "persistentvolumeclaims": dyn("10"),
+                "pods": dyn("100"),
+                "requests.cpu": dyn("14"),
+                "requests.memory": dyn("24Gi")
+              })
+            })
+          }
+        ]
+  generate:
+    - expression: generator.Apply("", variables.namespace)
+    - expression: generator.Apply(variables.ns, variables.inNamespace)

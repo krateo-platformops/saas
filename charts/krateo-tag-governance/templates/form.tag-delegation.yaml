@@ -1,0 +1,93 @@
+{{- /*
+Delegation form (delegate + notify): records a Kubernetes Event against the
+non-compliant resource. The Event reason ({{ .Values.notifications.eventReason }})
+is the hook for the alerting/notification pipeline (in-portal + email) and Autopilot.
+
+A SINGLE static resource ref is enough (and deterministic). Verified against the
+snowplow + frontend codebases:
+  - the submit action picks the first status.resourcesRefs entry whose id matches
+    resourceRefId (frontend src/utils/utils.ts getResourceRef -> Array.find), so
+    iterating one ref per target namespace under a shared id only ever used the
+    first one anyway;
+  - at submit time the frontend rewrites the /call URL's `name`/`namespace` query
+    params from payload.metadata (frontend src/hooks/useHandleActions.ts
+    updateNameNamespace), so the Event is POSTed into the namespace set in the
+    payload below - the target's namespace ("default" for cluster-scoped targets,
+    matching core/v1 Event validation for cluster-scoped involvedObjects). The
+    ref's namespace is only the resolve-time RBAC-precheck/path placeholder.
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: {{ .Release.Name }}-tag-delegation-form
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  widgetData:
+    schema:
+      type: object
+      required:
+        - target
+        - assignee
+      properties:
+        target:
+          type: string
+          description: Non-compliant resource to delegate (namespace/Kind/name)
+          enum: []
+        assignee:
+          type: string
+          description: User or group the remediation is delegated to
+        note:
+          type: string
+          description: Optional note for the assignee
+    submitActionId: delegate-remediation
+    actions:
+      rest:
+        - id: delegate-remediation
+          resourceRefId: event-to-post
+          type: rest
+          successMessage: '${ "Remediation delegated: " + .response.message }'
+          payloadToOverride:
+          - name: metadata
+            value: >-
+              ${
+                {
+                  generateName: "tag-remediation-",
+                  namespace: ((.json.target | split("/") | .[0]) as $ns | if $ns == "" then "default" else $ns end)
+                }
+              }
+          - name: involvedObject
+            value: >-
+              ${
+                (.json.target | split("/")) as $t
+                | { kind: $t[1], name: $t[2], namespace: $t[0] }
+              }
+          - name: reason
+            value: {{ .Values.notifications.eventReason | quote }}
+          - name: type
+            value: "Warning"
+          - name: message
+            value: >-
+              ${
+                "Tag remediation for " + .json.target
+                + " delegated to " + .json.assignee
+                + (if (.json.note // "") != "" then " - " + .json.note else "" end)
+              }
+          - name: source
+            value: '${ { component: "krateo-tag-governance" } }'
+          headers:
+          - "Content-Type: application/json"
+  widgetDataTemplate:
+    - forPath: schema.properties.target.enum
+      expression: ${ .targets // [] }
+  resourcesRefs:
+    items:
+      - id: event-to-post
+        apiVersion: v1
+        namespace: {{ .Release.Namespace }}
+        resource: events
+        verb: POST
+  apiRef:
+    name: {{ .Release.Name }}-tag-compliance
+    namespace: {{ .Release.Namespace }}

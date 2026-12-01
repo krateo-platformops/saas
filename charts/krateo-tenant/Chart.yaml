@@ -1,0 +1,31 @@
+apiVersion: v2
+name: krateo-tenant
+description: A Krateo SaaS tenant blueprint - deploys a vCluster with Krateo PlatformOps pre-installed
+
+type: application
+
+version: 0.2.0
+
+home: https://krateo.io
+icon: "https://raw.githubusercontent.com/krateoplatformops/krateo/main/docs/media/logo.svg"
+keywords:
+  - krateo
+  - saas
+  - tenant
+  - vcluster
+sources:
+  - https://github.com/krateo-platformops/saas
+
+annotations:
+  krateo.io/category: application
+  krateo.io/maturity: stable
+  krateo.io/display-name: Krateo Tenant
+  krateoSupportedVersion: ">= 2.5.1"
+
+dependencies:
+  - name: vcluster
+    version: "0.24.1"
+    repository: "https://charts.loft.sh"
+  - name: krateo-tenant-composition-page
+    version: "0.2.0"
+    repository: "oci://ghcr.io/krateo-platformops/krateo-saas"

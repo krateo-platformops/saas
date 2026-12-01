@@ -1,0 +1,145 @@
+{{- /*
+Tenant reader policies, written on the policies.kyverno.io/v1 API.
+kyverno.io/v1 ClusterPolicy is deprecated from Kyverno 1.19.
+
+These policies are SEPARATE from the tenant onboarding policy
+(tenant-namespace-on-login) on purpose:
+- its generate rules are immutable;
+- deleting it deletes every tenant namespace it generated.
+Adding tenant access there is not an option.
+
+binding: one namespaced RoleBinding per tenant namespace, binding the tenant reader
+  role to User:<tenantUserLabel>.
+  - skipBackgroundRequests: false. Tenant onboarding (tenant-onboarding, and the
+    legacy tenant-namespace-on-login) creates the tenant namespace through Kyverno's
+    background controller, and a GeneratingPolicy ignores admission requests from that
+    controller unless this is false: Kyverno v1.19.2 defaults it to true
+    (pkg/webhooks/resource/gpol/handler.go). With the default, a tenant onboarded by
+    Kyverno got no binding until something else updated its namespace (live on
+    krateo-demo, reproduced on kind). No loop: the policy generates RoleBindings, which
+    it does not match.
+  - generateExisting: tenants that existed before the policy get it too.
+  - synchronize: the binding follows the namespace and comes back if deleted.
+  - orphanDownstreamOnPolicyDelete is left false, so removing the policy removes
+    only these RoleBindings.
+  - The tenant holds no cluster-scoped binding; the grant stays in its namespace.
+
+guard: every ClusterRole that aggregates into the tenant reader role must be
+  read-only (get/list/watch) and must not reach Secrets. A tenant namespace holds the
+  TLS private key, the child cluster credentials and the admin password, so the
+  exclusion is enforced, not left to each chart. It also rejects:
+  - wildcards (a `*` resource or API group includes Secrets);
+  - nonResourceURLs;
+  - nested aggregation, whose rules this guard could not see.
+
+Kyverno's controllers need extra permissions for both policies. They are granted in
+the Kyverno install (policies/kyverno/kyverno-values.yaml), not here: Kyverno checks
+them when a policy is created, and grants shipped next to the policy would arrive too
+late.
+*/}}
+{{- if .Values.tenantReader.enabled }}
+{{- $role := printf "%s%s" .Values.aggregationRoles.namePrefix .Values.tenantReader.roleName }}
+{{- $user := printf "object.metadata.?labels[%q].orValue(\"\")" .Values.tenantReader.tenantUserLabel }}
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: {{ .Values.tenantReader.policyNamePrefix }}binding
+  annotations:
+    policies.kyverno.io/title: Tenant reader binding
+    policies.kyverno.io/description: >-
+      Binds the {{ $role }} ClusterRole to each tenant in its own namespace, so tenants
+      can read the resources their compositions manage.
+spec:
+  evaluation:
+    skipBackgroundRequests: false
+    generateExisting:
+      enabled: true
+    synchronize:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+    objectSelector:
+      matchLabels:
+        {{ .Values.tenantReader.tenantNamespaceLabel }}: "true"
+  matchConditions:
+    - name: has-tenant-user
+      expression: {{ printf "%s != \"\"" $user | quote }}
+  variables:
+    - name: binding
+      expression: >-
+        [
+          {
+            "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+            "kind": dyn("RoleBinding"),
+            "metadata": dyn({
+              "name": dyn({{ .Values.tenantReader.bindingName | quote }}),
+              "namespace": dyn(string(object.metadata.name))
+            }),
+            "roleRef": dyn({
+              "apiGroup": dyn("rbac.authorization.k8s.io"),
+              "kind": dyn("ClusterRole"),
+              "name": dyn({{ $role | quote }})
+            }),
+            "subjects": dyn([
+              {
+                "apiGroup": dyn("rbac.authorization.k8s.io"),
+                "kind": dyn("User"),
+                "name": dyn(string({{ $user }}))
+              }
+            ])
+          }
+        ]
+  generate:
+    - expression: generator.Apply(object.metadata.name, variables.binding)
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: {{ .Values.tenantReader.policyNamePrefix }}guard
+  annotations:
+    policies.kyverno.io/title: Tenant reader guard
+    policies.kyverno.io/description: >-
+      ClusterRoles aggregated into {{ $role }} must be read-only and must not grant
+      access to Secrets.
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [clusterroles]
+    objectSelector:
+      matchLabels:
+        rbac.krateo.io/aggregate-to-{{ .Values.tenantReader.roleName }}: "true"
+  validations:
+    - expression: "!has(object.aggregationRule)"
+      message: >-
+        A ClusterRole aggregated into {{ $role }} must list its rules directly;
+        nested aggregation is not allowed.
+    - expression: >-
+        !has(object.rules) || object.rules.all(r, r.verbs.all(v, v in ['get', 'list', 'watch']))
+      message: A ClusterRole aggregated into {{ $role }} may only grant get, list and watch.
+    - expression: >-
+        !has(object.rules) || object.rules.all(r,
+          !has(r.resources) || r.resources.all(x,
+            x != 'secrets' && !x.startsWith('secrets/') && !x.contains('*')))
+      message: >-
+        A ClusterRole aggregated into {{ $role }} must not grant access to Secrets
+        or to wildcard resources.
+    - expression: >-
+        !has(object.rules) || object.rules.all(r,
+          !has(r.apiGroups) || r.apiGroups.all(g, g != '*'))
+      message: A ClusterRole aggregated into {{ $role }} must not use a wildcard API group.
+    - expression: >-
+        !has(object.rules) || object.rules.all(r,
+          !has(r.nonResourceURLs) || size(r.nonResourceURLs) == 0)
+      message: A ClusterRole aggregated into {{ $role }} must not grant nonResourceURLs.
+{{- end }}

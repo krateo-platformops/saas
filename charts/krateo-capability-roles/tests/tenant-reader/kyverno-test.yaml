@@ -1,0 +1,45 @@
+# `kyverno test` suite for the tenant reader policies, run against the policies as the
+# chart renders them (policies.yaml is written by ../test_tenant_reader.sh).
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: tenant-reader
+policies:
+  - policies.yaml
+resources:
+  - resources.yaml
+results:
+  # guard
+  - policy: krateo-tenant-reader-guard
+    isValidatingPolicy: true
+    kind: ClusterRole
+    resources: [ok-read-only]
+    result: pass
+  - policy: krateo-tenant-reader-guard
+    isValidatingPolicy: true
+    kind: ClusterRole
+    resources:
+      - bad-secrets
+      - bad-wildcard-resource
+      - bad-wildcard-group
+      - bad-write-verb
+      - bad-nonresource
+      - bad-nested-aggregation
+    result: fail
+  - policy: krateo-tenant-reader-guard
+    isValidatingPolicy: true
+    kind: ClusterRole
+    resources: [unlabeled-secrets]
+    result: skip
+  # binding
+  - policy: krateo-tenant-reader-binding
+    isGeneratingPolicy: true
+    kind: Namespace
+    resources: [tenant-acme]
+    generatedResource: generated-acme.yaml
+    result: pass
+  - policy: krateo-tenant-reader-binding
+    isGeneratingPolicy: true
+    kind: Namespace
+    resources: [tenant-nouser, team-a]
+    result: skip

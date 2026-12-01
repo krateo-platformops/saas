@@ -1,0 +1,116 @@
+name: Release Charts
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+env:
+  REGISTRY: ghcr.io/krateo-platformops/krateo-saas
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - name: Install yq
+        run: |
+          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
+          sudo chmod +x /usr/local/bin/yq
+
+      - name: Log in to GHCR
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Extract version from tag
+        id: version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+
+      - name: Update chart versions
+        run: |
+          VERSION=${{ steps.version.outputs.VERSION }}
+          # Stamp every chart in this repo to the release tag so one tag == one consistent version set.
+          # This folds the mechanism charts' independent 0.1.x lineage onto the release tag (see PR notes).
+          for chart in krateo-tenant-composition-page krateo-tenant-portal krateo-tenant krateo-saas-installer krateo-capability-roles krateo-tag-governance krateo-scheduled-export; do
+            sed -i "s/^version: .*/version: $VERSION/" charts/$chart/Chart.yaml
+            sed -i "s/^appVersion: .*/appVersion: $VERSION/" charts/$chart/Chart.yaml
+          done
+
+      - name: Stamp installer tenant chart version pins
+        run: |
+          VERSION=${{ steps.version.outputs.VERSION }}
+          # Stamp only this repo's own tenant chart pins in the installer values.yaml so they always
+          # name a version that this same release publishes. Anchored on the exact OCI url of each
+          # chart (end-of-line '$' so krateo-tenant does not also match krateo-tenant-portal), then
+          # rewrites the immediately-following 'version:' line. Every UPSTREAM dep pin
+          # (vcluster, cloudnativepg, authn, snowplow, kyverno, etc.) is left untouched.
+          f=charts/krateo-saas-installer/values.yaml
+          sed -i '\#url: oci://${{ env.REGISTRY }}/krateo-tenant$#{n;s/version: .*/version: "'"$VERSION"'"/}' "$f"
+          sed -i '\#url: oci://${{ env.REGISTRY }}/krateo-tenant-portal$#{n;s/version: .*/version: "'"$VERSION"'"/}' "$f"
+
+      - name: Update internal dependency versions
+        run: |
+          VERSION=${{ steps.version.outputs.VERSION }}
+          # krateo-tenant depends on krateo-tenant-composition-page
+          yq -i '(.dependencies[] | select(.name == "krateo-tenant-composition-page")).version = "'$VERSION'"' charts/krateo-tenant/Chart.yaml
+
+      # krateo-blueprints/charts PUBLISHING.md rule 14: charts are pushed through the organisation's chart-push
+      # action, whose push.sh retries GHCR's tag read-after-write race (and only that) onto the same digest. Locate
+      # mode: it outputs push.sh's path, and the next step runs it once per chart.
+      - name: Locate the shared chart push
+        id: chart-push
+        uses: krateo-platformops/.github/.github/actions/chart-push@e1d3e99215e80ae56eca4a67e9e061b2c73168b8 # 1.0.0
+
+      - name: Build and push charts (order matters for dependencies)
+        env:
+          CHART_PUSH: ${{ steps.chart-push.outputs.path }}
+          # push.sh reads the manifest back with these, after the registry login above.
+          REGISTRY_USERNAME: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ github.token }}
+        run: |
+          VERSION=${{ steps.version.outputs.VERSION }}
+
+          # 1. krateo-tenant-composition-page (no deps)
+          echo "=== Publishing krateo-tenant-composition-page ==="
+          helm package charts/krateo-tenant-composition-page -d dist/
+          bash "${CHART_PUSH}" dist/krateo-tenant-composition-page-$VERSION.tgz oci://${{ env.REGISTRY }}
+
+          # 2. krateo-tenant-portal (no deps)
+          echo "=== Publishing krateo-tenant-portal ==="
+          helm package charts/krateo-tenant-portal -d dist/
+          bash "${CHART_PUSH}" dist/krateo-tenant-portal-$VERSION.tgz oci://${{ env.REGISTRY }}
+
+          # 3. krateo-tenant (depends on vcluster + krateo-tenant-composition-page)
+          echo "=== Publishing krateo-tenant ==="
+          helm dependency update charts/krateo-tenant
+          helm package charts/krateo-tenant -d dist/
+          bash "${CHART_PUSH}" dist/krateo-tenant-$VERSION.tgz oci://${{ env.REGISTRY }}
+
+          # 4. krateo-saas-installer (no chart deps, references others via values)
+          echo "=== Publishing krateo-saas-installer ==="
+          helm package charts/krateo-saas-installer -d dist/
+          bash "${CHART_PUSH}" dist/krateo-saas-installer-$VERSION.tgz oci://${{ env.REGISTRY }}
+
+          # 5. krateo-capability-roles (mechanism chart, no deps)
+          echo "=== Publishing krateo-capability-roles ==="
+          helm package charts/krateo-capability-roles -d dist/
+          bash "${CHART_PUSH}" dist/krateo-capability-roles-$VERSION.tgz oci://${{ env.REGISTRY }}
+
+          # 6. krateo-tag-governance (mechanism chart, no deps)
+          echo "=== Publishing krateo-tag-governance ==="
+          helm package charts/krateo-tag-governance -d dist/
+          bash "${CHART_PUSH}" dist/krateo-tag-governance-$VERSION.tgz oci://${{ env.REGISTRY }}
+
+          # 7. krateo-scheduled-export (scheduled exports, no deps)
+          echo "=== Publishing krateo-scheduled-export ==="
+          helm package charts/krateo-scheduled-export -d dist/
+          bash "${CHART_PUSH}" dist/krateo-scheduled-export-$VERSION.tgz oci://${{ env.REGISTRY }}

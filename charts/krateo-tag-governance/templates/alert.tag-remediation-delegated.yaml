@@ -1,0 +1,39 @@
+{{- /*
+The "notify" delegation: the Form emits a Kubernetes Event (reason notifications.eventReason)
+against the non-compliant resource. The platform collector's k8s events watch writes that
+Event into ClickHouse (ResourceAttributes['telemetry.source'] = 'k8s-events'), and this Alert
+counts those rows, so every delegation fires through the existing alert pipeline (alerts
+page, incident flow), the same way the platform's own Event-based alerts do.
+
+It lives in notifications.alert.namespace (krateo-system), not the release namespace: the
+alert provider reads Alerts only from its own namespace.
+
+It notifies the platform team, not the named assignee personally; per-assignee routing is
+not part of this chart.
+*/}}
+{{- if .Values.notifications.alert.enabled }}
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: {{ .Release.Name }}-{{ .Release.Namespace }}-tag-remediation-delegated
+  namespace: {{ .Values.notifications.alert.namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  displayName: Tag remediation delegated
+  interval: {{ .Values.notifications.alert.interval | quote }}
+  # thresholdType `above` means value >= threshold, and the value of a log alert is a row
+  # COUNT. So `1` means "at least one delegation in the window"; `0` would fire on every
+  # evaluation, including an empty one (the alert provider rejects it). Matches the platform's
+  # own "at least one Event" alerts.
+  threshold: 1
+  thresholdType: above
+  message: >-
+    A tag-policy remediation was delegated from the tag governance page. The Kubernetes
+    Event on the resource names the target and the assignee.
+  where: >-
+    ResourceAttributes['telemetry.source'] = 'k8s-events'
+    AND JSONExtractString(Body, 'type') != 'DELETED'
+    AND JSONExtractString(Body, 'object', 'reason') = {{ .Values.notifications.eventReason | squote }}
+{{- end }}

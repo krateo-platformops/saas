@@ -1,0 +1,58 @@
+{{- if .Values.composer.enabled }}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: {{ .Release.Name }}-capability-catalog
+  namespace: {{ .Release.Namespace }}
+spec:
+  api:
+  - name: capabilityClusterRoles
+    path: "/apis/rbac.authorization.k8s.io/v1/clusterroles?labelSelector=krateo.io%2Fcapability%3Dtrue"
+    verb: GET
+    continueOnError: true
+    errorKey: capabilityClusterRolesError
+  - name: aggregatedClusterRoles
+    path: "/apis/rbac.authorization.k8s.io/v1/clusterroles?labelSelector=krateo.io%2Faggregated-role%3Dtrue"
+    verb: GET
+    continueOnError: true
+    errorKey: aggregatedClusterRolesError
+  - name: namespaces
+    path: "/api/v1/namespaces"
+    verb: GET
+    continueOnError: true
+    errorKey: namespacesError
+  filter: >
+    {
+      capabilities: [
+        (.capabilityClusterRoles.items // [])[]
+        | {
+            name: .metadata.name,
+            id: ((.metadata.labels // {})["krateo.io/capability-id"] // .metadata.name),
+            title: ((.metadata.annotations // {})["krateo.io/title"] // .metadata.name),
+            enforcement: ((.metadata.annotations // {})["krateo.io/enforcement"] // "rbac"),
+            requiresAcr: ((.metadata.annotations // {})["krateo.io/requires-acr"] // ""),
+            aggregateTo: (
+              [ (.metadata.labels // {})
+                | to_entries[]
+                | select(.key | startswith("rbac.krateo.io/aggregate-to-"))
+                | .key
+                | sub("rbac.krateo.io/aggregate-to-"; "")
+              ] | join(", ")
+            ),
+            rules: (.rules // [])
+          }
+      ],
+      aggregatedRoles: [
+        (.aggregatedClusterRoles.items // [])[]
+        | {
+            name: .metadata.name,
+            title: ((.metadata.annotations // {})["krateo.io/title"] // .metadata.name)
+          }
+      ],
+      grantableRoles: (
+        [ (.aggregatedClusterRoles.items // [])[] | .metadata.name ]
+        + [ (.capabilityClusterRoles.items // [])[] | .metadata.name ]
+      ),
+      namespaces: [ (.namespaces.items // [])[] | .metadata.name ]
+    }
+{{- end }}

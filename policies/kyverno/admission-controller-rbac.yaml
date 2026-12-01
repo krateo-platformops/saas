@@ -1,0 +1,46 @@
+# Kyverno ADMISSION controller: read access to everything the tenant policies generate or read.
+#
+# Kyverno 1.13 (chart 3.3.7, the version the installer deploys) checks at policy CREATION that
+# its admission controller can get every kind a generate rule produces. Without this ClusterRole
+# it rejects tenant-namespace-on-login ("requires permissions get for resource
+# rbac.authorization.k8s.io/v1/Role"), so no tenant is ever onboarded. It also reads the trial
+# ConfigMaps for tenant-trial-relogin. Folded into the admission controller's aggregated role by
+# the aggregation label; no binding needed.
+#
+# Embedded in krateo-saas-installer (step create-kyverno-admission-controller-rbac, ordered
+# before the policies); this file is the reference and must stay in sync.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:tenant-isolation:admission-controller
+  labels:
+    rbac.kyverno.io/aggregate-to-admission-controller: 'true'
+rules:
+- apiGroups:
+  - ''
+  resources:
+  - namespaces
+  - resourcequotas
+  - secrets
+  - configmaps
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - rbac.authorization.k8s.io
+  resources:
+  - roles
+  - rolebindings
+  verbs:
+  - get
+  - list
+  - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - networkpolicies
+  verbs:
+  - get
+  - list
+  - watch
