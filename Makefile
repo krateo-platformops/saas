@@ -39,7 +39,7 @@ push:
 deps:
 	@for chart in $(CHARTS); do \
 		echo "Updating deps for $$chart..."; \
-		helm dependency update charts/$$chart 2>/dev/null || true; \
+		helm dependency update charts/$$chart || exit 1; \
 	done
 
 clean:

@@ -23,11 +23,6 @@ jobs:
         with:
           version: v3.19.0
 
-      - name: Install yq
-        run: |
-          sudo wget -qO /usr/local/bin/yq https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
-          sudo chmod +x /usr/local/bin/yq
-
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
 
@@ -57,12 +52,6 @@ jobs:
           sed -i '\#url: oci://${{ env.REGISTRY }}/krateo-tenant$#{n;s/version: .*/version: "'"$VERSION"'"/}' "$f"
           sed -i '\#url: oci://${{ env.REGISTRY }}/krateo-tenant-portal$#{n;s/version: .*/version: "'"$VERSION"'"/}' "$f"
 
-      - name: Update internal dependency versions
-        run: |
-          VERSION=${{ steps.version.outputs.VERSION }}
-          # krateo-tenant depends on krateo-tenant-composition-page
-          yq -i '(.dependencies[] | select(.name == "krateo-tenant-composition-page")).version = "'$VERSION'"' charts/krateo-tenant/Chart.yaml
-
       # krateo-blueprints/charts PUBLISHING.md rule 14: charts are pushed through the organisation's chart-push
       # action, whose push.sh retries GHCR's tag read-after-write race (and only that) onto the same digest. Locate
       # mode: it outputs push.sh's path, and the next step runs it once per chart.
@@ -70,7 +59,7 @@ jobs:
         id: chart-push
         uses: krateo-platformops/.github/.github/actions/chart-push@e1d3e99215e80ae56eca4a67e9e061b2c73168b8 # 1.0.0
 
-      - name: Build and push charts (order matters for dependencies)
+      - name: Build and push charts
         env:
           CHART_PUSH: ${{ steps.chart-push.outputs.path }}
           # push.sh reads the manifest back with these, after the registry login above.
@@ -89,7 +78,8 @@ jobs:
           helm package charts/krateo-tenant-portal -d dist/
           bash "${CHART_PUSH}" dist/krateo-tenant-portal-$VERSION.tgz oci://${{ env.REGISTRY }}
 
-          # 3. krateo-tenant (depends on vcluster + krateo-tenant-composition-page)
+          # 3. krateo-tenant (vcluster from its repository; krateo-tenant-composition-page vendored from the sibling
+          #    directory at this commit, so it does not need to be published first)
           echo "=== Publishing krateo-tenant ==="
           helm dependency update charts/krateo-tenant
           helm package charts/krateo-tenant -d dist/

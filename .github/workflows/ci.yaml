@@ -26,8 +26,8 @@ jobs:
 
       - name: Helm lint krateo-tenant
         run: |
-          helm dependency update charts/krateo-tenant 2>/dev/null || true
-          helm lint --strict charts/krateo-tenant || echo "::warning::krateo-tenant lint warning (OCI dependency may not be published yet)"
+          helm dependency update charts/krateo-tenant
+          helm lint --strict charts/krateo-tenant
 
   # values.schema.json is maintained by hand: every `default` in it must equal the value in values.yaml.
   # Covers exactly the six charts that ship a schema; krateo-saas-installer has none and is not listed.
