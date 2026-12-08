@@ -1,0 +1,16 @@
+# Values for `helm lint` and `helm template` only. The chart refuses to render with no export,
+# so lint needs one valid entry. Not installed anywhere and not shipped in the package.
+exports:
+  - name: cm
+    schedule: "0 6 * * *"
+    format: csv
+    target:
+      apiVersion: templates.krateo.io/v1
+      resource: restactions
+      name: e2e-configmaps
+      namespace: krateo-system
+    read:
+      - rules:
+          - apiGroups: [templates.krateo.io]
+            resources: [restactions]
+            verbs: [get]

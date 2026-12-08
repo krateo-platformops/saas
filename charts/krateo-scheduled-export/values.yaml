@@ -73,10 +73,10 @@ images:
   jq: ghcr.io/jqlang/jq:1.8.1@sha256:4f34c6d23f4b1372ac789752cc955dc67c2ae177eb1b5860b75cdc5091ce6f91
 
 # @schema
-# description: Scheduled exports. Empty by default.
+# description: Scheduled exports. Required - an empty list is refused at render time (list at least one export, or do not install the chart).
 # type: array
 # @schema
-exports: []
+exports: []   # must be overridden: the chart refuses to render with no export
 # Example:
 # exports:
 #   - name: tag-compliance                # DNS-1123; also the service identity's name suffix

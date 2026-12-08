@@ -18,3 +18,10 @@
 {{- if and .title (eq (.format | default "csv") "pdf") }}{{- $q = append $q (printf "title=%s" (urlquery .title)) -}}{{- end -}}
 {{- join "&" $q -}}
 {{- end -}}
+
+{{/* Fail closed: an empty `exports` list would render nothing at all. */}}
+{{- define "export.require" -}}
+{{- if not .Values.exports -}}
+{{- fail "exports is empty, so krateo-scheduled-export would install nothing. List at least one export, or leave the chart uninstalled." -}}
+{{- end -}}
+{{- end -}}

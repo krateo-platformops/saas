@@ -106,6 +106,13 @@ check("grep -qi '^x-export-truncated:" in script and 'fail "export truncated' in
       and script.index("x-export-truncated") < script.index("--aws-sigv4"),
       "a truncated export fails the run before any upload")
 
+# fail closed: no exports means the chart would install nothing, so it is refused
+MSG = ("exports is empty, so krateo-scheduled-export would install nothing. "
+       "List at least one export, or leave the chart uninstalled.")
+for label, vals in [("the defaults", {}), ("an empty exports list", {"exports": []})]:
+    e = render(vals)
+    check(e.returncode != 0 and MSG in e.stderr, f"{label} are refused with a clear message")
+
 # schema rejects unsafe grants
 for label, read in [("a Secrets grant", {"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"]}),
                     ("a wildcard resource", {"apiGroups": [""], "resources": ["*"], "verbs": ["get"]}),

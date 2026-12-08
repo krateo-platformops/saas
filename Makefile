@@ -3,18 +3,18 @@ REGISTRY := ghcr.io/krateo-platformops/krateo-saas
 
 .PHONY: lint template package push clean
 
-# Lint all charts
+# Lint all charts. A chart that refuses to render at its defaults ships ci/lint-values.yaml, used here and in CI.
 lint:
 	@for chart in $(CHARTS); do \
 		echo "Linting $$chart..."; \
-		helm lint --strict charts/$$chart || exit 1; \
+		v=; [ ! -f charts/$$chart/ci/lint-values.yaml ] || v="-f charts/$$chart/ci/lint-values.yaml"; helm lint --strict charts/$$chart $$v || exit 1; \
 	done
 
 # Template all charts (dry-run)
 template:
 	@for chart in $(CHARTS); do \
 		echo "Templating $$chart..."; \
-		helm template test charts/$$chart > /dev/null || exit 1; \
+		v=; [ ! -f charts/$$chart/ci/lint-values.yaml ] || v="-f charts/$$chart/ci/lint-values.yaml"; helm template test charts/$$chart $$v > /dev/null || exit 1; \
 	done
 
 # Package all charts

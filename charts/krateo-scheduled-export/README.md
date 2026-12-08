@@ -83,6 +83,12 @@ Exporting a widget (for example a Table) works the same way:
   namespace. The GeneratingPolicy `policies/kyverno/tenant-onboarding.yaml` excludes
   service identities.
 
+## Empty `exports` is refused
+
+The chart fails closed: with no entry in `exports` (including the defaults) `helm template` and
+`helm install` stop with "exports is empty, so krateo-scheduled-export would install nothing. List at
+least one export, or leave the chart uninstalled." To keep the feature off, do not install the chart.
+
 ## Proof
 
 `tests/e2e-kind.sh` (manual) runs the real path on kind with authn 0.27.3 and snowplow
