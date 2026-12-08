@@ -21,7 +21,9 @@ jobs:
         run: |
           for chart in krateo-tenant-portal krateo-tenant-composition-page krateo-saas-installer krateo-capability-roles krateo-tag-governance krateo-scheduled-export; do
             echo "Linting $chart..."
-            helm lint --strict charts/$chart
+            # a chart that refuses to render at its defaults ships ci/lint-values.yaml
+            v=; [ ! -f charts/$chart/ci/lint-values.yaml ] || v="-f charts/$chart/ci/lint-values.yaml"
+            helm lint --strict charts/$chart $v
           done
 
       - name: Helm lint krateo-tenant
