@@ -55,6 +55,33 @@ sink:
   # type: string
   # @schema
   prefix: exports/
+  # @schema
+  # description: S3 endpoint URL (not a secret). Only used when externalSecret.enabled, to fill the generated Secret.
+  # type: string
+  # @schema
+  endpoint: ""
+  # @schema
+  # description: S3 signing region (not a secret). GCS interop uses auto. Only used when externalSecret.enabled.
+  # type: string
+  # @schema
+  region: ""
+  # @schema
+  # description: Bucket name (not a secret). Only used when externalSecret.enabled.
+  # type: string
+  # @schema
+  bucket: ""
+  # @schema
+  # description: Have External Secrets Operator create the sink Secret (sink.secretName) from a secret store. Off by default.
+  # type: object
+  # @schema
+  externalSecret:
+    enabled: false
+    refreshInterval: 1h
+    # Required when enabled:
+    # secretStoreRef: {name: my-store, kind: ClusterSecretStore}   # kind: ClusterSecretStore | SecretStore
+    # remoteRefs:
+    #   accessKey: {key: <remote secret holding the access key id>}   # version and property optional
+    #   secretKey: {key: <remote secret holding the secret key>}
 
 # @schema
 # description: Container images, pinned by digest (official images)

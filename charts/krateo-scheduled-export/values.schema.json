@@ -50,6 +50,143 @@
         "prefix": {
           "type": "string",
           "default": "exports/"
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "S3 endpoint URL (not a secret); used only with externalSecret"
+        },
+        "region": {
+          "type": "string",
+          "description": "S3 signing region (not a secret); used only with externalSecret"
+        },
+        "bucket": {
+          "type": "string",
+          "description": "Bucket name (not a secret); used only with externalSecret"
+        },
+        "externalSecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false
+            },
+            "refreshInterval": {
+              "type": "string",
+              "default": "1h",
+              "pattern": "^[0-9]+(ns|us|ms|s|m|h)([0-9]+(ns|us|ms|s|m|h))*$"
+            },
+            "secretStoreRef": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "kind"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "enum": [
+                    "ClusterSecretStore",
+                    "SecretStore"
+                  ]
+                }
+              }
+            },
+            "remoteRefs": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "accessKey",
+                "secretKey"
+              ],
+              "properties": {
+                "accessKey": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "key"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "property": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "secretKey": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "key"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "property": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "externalSecret"
+        ],
+        "properties": {
+          "externalSecret": {
+            "required": [
+              "enabled"
+            ],
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "endpoint",
+          "region",
+          "bucket",
+          "externalSecret"
+        ],
+        "properties": {
+          "endpoint": {
+            "minLength": 1
+          },
+          "region": {
+            "minLength": 1
+          },
+          "bucket": {
+            "minLength": 1
+          },
+          "externalSecret": {
+            "required": [
+              "secretStoreRef",
+              "remoteRefs"
+            ]
+          }
         }
       }
     },
