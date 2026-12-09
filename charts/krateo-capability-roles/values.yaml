@@ -155,11 +155,23 @@ tenantReader:
   # @schema
   tenantNamespaceLabel: krateo.io/tenant
   # @schema
-  # description: Namespace label that carries the tenant's user name; the RoleBinding subject is User:<value>. Namespaces without it get no binding.
+  # description: Namespace label that carries the tenant's user name; the RoleBinding subject is User:<value> unless tenantUsernameAnnotation is set. Namespaces with neither get no binding.
   # type: string
   # default: krateo.io/tenant-user
   # @schema
   tenantUserLabel: krateo.io/tenant-user
+  # @schema
+  # description: Namespace annotation that carries the tenant's user name. Preferred over the label when set; onboarding always sets it, but sets the label only for a user name of at most 63 characters. The binding matches a tenant namespace that has either.
+  # type: string
+  # default: krateo.io/tenant-username
+  # @schema
+  tenantUsernameAnnotation: krateo.io/tenant-username
+  # @schema
+  # description: Keep the generated RoleBindings when the binding policy is deleted or replaced (a helm take-over, an uninstall). Kyverno deletes them otherwise. Set false to remove them with the policy.
+  # type: boolean
+  # default: true
+  # @schema
+  orphanDownstreamOnPolicyDelete: true
 
 # @schema
 # description: The tenant's role in their own namespace. Renders three Kyverno policies (policies.kyverno.io/v1). A GeneratingPolicy binds each tenant user, in their own namespace, to <aggregationRoles.namePrefix><defaultRole>, or to the role an admin lists for them in the ConfigMap <rolesConfigMap.namespace>/<rolesConfigMap.name> (data `<user>: <role>`). A ValidatingPolicy keeps that ConfigMap's entries to the catalog's roles, and a MutatingPolicy re-evaluates every tenant namespace when it changes. Kyverno's background controller needs `bind` on each role it may bind (policies/kyverno/kyverno-values.yaml).
@@ -184,6 +196,18 @@ tenantAdmin:
   # default: krateo-tenant-
   # @schema
   bindingNamePrefix: krateo-tenant-
+  # @schema
+  # description: Namespace annotation that carries the tenant's user name. Preferred over tenantReader.tenantUserLabel when non-empty; onboarding always sets it, but sets the label only for a user name of at most 63 characters. The binding matches a tenant namespace that has either.
+  # type: string
+  # default: krateo.io/tenant-username
+  # @schema
+  tenantUsernameAnnotation: krateo.io/tenant-username
+  # @schema
+  # description: Keep the generated RoleBindings when the binding policy is deleted or replaced (a helm take-over, an uninstall). Kyverno deletes them otherwise. Set false to remove them with the policy.
+  # type: boolean
+  # default: true
+  # @schema
+  orphanDownstreamOnPolicyDelete: true
   # @schema
   # description: The ConfigMap where an admin lists another role for a tenant user (data `<user>: <role>`). Tenants cannot write it.
   # type: object

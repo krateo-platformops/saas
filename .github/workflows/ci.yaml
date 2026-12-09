@@ -100,3 +100,30 @@ jobs:
 
       - name: krateo-scheduled-export render checks
         run: python charts/krateo-scheduled-export/tests/test_render.py
+
+  # Live Kyverno (chart 3.9.2 = v1.19.2): the tenant reader and admin policies, and that deleting
+  # the policies or uninstalling the chart leaves the generated RoleBindings (with a control).
+  chart-e2e-kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: capability-roles-e2e
+
+      # The script refuses to run without an explicit KUBECONFIG; point it at this cluster only.
+      - name: Point KUBECONFIG at the kind cluster
+        run: |
+          kind get kubeconfig --name capability-roles-e2e > "$RUNNER_TEMP/kind.kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kind.kubeconfig" >> "$GITHUB_ENV"
+
+      - name: krateo-capability-roles end to end on kind
+        run: charts/krateo-capability-roles/tests/e2e-kind.sh

@@ -9,7 +9,13 @@ These policies are SEPARATE from the tenant onboarding policy
 Adding tenant access there is not an option.
 
 binding: one namespaced RoleBinding per tenant namespace, binding the tenant reader
-  role to User:<tenantUserLabel>.
+  role to User:<name>, where <name> is the namespace annotation tenantUsernameAnnotation
+  when it is set, else the label tenantUserLabel.
+  - A tenant namespace matches when it carries the tenant label AND either of the two.
+    Onboarding always sets the annotation, but sets the label only for a user name of at
+    most 63 characters (label values are capped there), and namespaces from the legacy
+    onboarding policy carry the label only. Matching on the label alone left a long user
+    name without a binding.
   - skipBackgroundRequests: false. Tenant onboarding (tenant-onboarding, and the
     legacy tenant-namespace-on-login) creates the tenant namespace through Kyverno's
     background controller, and a GeneratingPolicy ignores admission requests from that
@@ -20,8 +26,11 @@ binding: one namespaced RoleBinding per tenant namespace, binding the tenant rea
     it does not match.
   - generateExisting: tenants that existed before the policy get it too.
   - synchronize: the binding follows the namespace and comes back if deleted.
-  - orphanDownstreamOnPolicyDelete is left false, so removing the policy removes
-    only these RoleBindings.
+  - orphanDownstreamOnPolicyDelete (tenantReader.orphanDownstreamOnPolicyDelete, on by
+    default): deleting or replacing the policy (a helm take-over, an uninstall) leaves
+    the generated RoleBindings in place. Kyverno v1.19.2 deletes them otherwise
+    (pkg/policy/policy_controller.go, deletePolicy). The policy's own re-creation then
+    adopts them; remove them by hand only if the chart is gone for good.
   - The tenant holds no cluster-scoped binding; the grant stays in its namespace.
 
 guard: every ClusterRole that aggregates into the tenant reader role must be
@@ -39,7 +48,9 @@ late.
 */}}
 {{- if .Values.tenantReader.enabled }}
 {{- $role := printf "%s%s" .Values.aggregationRoles.namePrefix .Values.tenantReader.roleName }}
-{{- $user := printf "object.metadata.?labels[%q].orValue(\"\")" .Values.tenantReader.tenantUserLabel }}
+{{- $label := printf "object.metadata.?labels[%q].orValue(\"\")" .Values.tenantReader.tenantUserLabel }}
+{{- $annotation := printf "object.metadata.?annotations[%q].orValue(\"\")" .Values.tenantReader.tenantUsernameAnnotation }}
+{{- $user := printf "(%s != \"\" ? %s : %s)" $annotation $annotation $label }}
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
@@ -51,11 +62,15 @@ metadata:
       can read the resources their compositions manage.
 spec:
   evaluation:
+    # false, deliberately: Kyverno v1.19.2 defaults it to true, and then ignores the namespace
+    # writes of its own background controller, which is how tenant onboarding creates them.
     skipBackgroundRequests: false
     generateExisting:
       enabled: true
     synchronize:
       enabled: true
+    orphanDownstreamOnPolicyDelete:
+      enabled: {{ .Values.tenantReader.orphanDownstreamOnPolicyDelete }}
   matchConstraints:
     resourceRules:
       - apiGroups: [""]
@@ -67,7 +82,7 @@ spec:
         {{ .Values.tenantReader.tenantNamespaceLabel }}: "true"
   matchConditions:
     - name: has-tenant-user
-      expression: {{ printf "%s != \"\"" $user | quote }}
+      expression: {{ printf "%s != \"\" || %s != \"\"" $annotation $label | quote }}
   variables:
     - name: binding
       expression: >-

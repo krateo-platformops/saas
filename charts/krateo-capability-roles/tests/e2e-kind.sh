@@ -7,8 +7,11 @@
 #
 #   usage: KUBECONFIG=<disposable kind cluster> tests/e2e-kind.sh
 #
-# Manual (not in CI): it installs Kyverno and drives real RBAC. Run it after any change
-# to the tenant reader policies, and before any Kyverno upgrade.
+# CI runs it on a kind cluster (the chart-e2e-kind job); it installs Kyverno and drives
+# real RBAC. Run it after any change to the tenant policies, and before any Kyverno upgrade.
+# Steps 9-11 prove orphanDownstreamOnPolicyDelete: deleting the GeneratingPolicies, or
+# uninstalling the chart, leaves the generated RoleBindings (same UIDs); a control with the
+# setting off shows the bindings go without it.
 #
 # Step 4b onboards a tenant the way the platform does: a <user>-clientconfig Secret in
 # krateo-system, and the tenant onboarding GeneratingPolicy (policies/kyverno/tenant-onboarding.yaml)
@@ -30,12 +33,15 @@ canI() { k auth can-i "$@" 2>/dev/null; }
 waitFor() { # waitFor <seconds> <cmd...> : retry until the command succeeds
   local t=$1; shift
   for _ in $(seq 1 "$t"); do "$@" >/dev/null 2>&1 && return 0; sleep 1; done; return 1; }
+adminbinding() { k -n "$1" get rolebinding krateo-tenant-admin -o jsonpath='{.roleRef.name}|{.subjects[0].kind}:{.subjects[0].name}' 2>/dev/null; }
+uid() { k -n "$1" get rolebinding "$2" -o jsonpath='{.metadata.uid}' 2>/dev/null; }
+LONGUSER="very-long-user-name-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 binding() { k -n "$1" get rolebinding krateo-tenant-reader -o jsonpath='{.roleRef.name}|{.subjects[0].kind}:{.subjects[0].name}' 2>/dev/null; }
 
 step "0. Reset test state"
 helm uninstall cr >/dev/null 2>&1
 k delete generatingpolicy tenant-onboarding --ignore-not-found >/dev/null 2>&1
-k delete ns tenant-acme tenant-other tenant-nouser tenant-new tenant-e2e-login --ignore-not-found --wait=true >/dev/null 2>&1
+k delete ns tenant-acme tenant-other tenant-nouser tenant-new tenant-longuser tenant-e2e-login --ignore-not-found --wait=true >/dev/null 2>&1
 k -n krateo-system delete secret e2e-login-clientconfig --ignore-not-found >/dev/null 2>&1
 k delete clusterrole e2e-configmaps-read e2e-bad-secrets e2e-bad-wildcard-res e2e-bad-wildcard-group \
   e2e-bad-write e2e-bad-nonresource e2e-bad-nested e2e-unlabeled-secrets --ignore-not-found >/dev/null 2>&1
@@ -64,7 +70,11 @@ for spec in "tenant-acme acme" "tenant-other other"; do
   k -n "$1" create secret generic "secret-$2" --from-literal=k=v >/dev/null
   k -n "$1" create configmap "cm-$2" --from-literal=k=v >/dev/null
 done
+k annotate ns tenant-acme krateo.io/tenant-username=acme >/dev/null   # label and annotation, same user
 k create ns tenant-nouser >/dev/null && k label ns tenant-nouser krateo.io/tenant=true >/dev/null
+# A user name over 63 characters: onboarding sets the annotation only (label values stop at 63).
+k create ns tenant-longuser >/dev/null && k label ns tenant-longuser krateo.io/tenant=true >/dev/null
+k annotate ns tenant-longuser krateo.io/tenant-username="$LONGUSER" >/dev/null
 echo "tenant-acme, tenant-other (labeled + seeded), tenant-nouser (no user label)"
 
 step "3. Install the chart (one capability: services read, aggregated into tenant-reader)"
@@ -95,6 +105,8 @@ waitFor 90 sh -c "kubectl -n tenant-acme get rolebinding krateo-tenant-reader"
 expect "$(binding tenant-acme)" "krateo-role-tenant-reader|User:acme" "existing tenant-acme bound to User:acme"
 waitFor 60 sh -c "kubectl -n tenant-other get rolebinding krateo-tenant-reader"
 expect "$(binding tenant-other)" "krateo-role-tenant-reader|User:other" "existing tenant-other bound to User:other"
+waitFor 60 sh -c "kubectl -n tenant-longuser get rolebinding krateo-tenant-reader"
+expect "$(binding tenant-longuser)" "krateo-role-tenant-reader|User:$LONGUSER" "annotation-only tenant (70-char user name) bound to its annotation"
 sleep 10
 expect "$(binding tenant-nouser)" "" "no binding where the tenant-user label is missing"
 k create ns tenant-new >/dev/null && k label ns tenant-new krateo.io/tenant=true krateo.io/tenant-user=newbie >/dev/null
@@ -190,17 +202,66 @@ for n in 1 2 3; do
   expect "$(binding tenant-acme)" "krateo-role-tenant-reader|User:acme" "binding regenerated after deletion #$n"
 done
 
-step "9. Uninstall removes only what it generated"
+step "9. Deleting the GeneratingPolicies orphans the generated RoleBindings"
+# Kyverno v1.19.2 deletes a GeneratingPolicy's downstream resources with the policy unless
+# evaluation.orphanDownstreamOnPolicyDelete.enabled is true (pkg/policy/policy_controller.go).
+waitFor 90 sh -c "kubectl -n tenant-acme get rolebinding krateo-tenant-admin"
+expect "$(adminbinding tenant-acme)" "krateo-role-tenant-admin|User:acme" "tenant-acme has its admin binding too"
+R0=$(uid tenant-acme krateo-tenant-reader); A0=$(uid tenant-acme krateo-tenant-admin)
+RL0=$(uid tenant-longuser krateo-tenant-reader)
+echo "UIDs before: reader=$R0 admin=$A0 reader(longuser)=$RL0"
+k delete generatingpolicy krateo-tenant-reader-binding tenant-admin-binding >/dev/null
+sleep 90
+expect "$(k get generatingpolicy -o name 2>/dev/null | grep -c -e krateo-tenant-reader-binding -e tenant-admin-binding)" "0" "both GeneratingPolicies are gone"
+expect "$(uid tenant-acme krateo-tenant-reader)" "$R0" "reader binding survives policy deletion, same UID"
+expect "$(uid tenant-acme krateo-tenant-admin)" "$A0" "admin binding survives policy deletion, same UID"
+expect "$(uid tenant-longuser krateo-tenant-reader)" "$RL0" "annotation-only tenant's binding survives, same UID"
+
+step "10. helm uninstall of the chart orphans them too"
+# Re-install first: the policies come back and adopt the existing bindings.
+helm upgrade --install cr "$CHART" -f "$S/values.e2e.yaml" --wait > "$S/reinstall.log" 2>&1 \
+  && pass "chart re-installed" || { fail "re-install"; cat "$S/reinstall.log"; }
+for p in generatingpolicy/krateo-tenant-reader-binding generatingpolicy/tenant-admin-binding; do
+  waitFor 60 sh -c "kubectl get $p -o jsonpath='{.status.conditionStatus.ready}' | grep -qx true" \
+    && pass "$p ready" || fail "$p not ready"
+done
+sleep 20
+R1=$(uid tenant-acme krateo-tenant-reader); A1=$(uid tenant-acme krateo-tenant-admin)
+echo "UIDs after re-install: reader=$R1 admin=$A1"
+expect "$R1|$A1" "$R0|$A0" "re-installed policies adopt the bindings (same UIDs)"
 helm uninstall cr --wait >/dev/null 2>&1
-waitFor 60 sh -c "! kubectl -n tenant-acme get rolebinding krateo-tenant-reader"
-expect "$(binding tenant-acme)" "" "binding removed with the chart"
+sleep 90
+expect "$(k get generatingpolicy -o name 2>/dev/null | grep -c -e krateo-tenant-reader-binding -e tenant-admin-binding)" "0" "helm uninstall removed both GeneratingPolicies"
+expect "$(uid tenant-acme krateo-tenant-reader)" "$R1" "reader binding survives helm uninstall, same UID"
+expect "$(uid tenant-acme krateo-tenant-admin)" "$A1" "admin binding survives helm uninstall, same UID"
 expect "$(k get ns tenant-acme tenant-other tenant-new -o name 2>/dev/null | wc -l | tr -d ' ')" "3" "tenant namespaces untouched"
 expect "$(k -n tenant-acme get secret secret-acme -o name 2>/dev/null)" "secret/secret-acme" "tenant data untouched"
+
+step "11. Control: tenantReader.orphanDownstreamOnPolicyDelete=false removes the reader bindings"
+helm install cr "$CHART" -f "$S/values.e2e.yaml" --set tenantReader.orphanDownstreamOnPolicyDelete=false --wait \
+  > "$S/control.log" 2>&1 && pass "control chart installed" || { fail "control install"; cat "$S/control.log"; }
+for p in generatingpolicy/krateo-tenant-reader-binding generatingpolicy/tenant-admin-binding; do
+  waitFor 60 sh -c "kubectl get $p -o jsonpath='{.status.conditionStatus.ready}' | grep -qx true" \
+    && pass "$p ready" || fail "$p not ready"
+done
+expect "$(k get generatingpolicy krateo-tenant-reader-binding -o jsonpath='{.spec.evaluation.orphanDownstreamOnPolicyDelete.enabled}')" "false" \
+  "control: the reader policy has orphanDownstreamOnPolicyDelete off"
+sleep 20
+A2=$(uid tenant-acme krateo-tenant-admin)
+expect "$(binding tenant-acme)" "krateo-role-tenant-reader|User:acme" "control: reader binding present before the delete"
+k delete generatingpolicy krateo-tenant-reader-binding >/dev/null
+if waitFor 90 sh -c "! kubectl -n tenant-acme get rolebinding krateo-tenant-reader"; then
+  pass "control: reader binding GONE after its policy was deleted (orphan off)"
+else
+  fail "control: reader binding still there after its policy was deleted; the orphan checks above prove nothing"
+fi
+expect "$(uid tenant-acme krateo-tenant-admin)" "$A2" "control: admin binding (orphan on) survives, same UID"
+helm uninstall cr --wait >/dev/null 2>&1
 
 # Leave no cluster-scoped test object behind: the stray e2e-configmaps-read would keep
 # feeding configmaps into any later tenant reader on this cluster.
 k delete clusterrole e2e-configmaps-read e2e-unlabeled-secrets --ignore-not-found >/dev/null 2>&1
-k delete ns tenant-acme tenant-other tenant-nouser tenant-new --ignore-not-found --wait=false >/dev/null 2>&1
+k delete ns tenant-acme tenant-other tenant-nouser tenant-new tenant-longuser --ignore-not-found --wait=false >/dev/null 2>&1
 
 echo
 if [ "$FAILS" -gt 0 ]; then echo "$FAILS check(s) failed"; exit 1; fi

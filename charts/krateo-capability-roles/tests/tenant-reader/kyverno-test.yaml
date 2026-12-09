@@ -41,5 +41,26 @@ results:
   - policy: krateo-tenant-reader-binding
     isGeneratingPolicy: true
     kind: Namespace
-    resources: [tenant-nouser, team-a]
+    resources: [tenant-nouser, tenant-emptyannotation, team-a, team-b]
     result: skip
+  # annotation only, user name over 63 characters: bound to the annotation's value
+  - policy: krateo-tenant-reader-binding
+    isGeneratingPolicy: true
+    kind: Namespace
+    resources: [tenant-longuser]
+    generatedResource: generated-longuser.yaml
+    result: pass
+  # label and annotation: same subject as before
+  - policy: krateo-tenant-reader-binding
+    isGeneratingPolicy: true
+    kind: Namespace
+    resources: [tenant-both]
+    generatedResource: generated-both.yaml
+    result: pass
+  # empty annotation, label set: the label wins
+  - policy: krateo-tenant-reader-binding
+    isGeneratingPolicy: true
+    kind: Namespace
+    resources: [tenant-emptyannotation-label]
+    generatedResource: generated-emptyannotation-label.yaml
+    result: pass
