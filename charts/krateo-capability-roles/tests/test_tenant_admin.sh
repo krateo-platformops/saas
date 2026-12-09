@@ -41,6 +41,9 @@ print("PASS  binding and guard list exactly the catalog's roles: %s" % want)
 skip = (byname["tenant-admin-binding"]["spec"].get("evaluation") or {}).get("skipBackgroundRequests")
 assert skip is False, "FAIL  tenant-admin-binding: evaluation.skipBackgroundRequests is %r, want false" % skip
 print("PASS  tenant-admin-binding evaluates the background controller's requests")
+orphan = ((byname["tenant-admin-binding"]["spec"].get("evaluation") or {}).get("orphanDownstreamOnPolicyDelete") or {}).get("enabled")
+assert orphan is True, "FAIL  tenant-admin-binding: evaluation.orphanDownstreamOnPolicyDelete.enabled is %r, want true" % orphan
+print("PASS  tenant-admin-binding orphans its RoleBindings on policy delete")
 bvars = {v["name"]: v["expression"] for v in byname["tenant-admin-binding"]["spec"]["variables"]}
 assert bvars["bindings"].lstrip().startswith("!variables.isMachine &&"), \
     "FAIL  tenant-admin-binding: the binding is not conditioned on the login not being a machine"

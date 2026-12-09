@@ -99,3 +99,34 @@ kind: Namespace
 metadata:
   name: team-a
   labels: {krateo.io/tenant-user: acme}
+---
+# Annotation only, as onboarding leaves a user name over 63 characters (too long for a label).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-longuser
+  labels: {krateo.io/tenant: "true"}
+  annotations: {krateo.io/tenant-username: very-long-user-name-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx}
+---
+# Both: the annotation wins.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-both
+  labels: {krateo.io/tenant: "true", krateo.io/tenant-user: acme}
+  annotations: {krateo.io/tenant-username: acme}
+---
+# Empty annotation and no label: no user, no binding.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-emptyannotation
+  labels: {krateo.io/tenant: "true"}
+  annotations: {krateo.io/tenant-username: ""}
+---
+# Annotation without the tenant label: not a tenant namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-b
+  annotations: {krateo.io/tenant-username: acme}

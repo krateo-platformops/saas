@@ -30,8 +30,10 @@ binding (GeneratingPolicy <tenantAdmin.bindingPolicyName>): in each tenant names
   - generateExisting: tenants onboarded before the policy get the binding too.
   - synchronize: the binding follows the namespace and the ConfigMap, and comes back if
     deleted. Change a tenant's role in the ConfigMap, never by deleting the binding.
-  - orphanDownstreamOnPolicyDelete is left false: deleting the policy deletes only these
-    RoleBindings; no tenant namespace is touched.
+  - orphanDownstreamOnPolicyDelete (tenantAdmin.orphanDownstreamOnPolicyDelete, on by default):
+    deleting or replacing the policy (a helm take-over, an uninstall) leaves the generated
+    RoleBindings in place; Kyverno v1.19.2 deletes them otherwise. No tenant namespace is touched
+    either way.
   - A RoleBinding, never a ClusterRoleBinding: the grant stays in the tenant's namespace.
 
 guard (ValidatingPolicy <tenantAdmin.guardPolicyName>): every entry of the roles ConfigMap maps
@@ -70,11 +72,15 @@ metadata:
       bound nothing.
 spec:
   evaluation:
+    # false, deliberately: Kyverno v1.19.2 defaults it to true, and then ignores the namespace
+    # writes of its own background controller, which is how tenant onboarding creates them.
     skipBackgroundRequests: false
     generateExisting:
       enabled: true
     synchronize:
       enabled: true
+    orphanDownstreamOnPolicyDelete:
+      enabled: {{ $ta.orphanDownstreamOnPolicyDelete }}
   matchConstraints:
     resourceRules:
       - apiGroups: [""]

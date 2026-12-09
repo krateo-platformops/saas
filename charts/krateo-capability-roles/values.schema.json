@@ -210,9 +210,21 @@
         },
         "tenantUserLabel": {
           "default": "krateo.io/tenant-user",
-          "description": "Namespace label that carries the tenant's user name; the RoleBinding subject is User:<value>. Namespaces without it get no binding.",
+          "description": "Namespace label that carries the tenant's user name; the RoleBinding subject is User:<value> unless tenantUsernameAnnotation is set. Namespaces with neither get no binding.",
           "title": "tenantUserLabel",
           "type": "string"
+        },
+        "tenantUsernameAnnotation": {
+          "default": "krateo.io/tenant-username",
+          "description": "Namespace annotation that carries the tenant's user name. Preferred over the label when set; onboarding always sets it, but sets the label only for a user name of at most 63 characters. The binding matches a tenant namespace that has either.",
+          "title": "tenantUsernameAnnotation",
+          "type": "string"
+        },
+        "orphanDownstreamOnPolicyDelete": {
+          "default": true,
+          "description": "Keep the generated RoleBindings when the binding policy is deleted or replaced (a helm take-over, an uninstall). Kyverno deletes them otherwise. Set false to remove them with the policy.",
+          "title": "orphanDownstreamOnPolicyDelete",
+          "type": "boolean"
         }
       },
       "title": "tenantReader",
@@ -281,6 +293,12 @@
               "type": "string"
             }
           }
+        },
+        "orphanDownstreamOnPolicyDelete": {
+          "default": true,
+          "description": "Keep the generated RoleBindings when the binding policy is deleted or replaced (a helm take-over, an uninstall). Kyverno deletes them otherwise. Set false to remove them with the policy.",
+          "title": "orphanDownstreamOnPolicyDelete",
+          "type": "boolean"
         }
       },
       "title": "tenantAdmin",
