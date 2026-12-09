@@ -1,0 +1,216 @@
+{{- if .Values.portal.enabled }}
+{{- /* The widgets of the Tag governance page. Names are release-scoped. Fields are only those the
+frontend widget CRDs declare (tests/test_portal.py validates them against the pinned frontend-crds). */}}
+{{- $ns := .Release.Namespace }}
+{{- $rel := .Release.Name }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: PageHeader
+metadata:
+  name: {{ $rel }}-tag-governance-header
+  namespace: {{ $ns }}
+spec:
+  resourcesRefs:
+    items: []
+  widgetData:
+    title: {{ .Values.portal.nav.label | quote }}
+    subtitle: "Tag policies, violations and fixes for the whole platform."
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Statistic
+metadata:
+  name: {{ $rel }}-tag-governance-violations
+  namespace: {{ $ns }}
+spec:
+  apiRef:
+    name: {{ $rel }}-tag-policies
+    namespace: {{ $ns }}
+  widgetData:
+    title: Violations
+    value: 0
+  widgetDataTemplate:
+    - forPath: value
+      expression: ${ .violationCount // 0 }
+    - forPath: valueStyle.color
+      expression: ${ if (.violationCount // 0) > 0 then "var(--red-color)" else "inherit" end }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Statistic
+metadata:
+  name: {{ $rel }}-tag-governance-policies
+  namespace: {{ $ns }}
+spec:
+  apiRef:
+    name: {{ $rel }}-tag-policies
+    namespace: {{ $ns }}
+  widgetData:
+    title: Policies
+    value: 0
+    suffix: {{ printf "%s*" .Values.governance.policyNamePrefix | quote }}
+  widgetDataTemplate:
+    - forPath: value
+      expression: ${ .policyCount // 0 }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Alert
+metadata:
+  name: {{ $rel }}-tag-governance-not-ready
+  namespace: {{ $ns }}
+spec:
+  apiRef:
+    name: {{ $rel }}-tag-policies
+    namespace: {{ $ns }}
+  widgetData:
+    type: warning
+    showIcon: true
+    title: A tag policy cannot be evaluated
+  widgetDataTemplate:
+    - forPath: title
+      expression: >-
+        ${ ((.notReadyCount // 0) | tostring) + (if (.notReadyCount // 0) == 1 then " policy cannot be evaluated" else " policies cannot be evaluated" end) }
+    - forPath: description
+      expression: >-
+        ${ [ (.notReady // [])[] | .name + (if .message != "" then ": " + .message else "" end) ] | join("; ") }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Result
+metadata:
+  name: {{ $rel }}-tag-governance-no-policies
+  namespace: {{ $ns }}
+spec:
+  widgetData:
+    status: info
+    title: No tag policies yet
+    subTitle: Create a policy to start checking tags on Namespaces and Deployments. Violations appear here once a policy exists.
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Result
+metadata:
+  name: {{ $rel }}-tag-governance-no-violations
+  namespace: {{ $ns }}
+spec:
+  apiRef:
+    name: {{ $rel }}-tag-policies
+    namespace: {{ $ns }}
+  widgetData:
+    status: success
+    title: No violations
+    subTitle: Every governed resource passes the tag policies.
+  widgetDataTemplate:
+    - forPath: subTitle
+      expression: >-
+        ${ "Every governed resource passes the " + ((.policyCount // 0) | tostring) + (if (.policyCount // 0) == 1 then " policy." else " policies." end) }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: {{ $rel }}-tag-governance-policies-table
+  namespace: {{ $ns }}
+spec:
+  apiRef:
+    name: {{ $rel }}-tag-policies
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    columns:
+    - title: Policy
+      valueKey: policy
+    - title: Action
+      valueKey: action
+    - title: Governed kinds
+      valueKey: kinds
+    - title: Status
+      valueKey: status
+    dataSource: []
+    pagination:
+      defaultPageSize: {{ .Values.governance.reportPageSize }}
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${
+          (.policies // [])
+          | map([
+              { valueKey:"policy", kind:"jsonSchemaType", type:"string", stringValue:(.title // .name), secondaryText:.name },
+              { valueKey:"action", kind:"tag", type:"string", stringValue:.action, color:(if .action == "Enforce" then "orange" else "blue" end) },
+              { valueKey:"kinds",  kind:"jsonSchemaType", type:"string", stringValue:(.kinds // "") },
+              { valueKey:"status", kind:"tag", type:"string",
+                stringValue:(if .ready then "Ready" else "NotReady" end),
+                color:(if .ready then "success" else "error" end),
+                secondaryText:(if .ready then "" else (.message // "") end) }
+          ])
+        }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: {{ $rel }}-tag-governance-violations-table
+  namespace: {{ $ns }}
+spec:
+  apiRef:
+    name: {{ $rel }}-tag-compliance
+    namespace: {{ $ns }}
+  widgetData:
+    allowedResources: []
+    columns:
+    - title: Policy
+      valueKey: policy
+    - title: Kind
+      valueKey: resourceKind
+    - title: Name
+      valueKey: resourceName
+    - title: Namespace
+      valueKey: resourceNamespace
+    - title: Severity
+      valueKey: severity
+    - title: Message
+      valueKey: message
+    dataSource: []
+    pagination:
+      defaultPageSize: {{ .Values.governance.reportPageSize }}
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${
+          (.violations // [])
+          | map([
+              { valueKey:"policy",            kind:"jsonSchemaType", type:"string", stringValue:(.policy // "") },
+              { valueKey:"resourceKind",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceKind // "") },
+              { valueKey:"resourceName",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceName // "") },
+              { valueKey:"resourceNamespace", kind:"jsonSchemaType", type:"string", stringValue:(if (.resourceNamespace // "") == "" then "—" else .resourceNamespace end) },
+              { valueKey:"severity",          kind:"tag", type:"string", stringValue:(.severity // ""), color:"gray" },
+              { valueKey:"message",           kind:"jsonSchemaType", type:"string", stringValue:(.message // "") }
+          ])
+        }
+---
+{{- /* Row of the two tiles, row of policies table beside the existing new-policy Form. */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Row
+metadata:
+  name: {{ $rel }}-tag-governance-summary
+  namespace: {{ $ns }}
+spec:
+  resourcesRefs:
+    items:
+    - {id: violations, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: {{ $rel }}-tag-governance-violations, namespace: {{ $ns }}}
+    - {id: policies, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: {{ $rel }}-tag-governance-policies, namespace: {{ $ns }}}
+  widgetData:
+    allowedResources: [statistics]
+    items:
+    - resourceRefId: violations
+    - resourceRefId: policies
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Row
+metadata:
+  name: {{ $rel }}-tag-governance-policy-row
+  namespace: {{ $ns }}
+spec:
+  resourcesRefs:
+    items:
+    - {id: policies-table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ $rel }}-tag-governance-policies-table, namespace: {{ $ns }}}
+    - {id: policy-form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: {{ $rel }}-tag-policy-form, namespace: {{ $ns }}}
+  widgetData:
+    allowedResources: [tables, forms]
+    items:
+    - resourceRefId: policies-table
+    - resourceRefId: policy-form
+{{- end }}

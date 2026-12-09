@@ -20,3 +20,5 @@ annotations:
   krateo.io/maturity: alpha
   krateo.io/display-name: Krateo Tag Governance
   krateoSupportedVersion: "2.7.0"
+  # The page (portal.enabled) needs widget CRDs that declare everything it uses. Floor: first published frontend-crds validated by tests/test_portal.py; the CI test reads it from here.
+  krateo.io/requires-frontend-crd: ">= 1.8.192"

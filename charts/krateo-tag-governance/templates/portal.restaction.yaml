@@ -1,0 +1,63 @@
+{{- if .Values.portal.enabled }}
+{{- /*
+Page data: the tag policies that exist (ValidatingPolicies named by governance.policyNamePrefix)
+and the violation count, in one read. On Kyverno 1.15+ readiness is
+status.conditionStatus.ready and its message status.conditionStatus.message (the CRD declares
+no status.ready), read here with fallbacks to "not ready".
+Every read runs as the signed-in person; the read grant is rbac.read.yaml.
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: {{ .Release.Name }}-tag-policies
+  namespace: {{ .Release.Namespace }}
+spec:
+  api:
+  - name: validatingPolicies
+    path: "/apis/policies.kyverno.io/v1/validatingpolicies"
+    verb: GET
+    continueOnError: true
+    errorKey: validatingPoliciesError
+  - name: policyReports
+    path: "/apis/wgpolicyk8s.io/v1alpha2/policyreports"
+    verb: GET
+    continueOnError: true
+    errorKey: policyReportsError
+  - name: clusterPolicyReports
+    path: "/apis/wgpolicyk8s.io/v1alpha2/clusterpolicyreports"
+    verb: GET
+    continueOnError: true
+    errorKey: clusterPolicyReportsError
+  filter: >
+    {{ .Values.governance.policyNamePrefix | toJson }} as $prefix
+    | (
+        [
+          (.validatingPolicies.items // [])[]
+          | select(.metadata.name | startswith($prefix))
+          | (.status.conditionStatus.ready // false) as $ready
+          | {
+              name: .metadata.name,
+              title: (.metadata.annotations["krateo.io/title"] // .metadata.name),
+              action: (if ((.spec.validationActions // []) | index("Deny")) != null then "Enforce" else "Audit" end),
+              kinds: ([ (.spec.matchConstraints.resourceRules // [])[] | (.resources // [])[] ] | unique | join(", ")),
+              ready: $ready,
+              message: (.status.conditionStatus.message // "")
+            }
+        ] | sort_by(.name)
+      ) as $policies
+    | (
+        [
+          ((.policyReports.items // []) + (.clusterPolicyReports.items // []))[]
+          | (.results // [])[]
+          | select(.result == "fail")
+          | select(.policy | startswith($prefix))
+        ] | length
+      ) as $violationCount
+    | {
+        policies: $policies,
+        policyCount: ($policies | length),
+        notReady: [ $policies[] | select(.ready | not) ],
+        notReadyCount: ([ $policies[] | select(.ready | not) ] | length),
+        violationCount: $violationCount
+      }
+{{- end }}
