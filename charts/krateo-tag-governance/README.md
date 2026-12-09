@@ -47,6 +47,22 @@ remediate or delegate. Kyverno only (never OPA).
    (`reason: TagRemediationDelegated`) against the resource; the alerting pipeline /
    Autopilot picks it up for in-portal + email notification.
 
+## Admin grants
+
+The portal submits every form as the signed-in user, so that user needs the verb the
+form writes. The chart ships exactly those verbs, as ClusterRoles bound to
+`rbac.groups` (default `admins`), and nothing else:
+
+| Form | Grant |
+|---|---|
+| Tag policy | `create` `validatingpolicies.policies.kyverno.io` |
+| Delegation | `create` `events` |
+| Remediation | `patch` on each resource in `governance.remediation.targets` |
+
+No wildcards, no read/update/delete. The grants are cluster-scoped, so list platform
+administrator groups only: `system:*` groups and `*` are refused at render time, and
+tenants are never bound. `rbac.enabled=false` renders none of it.
+
 ## Tier split
 
 This chart ships only the mechanism (form → policy CRs, reports view, remediation

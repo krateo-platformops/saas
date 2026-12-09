@@ -91,3 +91,20 @@ notifications:
     # enum: [1m, 5m, 15m, 30m, 1h, 6h, 12h, 1d]
     # @schema
     interval: 5m
+
+# @schema
+# description: Grants for the portal actions this chart ships. Every action is submitted with the caller's own identity (snowplow forwards it), so the caller needs the matching RBAC. Tenants get none of these.
+# type: object
+# @schema
+rbac:
+  # @schema
+  # description: Render the admin grants below
+  # type: boolean
+  # @schema
+  enabled: true
+  # @schema
+  # description: Groups granted the actions. Cluster-scoped grants, so list platform administrators only, never a tenant group. system:authenticated and system:unauthenticated are refused.
+  # type: array
+  # @schema
+  groups:
+    - admins
