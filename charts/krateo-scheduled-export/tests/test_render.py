@@ -125,6 +125,54 @@ check(render({"exports": [{"name": "Bad_Name", "schedule": "0 6 * * *",
                             "target": {"apiVersion": "v1", "resource": "r", "name": "n"}}]}).returncode != 0,
       "schema rejects a non-DNS-1123 export name")
 
+# sink.externalSecret: off by default and inert; when on, the chart owns the sink Secret's ExternalSecret
+base = render(VALUES)
+planted = render({**VALUES, "sink": {"endpoint": "https://example.invalid", "region": "auto", "bucket": "b",
+                                       "externalSecret": {"enabled": False}}})
+check(base.returncode == 0 and planted.returncode == 0 and base.stdout == planted.stdout
+      and "ExternalSecret" not in base.stdout,
+      "externalSecret disabled (plain sink values set) renders byte-identical to the defaults, no ExternalSecret")
+
+ES = {"enabled": True, "refreshInterval": "30m",
+      "secretStoreRef": {"name": "my-store", "kind": "ClusterSecretStore"},
+      "remoteRefs": {"accessKey": {"key": "export-access-key"},
+                     "secretKey": {"key": "export-secret-key", "version": "3", "property": "value"}}}
+SINK = {"secretName": "my-sink", "endpoint": "https://storage.googleapis.com", "region": "auto",
+        "bucket": "example-bucket", "externalSecret": ES}
+r = render({**VALUES, "sink": SINK})
+check(r.returncode == 0, "externalSecret enabled renders" + (f": {r.stderr}" if r.returncode else ""))
+es = [d for d in yaml.safe_load_all(r.stdout) if d and d["kind"] == "ExternalSecret"]
+check(len(es) == 1 and es[0]["apiVersion"] == "external-secrets.io/v1", "exactly one external-secrets.io/v1 ExternalSecret")
+if len(es) == 1:
+    spec = es[0]["spec"]
+    check(es[0]["metadata"]["name"] == "my-sink" and spec["target"]["name"] == "my-sink"
+          and spec["target"]["creationPolicy"] == "Owner", "target Secret is sink.secretName, creationPolicy Owner")
+    check(spec["secretStoreRef"] == {"name": "my-store", "kind": "ClusterSecretStore"}
+          and spec["refreshInterval"] == "30m", "store ref and refresh interval are carried through")
+    tdata = spec["target"]["template"]["data"]
+    check(sorted(tdata) == ["S3_ACCESS_KEY", "S3_BUCKET", "S3_ENDPOINT", "S3_REGION", "S3_SECRET_KEY"],
+          "target template has exactly the five S3_* keys")
+    check(tdata["S3_ENDPOINT"] == "https://storage.googleapis.com" and tdata["S3_REGION"] == "auto"
+          and tdata["S3_BUCKET"] == "example-bucket"
+          and tdata["S3_ACCESS_KEY"] == "{{ .accessKey }}" and tdata["S3_SECRET_KEY"] == "{{ .secretKey }}",
+          "plain values are literal, credentials come from the two remote refs")
+    check(spec["data"] == [{"secretKey": "accessKey", "remoteRef": {"key": "export-access-key"}},
+                           {"secretKey": "secretKey", "remoteRef": {"key": "export-secret-key", "version": "3", "property": "value"}}],
+          "remote refs map to accessKey and secretKey (version, property optional)")
+check("my-sink" in r.stdout.split("envFrom")[1][:200], "the CronJob still reads the same Secret name")
+
+for label, mut in [("no secretStoreRef", lambda e: e.pop("secretStoreRef")),
+                   ("no remoteRefs", lambda e: e.pop("remoteRefs")),
+                   ("a bad store kind", lambda e: e["secretStoreRef"].update(kind="Other")),
+                   ("only one remote ref", lambda e: e["remoteRefs"].pop("secretKey")),
+                   ("an unknown key", lambda e: e.update(bogus=1))]:
+    e = yaml.safe_load(yaml.safe_dump(ES)); mut(e)
+    check(render({**VALUES, "sink": {**SINK, "externalSecret": e}}).returncode != 0,
+          f"schema rejects externalSecret enabled with {label}")
+for missing in ("endpoint", "region", "bucket"):
+    sk = {k: v for k, v in SINK.items() if k != missing}
+    check(render({**VALUES, "sink": sk}).returncode != 0, f"schema rejects externalSecret enabled without sink.{missing}")
+
 print()
 if failures:
     print(f"{len(failures)} check(s) failed")

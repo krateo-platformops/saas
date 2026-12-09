@@ -46,7 +46,7 @@ snowplow:
 # @schema
 sink:
   # @schema
-  # description: Name of an operator-created Secret in the release namespace with keys S3_ENDPOINT (e.g. https://fsn1.your-objectstorage.com), S3_REGION, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY. The chart never creates it.
+  # description: Name of an operator-created Secret in the release namespace with keys S3_ENDPOINT (e.g. https://fsn1.your-objectstorage.com), S3_REGION, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY. The chart creates it only through sink.externalSecret (External Secrets Operator); otherwise you create it.
   # type: string
   # @schema
   secretName: scheduled-export-s3
@@ -55,6 +55,33 @@ sink:
   # type: string
   # @schema
   prefix: exports/
+  # @schema
+  # description: S3 endpoint URL (not a secret). Only used when externalSecret.enabled, to fill the generated Secret.
+  # type: string
+  # @schema
+  endpoint: ""
+  # @schema
+  # description: S3 signing region (not a secret). GCS interop uses auto. Only used when externalSecret.enabled.
+  # type: string
+  # @schema
+  region: ""
+  # @schema
+  # description: Bucket name (not a secret). Only used when externalSecret.enabled.
+  # type: string
+  # @schema
+  bucket: ""
+  # @schema
+  # description: Have External Secrets Operator create the sink Secret (sink.secretName) from a secret store. Off by default.
+  # type: object
+  # @schema
+  externalSecret:
+    enabled: false
+    refreshInterval: 1h
+    # Required when enabled:
+    # secretStoreRef: {name: my-store, kind: ClusterSecretStore}   # kind: ClusterSecretStore | SecretStore
+    # remoteRefs:
+    #   accessKey: {key: <remote secret holding the access key id>}   # version and property optional
+    #   secretKey: {key: <remote secret holding the secret key>}
 
 # @schema
 # description: Container images, pinned by digest (official images)

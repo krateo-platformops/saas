@@ -37,6 +37,41 @@ The job uses two official images, both pinned by digest:
   into the curl container as a Kubernetes **image volume**, which needs Kubernetes
   1.35 or later.
 
+## Sink Secret from External Secrets Operator
+
+By default you create the sink Secret yourself. To have External Secrets Operator (ESO) create it
+instead, enable `sink.externalSecret`. The chart then renders an `external-secrets.io/v1`
+ExternalSecret whose target is `sink.secretName`, with all five `S3_*` keys. The two credentials
+come from the secret store; endpoint, region and bucket are not secrets, so they are plain values.
+Nothing is rendered unless `enabled: true`. ESO and a (Cluster)SecretStore must already exist.
+
+```yaml
+sink:
+  secretName: scheduled-export-s3
+  endpoint: https://storage.googleapis.com   # Google Cloud Storage, S3 interoperability
+  region: auto
+  bucket: example-export-bucket
+  externalSecret:
+    enabled: true
+    refreshInterval: 1h
+    secretStoreRef: {name: example-secret-store, kind: ClusterSecretStore}   # or SecretStore
+    remoteRefs:                          # one remote key per credential; version, property optional
+      accessKey: {key: example-export-access-key}
+      secretKey: {key: example-export-secret-key}
+```
+
+With `enabled: true`, `endpoint`, `region`, `bucket`, `secretStoreRef` and both `remoteRefs` are
+required (the values schema refuses the install otherwise).
+
+### Google Cloud Storage
+
+GCS accepts the exporter's upload as is: `curl --aws-sigv4 aws:amz:auto:s3`, a path-style
+`PUT https://storage.googleapis.com/<bucket>/<key>`, signed with an HMAC key of a service account
+(`roles/storage.objectCreator` on the bucket is enough, since keys are never overwritten). Use
+region `auto`. curl signs a `-T` upload with `x-amz-content-sha256: UNSIGNED-PAYLOAD`
+(checked against a local listener), which GCS's SigV4 documentation lists as valid. The exporter
+needed no change.
+
 ## Configure
 
 ```yaml
