@@ -27,5 +27,4 @@ aggregationRule:
   clusterRoleSelectors:
     - matchLabels:
         rbac.krateo.io/aggregate-to-{{ .Values.tenantReader.roleName }}: "true"
-rules: []
 {{- end }}
