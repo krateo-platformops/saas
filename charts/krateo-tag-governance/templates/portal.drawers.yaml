@@ -1,0 +1,246 @@
+{{- if .Values.portal.enabled }}
+{{- /*
+The two row-action drawers of the violations table: Fix tag and Delegate. Each is a Flex holding a
+Descriptions (the row's resource) and a Form whose resource fields are in the schema but hidden
+(propertiesToHide) and filled from the row.
+
+The row action passes named row fields as request extras (`extras` on the openDrawer action of the
+violations table). A widget template reads them at the TOP LEVEL (.rowNamespace, not .extras.rowNamespace),
+and a key the widget's own apiRef result already has would shadow the extra, so these widgets have no
+apiRef and the keys are distinctive: rowNamespace, rowKind, rowName. Every widget that reads a key
+declares it in spec.keyExtras, else the widget cache can serve a form that was not prefilled.
+
+One remediation drawer for every remediable kind, not one per kind: the PATCH reference is computed from
+the row's kind over governance.remediation.targets (a kind with no entry has no reference, and the table
+offers Fix tag only on those kinds, canFix). One row action, one cell and one drawer stay the same however
+many kinds are configured; the plural resource is read from the configured entry, never inferred.
+Only namespaced kinds can be remediated (snowplow routes namespaced writes only): a cluster-scoped row
+shows Delegate alone.
+*/}}
+{{- $ns := .Release.Namespace }}
+{{- $rel := .Release.Name }}
+{{- $targets := .Values.governance.remediation.targets | toJson }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: {{ $rel }}-tag-fix-drawer
+  namespace: {{ $ns }}
+spec:
+  resourcesRefs:
+    items:
+    - {id: facts, apiVersion: widgets.templates.krateo.io/v1beta1, resource: descriptions, verb: GET, name: {{ $rel }}-tag-fix-facts, namespace: {{ $ns }}}
+    - {id: form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: {{ $rel }}-tag-fix-form, namespace: {{ $ns }}}
+  widgetData:
+    allowedResources: [descriptions, forms]
+    vertical: true
+    gap: middle
+    items:
+    - resourceRefId: facts
+    - resourceRefId: form
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Descriptions
+metadata:
+  name: {{ $rel }}-tag-fix-facts
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [rowNamespace, rowKind, rowName]
+  widgetData:
+    column: 1
+    items:
+    - {label: Namespace, value: ""}
+    - {label: Kind, value: ""}
+    - {label: Name, value: ""}
+  widgetDataTemplate:
+    - forPath: items
+      expression: >-
+        ${ [ { label: "Namespace", value: (.rowNamespace // "") },
+             { label: "Kind", value: (.rowKind // "") },
+             { label: "Name", value: (.rowName // "") } ] }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: {{ $rel }}-tag-fix-form
+  namespace: {{ $ns }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  keyExtras: [rowNamespace, rowKind, rowName]
+  widgetData:
+    schema:
+      type: object
+      required:
+        - tagKey
+        - tagValue
+      properties:
+        namespace:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        tagKey:
+          type: string
+          description: Tag key to set
+        tagValue:
+          type: string
+          description: Tag value to set
+    propertiesToHide: [namespace, kind, name]
+    initialValues: {}
+    buttonConfig:
+      primary:
+        label: Apply tag
+      secondary:
+        label: Cancel
+    submitActionId: remediate-tags
+    actions:
+      rest:
+        - id: remediate-tags
+          resourceRefId: resource-to-patch
+          type: rest
+          successMessage: '${ "Tag applied to " + .response.metadata.name }'
+          payloadToOverride:
+          - name: metadata.name
+            value: ${ .json.name }
+          - name: metadata.namespace
+            value: ${ .json.namespace }
+          - name: metadata.labels
+            value: '${ { (.json.tagKey): .json.tagValue } }'
+          headers:
+          - "Content-Type: application/merge-patch+json"
+  widgetDataTemplate:
+    - forPath: initialValues
+      expression: >-
+        ${ { namespace: (.rowNamespace // ""), kind: (.rowKind // ""), name: (.rowName // "") } }
+  resourcesRefsTemplate:
+    - iterator: >-
+        ${ (.rowKind // "") as $k | (.rowNamespace // "") as $ns | (.rowName // "") as $n
+           | {{ $targets }}
+           | map(select(.kind == $k and $ns != "" and $n != "") | . + { ns: $ns, name: $n }) }
+      template:
+        id: resource-to-patch
+        apiVersion: ${ .apiVersion }
+        namespace: ${ .ns }
+        resource: ${ .resource }
+        name: ${ .name }
+        verb: PATCH
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: {{ $rel }}-tag-delegate-drawer
+  namespace: {{ $ns }}
+spec:
+  resourcesRefs:
+    items:
+    - {id: facts, apiVersion: widgets.templates.krateo.io/v1beta1, resource: descriptions, verb: GET, name: {{ $rel }}-tag-delegate-facts, namespace: {{ $ns }}}
+    - {id: form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: {{ $rel }}-tag-delegate-form, namespace: {{ $ns }}}
+  widgetData:
+    allowedResources: [descriptions, forms]
+    vertical: true
+    gap: middle
+    items:
+    - resourceRefId: facts
+    - resourceRefId: form
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Descriptions
+metadata:
+  name: {{ $rel }}-tag-delegate-facts
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [rowNamespace, rowKind, rowName]
+  widgetData:
+    column: 1
+    items:
+    - {label: Namespace, value: ""}
+    - {label: Kind, value: ""}
+    - {label: Name, value: ""}
+  widgetDataTemplate:
+    - forPath: items
+      expression: >-
+        ${ [ { label: "Namespace", value: (if (.rowNamespace // "") == "" then "— (cluster-scoped)" else .rowNamespace end) },
+             { label: "Kind", value: (.rowKind // "") },
+             { label: "Name", value: (.rowName // "") } ] }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: {{ $rel }}-tag-delegate-form
+  namespace: {{ $ns }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  keyExtras: [rowNamespace, rowKind, rowName]
+  widgetData:
+    schema:
+      type: object
+      required:
+        - assignee
+      properties:
+        namespace:
+          type: string
+        kind:
+          type: string
+        name:
+          type: string
+        assignee:
+          type: string
+          description: User or group the remediation is delegated to
+        note:
+          type: string
+          description: Optional note for the assignee
+    propertiesToHide: [namespace, kind, name]
+    initialValues: {}
+    buttonConfig:
+      primary:
+        label: Delegate
+      secondary:
+        label: Cancel
+    submitActionId: delegate-remediation
+    actions:
+      rest:
+        - id: delegate-remediation
+          resourceRefId: event-to-post
+          type: rest
+          successMessage: Delegation sent to the assignee.
+          payloadToOverride:
+          - name: metadata
+            value: >-
+              ${
+                {
+                  generateName: "tag-remediation-",
+                  namespace: (if (.json.namespace // "") == "" then "default" else .json.namespace end)
+                }
+              }
+          - name: involvedObject
+            value: >-
+              ${ { kind: .json.kind, name: .json.name, namespace: (.json.namespace // "") } }
+          - name: reason
+            value: {{ .Values.notifications.eventReason | quote }}
+          - name: type
+            value: "Warning"
+          - name: message
+            value: >-
+              ${
+                "Tag remediation for " + (.json.namespace // "") + "/" + .json.kind + "/" + .json.name
+                + " delegated to " + .json.assignee
+                + (if (.json.note // "") != "" then " - " + .json.note else "" end)
+              }
+          - name: source
+            value: '${ { component: "krateo-tag-governance" } }'
+          headers:
+          - "Content-Type: application/json"
+  widgetDataTemplate:
+    - forPath: initialValues
+      expression: >-
+        ${ { namespace: (.rowNamespace // ""), kind: (.rowKind // ""), name: (.rowName // "") } }
+  resourcesRefs:
+    items:
+      - id: event-to-post
+        apiVersion: v1
+        namespace: {{ $ns }}
+        resource: events
+        verb: POST
+{{- end }}

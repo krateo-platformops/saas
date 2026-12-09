@@ -34,10 +34,20 @@ spec:
         [
           (.validatingPolicies.items // [])[]
           | select(.metadata.name | startswith($prefix))
+          | . as $vp
           | (.status.conditionStatus.ready // false) as $ready
           | {
               name: .metadata.name,
               title: (.metadata.annotations["krateo.io/title"] // .metadata.name),
+              ruleType: (
+                (.metadata.annotations["krateo.io/rule-type"] // "")
+                | if . != "" then .
+                  else ((($vp.spec.validations // [])[0].expression // "") as $e
+                        | if ($e | test("\\.all\\(t, ")) then "required-tags"
+                          elif ($e | test("\\.matches\\(")) then "naming-pattern"
+                          elif ($e | test("\\.orValue\\(''\\) in ")) then "allowed-values"
+                          else "" end)
+                  end),
               action: (if ((.spec.validationActions // []) | index("Deny")) != null then "Enforce" else "Audit" end),
               kinds: ([ (.spec.matchConstraints.resourceRules // [])[] | (.resources // [])[] ] | unique | join(", ")),
               ready: $ready,

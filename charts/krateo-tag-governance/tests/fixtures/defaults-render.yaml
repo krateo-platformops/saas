@@ -253,7 +253,7 @@ spec:
                 {
                   name: ("tag-policy-" + .json.name),
                   labels: { "krateo.io/tag-policy": "true" },
-                  annotations: { "krateo.io/title": (.json.title // .json.name) }
+                  annotations: { "krateo.io/title": (.json.title // .json.name), "krateo.io/rule-type": .json.ruleType }
                 }
               }
           - name: spec

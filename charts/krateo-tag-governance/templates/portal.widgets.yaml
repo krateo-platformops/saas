@@ -3,6 +3,8 @@
 frontend widget CRDs declare (tests/test_portal.py validates them against the pinned frontend-crds). */}}
 {{- $ns := .Release.Namespace }}
 {{- $rel := .Release.Name }}
+{{- $fixKinds := list }}
+{{- range .Values.governance.remediation.targets }}{{ $fixKinds = append $fixKinds .kind }}{{ end }}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: PageHeader
 metadata:
@@ -114,6 +116,8 @@ spec:
     columns:
     - title: Policy
       valueKey: policy
+    - title: Rule type
+      valueKey: ruleType
     - title: Action
       valueKey: action
     - title: Governed kinds
@@ -130,6 +134,7 @@ spec:
           (.policies // [])
           | map([
               { valueKey:"policy", kind:"jsonSchemaType", type:"string", stringValue:(.title // .name), secondaryText:.name },
+              { valueKey:"ruleType", kind:"jsonSchemaType", type:"string", stringValue:(.ruleType // "") },
               { valueKey:"action", kind:"tag", type:"string", stringValue:.action, color:(if .action == "Enforce" then "orange" else "blue" end) },
               { valueKey:"kinds",  kind:"jsonSchemaType", type:"string", stringValue:(.kinds // "") },
               { valueKey:"status", kind:"tag", type:"string",
@@ -148,6 +153,10 @@ spec:
   apiRef:
     name: {{ $rel }}-tag-compliance
     namespace: {{ $ns }}
+  resourcesRefs:
+    items:
+    - {id: fix-drawer, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: {{ $rel }}-tag-fix-drawer, namespace: {{ $ns }}}
+    - {id: delegate-drawer, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: {{ $rel }}-tag-delegate-drawer, namespace: {{ $ns }}}
   widgetData:
     allowedResources: []
     columns:
@@ -163,6 +172,26 @@ spec:
       valueKey: severity
     - title: Message
       valueKey: message
+    rowActionsDisplay: buttons
+    rowActions:
+    - actionId: fix-tag
+      label: Fix tag
+      visibleWhenKey: canFix
+    - actionId: delegate
+      label: Delegate
+      type: default
+    actions:
+      openDrawer:
+      - id: fix-tag
+        type: openDrawer
+        resourceRefId: fix-drawer
+        title: Fix tag
+        extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName}
+      - id: delegate
+        type: openDrawer
+        resourceRefId: delegate-drawer
+        title: Delegate
+        extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName}
     dataSource: []
     pagination:
       defaultPageSize: {{ .Values.governance.reportPageSize }}
@@ -177,9 +206,40 @@ spec:
               { valueKey:"resourceName",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceName // "") },
               { valueKey:"resourceNamespace", kind:"jsonSchemaType", type:"string", stringValue:(if (.resourceNamespace // "") == "" then "—" else .resourceNamespace end) },
               { valueKey:"severity",          kind:"tag", type:"string", stringValue:(.severity // ""), color:"gray" },
-              { valueKey:"message",           kind:"jsonSchemaType", type:"string", stringValue:(.message // "") }
+              { valueKey:"message",           kind:"jsonSchemaType", type:"string", stringValue:(.message // "") },
+              { valueKey:"rawNamespace",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceNamespace // "") },
+              { valueKey:"canFix",            kind:"jsonSchemaType", type:"string",
+                stringValue:(if (.resourceNamespace // "") != "" and (.resourceKind as $k | {{ $fixKinds | toJson }} | index($k)) != null then "true" else "false" end) }
           ])
         }
+---
+{{- /* The existing new-policy form, under a heading (the form itself is unchanged). */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: {{ $rel }}-tag-governance-new-policy
+  namespace: {{ $ns }}
+spec:
+  resourcesRefs:
+    items:
+    - {id: subtitle, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $rel }}-tag-governance-new-policy-text, namespace: {{ $ns }}}
+    - {id: policy-form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: {{ $rel }}-tag-policy-form, namespace: {{ $ns }}}
+  widgetData:
+    allowedResources: [paragraphs, forms]
+    title: New tag policy
+    variant: outlined
+    items:
+    - resourceRefId: subtitle
+    - resourceRefId: policy-form
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: {{ $rel }}-tag-governance-new-policy-text
+  namespace: {{ $ns }}
+spec:
+  widgetData:
+    text: {{ printf "Creates a cluster-scoped policy named %s<name>." .Values.governance.policyNamePrefix | quote }}
 ---
 {{- /* Row of the two tiles, row of policies table beside the existing new-policy Form. */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
@@ -207,10 +267,10 @@ spec:
   resourcesRefs:
     items:
     - {id: policies-table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ $rel }}-tag-governance-policies-table, namespace: {{ $ns }}}
-    - {id: policy-form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: {{ $rel }}-tag-policy-form, namespace: {{ $ns }}}
+    - {id: new-policy, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $rel }}-tag-governance-new-policy, namespace: {{ $ns }}}
   widgetData:
-    allowedResources: [tables, forms]
+    allowedResources: [tables, cards]
     items:
     - resourceRefId: policies-table
-    - resourceRefId: policy-form
+    - resourceRefId: new-policy
 {{- end }}

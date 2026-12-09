@@ -12,7 +12,7 @@
   env FRONTEND_CRDS_VERSION  override the floor read from Chart.yaml (local use only)
 Requires: helm, jq, python3 + PyYAML + jsonschema.
 """
-import copy, json, os, re, shutil, subprocess, sys, tempfile
+import urllib.request, copy, json, os, re, shutil, subprocess, sys, tempfile
 import jsonschema, yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -59,11 +59,11 @@ key = lambda d: (d["kind"], d["metadata"]["name"])
 check(all(d in on for d in base_docs), "portal on: every existing object (three forms, compliance, grants) is unchanged")
 new = [d for d in on if d not in base_docs]
 kinds = sorted(d["kind"] for d in new)
-check(kinds.count("Flex") == 1, "portal on: exactly one page root Flex")
-check({"PageHeader", "Statistic", "Alert", "Result", "Table", "Row", "RESTAction", "ClusterRole",
+check(kinds.count("Flex") == 3, "portal on: the page root Flex and the two drawer Flexes")
+check({"PageHeader", "Descriptions", "Statistic", "Alert", "Result", "Table", "Row", "RESTAction", "ClusterRole",
        "ClusterRoleBinding"} <= set(kinds), f"portal on: page set rendered ({', '.join(sorted(set(kinds)))})")
 
-flex = next(d for d in new if d["kind"] == "Flex")
+flex = next(d for d in new if d["kind"] == "Flex" and d["metadata"]["name"] == "page-tag-governance")
 ann = flex["metadata"]["annotations"]
 check(flex["metadata"]["name"] == "page-tag-governance", "page root is page-tag-governance")
 check(ann == {"krateo.io/nav-path": "/tag-governance", "krateo.io/nav-label": "Tag governance",
@@ -74,13 +74,32 @@ check(not any(k.startswith("krateo.io/nav-") for d in new if d is not flex
 
 ids = {(r["resource"], r["name"]) for d in on for r in ((d.get("spec") or {}).get("resourcesRefs") or {}).get("items", [])
        if r.get("apiVersion", "").startswith(GROUP)}
-have = {(d["kind"].lower() + "s" if d["kind"] != "Statistic" else "statistics", d["metadata"]["name"])
+plural = lambda k: k.lower() + ("es" if k.endswith("x") else "" if k.endswith("s") else "s")
+have = {(plural(d["kind"]), d["metadata"]["name"])
         for d in on if d["apiVersion"].startswith(GROUP)}
 check(ids <= have, "every widget the page and rows reference exists" + ("" if ids <= have else f": missing {sorted(ids - have)}"))
 tmpl = flex["spec"]["widgetDataTemplate"][0]["expression"]
 declared = {r["id"] for r in flex["spec"]["resourcesRefs"]["items"]}
 used = set(re.findall(r'resourceRefId: "([^"]+)"', tmpl)) | {i["resourceRefId"] for i in flex["spec"]["widgetData"]["items"]}
 check(used <= declared, "every resourceRefId the page computes is declared in resourcesRefs")
+
+# ---- the policy form records the rule type; the Card heading; canFix --------------------------------
+form = next(d for d in on if d["kind"] == "Form" and d["metadata"]["name"].endswith("tag-policy-form"))
+check('krateo.io/rule-type\\": .json.ruleType' in json.dumps(form), "the policy form writes krateo.io/rule-type on create")
+card = next(d for d in on if d["kind"] == "Card")
+check(card["spec"]["widgetData"]["title"] == "New tag policy", "the new-policy Card is titled New tag policy")
+para = next(d for d in on if d["kind"] == "Paragraph")
+check(para["spec"]["widgetData"]["text"] == "Creates a cluster-scoped policy named tag-policy-<name>.", "the Card subtitle names the policy prefix")
+check(any(r["name"].endswith("tag-policy-form") for r in card["spec"]["resourcesRefs"]["items"]), "the Card holds the existing form unchanged")
+vt = next(d for d in on if d["kind"] == "Table" and d["metadata"]["name"].endswith("violations-table"))
+cf = json.dumps(vt["spec"]["widgetDataTemplate"])
+check('valueKey:\\"canFix\\"' in cf and '[\\"Deployment\\"]' in cf, "violations rows carry a canFix cell derived from governance.remediation.targets")
+vt_expr = vt["spec"]["widgetDataTemplate"][0]["expression"].strip()[2:-1]
+cells = json.loads(run(["jq", "-c", vt_expr], input=json.dumps({"violations": [
+    {"resourceKind": "Deployment", "resourceNamespace": "a"}, {"resourceKind": "Namespace", "resourceNamespace": ""},
+    {"resourceKind": "Deployment", "resourceNamespace": ""}]})).stdout)
+check([[c["stringValue"] for c in r if c["valueKey"] == "canFix"][0] for r in cells] == ["true", "false", "false"],
+      "canFix is true only for a namespaced row of a remediable kind")
 
 # ---- the read grant ---------------------------------------------------------------------------
 reader = next(d for d in on if d["kind"] == "ClusterRole" and d["metadata"]["name"].endswith("tag-governance-reader"))
@@ -109,21 +128,28 @@ ra = next(d for d in on if d["kind"] == "RESTAction" and d["metadata"]["name"].e
 reports = json.load(open(os.path.join(HERE, "fixtures", "kyverno-1.19.2-vpol-reports.json")))
 
 
-def vp(name, ready, msg="", actions=("Audit",), annotations=None):
-    return {"metadata": {"name": name, "annotations": annotations or {}},
+def vp(name, ready, msg="", actions=("Audit",), annotations=None, expr=None):
+    v = {"metadata": {"name": name, "annotations": annotations or {}},
             "spec": {"validationActions": list(actions),
                      "matchConstraints": {"resourceRules": [{"resources": ["deployments"]}, {"resources": ["namespaces"]}]}},
             "status": {"conditionStatus": ({"ready": ready, "message": msg} if ready is not None else {})}}
+    if expr:
+        v["spec"]["validations"] = [{"expression": expr}]
+    return v
 
 
 data = {"validatingPolicies": {"items": [
             vp("tag-policy-b", True, "Ready", ("Deny",), {"krateo.io/title": "Team tag"}),
             vp("tag-policy-a", False, "missing permissions: cannot list namespaces"),
             vp("other-policy", True),
-            vp("tag-policy-c", None)]},
+            vp("tag-policy-c", None),
+            vp("tag-policy-r", True, annotations={"krateo.io/rule-type": "allowed-values"}),
+            vp("tag-policy-d1", True, expr='["owner"].all(t, object.metadata.?labels[t].orValue(\'\') != \'\')'),
+            vp("tag-policy-d2", True, expr="object.metadata.?labels[\"env\"].orValue('') in [\"dev\"]"),
+            vp("tag-policy-d3", True, expr='object.metadata.name.matches("^a-")')]},
         **reports}
 out = json.loads(run(["jq", "-c", ra["spec"]["filter"]], input=json.dumps(data)).stdout)
-check([p["name"] for p in out["policies"]] == ["tag-policy-a", "tag-policy-b", "tag-policy-c"],
+check([p["name"] for p in out["policies"]] == ["tag-policy-a", "tag-policy-b", "tag-policy-c", "tag-policy-d1", "tag-policy-d2", "tag-policy-d3", "tag-policy-r"],
       "policies: only the tag-policy-* ones, sorted; other-policy is left out")
 byn = {p["name"]: p for p in out["policies"]}
 check(byn["tag-policy-b"]["action"] == "Enforce" and byn["tag-policy-a"]["action"] == "Audit", "Deny shows as Enforce, Audit as Audit")
@@ -132,7 +158,11 @@ check(byn["tag-policy-a"]["kinds"] == "deployments, namespaces", "governed kinds
 check(byn["tag-policy-b"]["ready"] is True and byn["tag-policy-a"]["ready"] is False, "readiness is read from status.conditionStatus.ready")
 check(byn["tag-policy-a"]["message"].startswith("missing permissions"), "the condition message is carried")
 check(byn["tag-policy-c"]["ready"] is False, "a policy with no status yet counts as not ready")
-check(out["policyCount"] == 3 and out["notReadyCount"] == 2, "counts: 3 policies, 2 not ready")
+check(byn["tag-policy-r"]["ruleType"] == "allowed-values", "rule type: read from the krateo.io/rule-type annotation")
+check([byn[n]["ruleType"] for n in ("tag-policy-d1", "tag-policy-d2", "tag-policy-d3")] == ["required-tags", "allowed-values", "naming-pattern"],
+      "rule type: derived from the validation expression when the annotation is absent")
+check(byn["tag-policy-a"]["ruleType"] == "" and byn["tag-policy-b"]["ruleType"] == "", "rule type: blank when neither annotation nor expression says")
+check(out["policyCount"] == 7 and out["notReadyCount"] == 2, "counts: 7 policies, 2 not ready")
 fails_in_reports = sum(1 for k in ("policyReports", "clusterPolicyReports") for r in reports[k]["items"]
                        for x in r.get("results", []) if x["result"] == "fail" and x["policy"].startswith("tag-policy-"))
 check(out["violationCount"] == fails_in_reports and fails_in_reports > 0, f"violationCount matches the failed tag-policy results ({fails_in_reports})")
@@ -174,7 +204,22 @@ def strict(s):
     return s
 
 
-def errors_of(w):
+# The row-action drawer extras are not in a published frontend-crds yet: those widgets are validated
+# against the CRDs of the frontend commit that carries them (pinned; read from the public repo).
+DRAWER_CRD_SHA = "cb7cf8346f17950ff4e8c8009ae6407001b6cd9f"
+DRAWER_CRD_KINDS = sorted({d["kind"] for d in on if d["apiVersion"].startswith(GROUP + "/")})
+drawer_schemas = {}
+for kind in DRAWER_CRD_KINDS:
+    url = f"https://raw.githubusercontent.com/krateo-platformops/frontend/{DRAWER_CRD_SHA}/helm/frontend-crds/templates/{kind}.crd.yaml"
+    with urllib.request.urlopen(url) as resp:
+        crd = yaml.safe_load(resp.read())
+    for v in crd["spec"]["versions"]:
+        if v.get("served"):
+            drawer_schemas[(kind, v["name"])] = v["schema"]["openAPIV3Schema"]
+check(len(drawer_schemas) == len(DRAWER_CRD_KINDS), f"loaded {len(drawer_schemas)} widget CRDs from frontend commit {DRAWER_CRD_SHA[:8]} (row-action drawer extras)")
+
+
+def errors_of(w, schemas=schemas):
     sch = schemas.get((w["kind"], w["apiVersion"].split("/")[1]))
     if sch is None:
         return [f"no CRD for {w['kind']}"]
@@ -190,32 +235,67 @@ def errors_of(w):
 
 widgets = [d for d in on if d["apiVersion"].startswith(GROUP + "/")]
 check(len(widgets) >= 14, f"{len(widgets)} widgets rendered with the page on (existing forms and table included)")
+uses_extras = lambda w: '"extras"' in json.dumps(w["spec"])
 for w in widgets:
-    e = errors_of(w)
-    check(not e, f"{w['kind']}/{w['metadata']['name']} validates against its CRD" + ("" if not e else ": " + "; ".join(e[:3])))
+    # at the floor, except the widgets that use the drawer extras (not declared there)
+    if uses_extras(w):
+        e = errors_of(w)
+        check(bool(e), f"{w['kind']}/{w['metadata']['name']} uses row-action extras, which the floor CRDs do not declare (requires-frontend-crd rises with the release)")
+    else:
+        e = errors_of(w)
+        check(not e, f"{w['kind']}/{w['metadata']['name']} validates against its CRD at the floor" + ("" if not e else ": " + "; ".join(e[:3])))
+    e = errors_of(w, drawer_schemas)
+    check(not e, f"{w['kind']}/{w['metadata']['name']} validates against the drawer-extras CRDs" + ("" if not e else ": " + "; ".join(e[:3])))
 
 # planted controls: the validator must reject what the CRDs do not declare
 table = copy.deepcopy(next(w for w in widgets if w["kind"] == "Table" and w["metadata"]["name"].endswith("violations-table")))
 table["spec"]["widgetData"]["undeclaredField"] = True
-check(bool(errors_of(table)), "control: an undeclared Table widgetData field is rejected")
+check(bool(errors_of(table)) and bool(errors_of(table, drawer_schemas)), "control: an undeclared Table widgetData field is rejected")
 t2 = copy.deepcopy(table); del t2["spec"]["widgetData"]["undeclaredField"]
-t2["spec"]["widgetData"]["rowActions"] = [{"actionId": "x", "label": "x", "extras": {"k": "v"}}]
-check(any("extras" in e for e in errors_of(t2)), "control: rowActions[].extras is rejected at the floor (not declared there)")
-t3 = copy.deepcopy(next(w for w in widgets if w["kind"] == "Flex"))
+check(any("extras" in e for e in errors_of(t2)) and not errors_of(t2, drawer_schemas), "control: extras on openDrawer is rejected at the floor and accepted at the drawer commit")
+t2["spec"]["widgetData"]["rowActions"][0]["extras"] = {"k": "v"}
+check(any("extras" in e for e in errors_of(t2, drawer_schemas)), "control: extras on a rowAction (not an action) is rejected even at the drawer commit")
+t3 = copy.deepcopy(flex)
 t3["spec"]["widgetDataTemplate"][0]["forPath"] = "undeclared"
 check(bool(errors_of(t3)), "control: a widgetDataTemplate forPath outside widgetData is rejected")
 t4 = copy.deepcopy(next(w for w in widgets if w["kind"] == "Statistic"))
 t4["spec"]["widgetData"]["valueStyle"] = {"undeclared": "x"}
 check(bool(errors_of(t4)), "control: an undeclared nested field is rejected")
 
-# ---- widgets that read an extra declare it in keyExtras ------------------------------------------------
-reads = [w for w in widgets if re.search(r"\.extras\b|\bextras\.", json.dumps(w["spec"].get("widgetDataTemplate") or []))]
-unset = [w["metadata"]["name"] for w in reads if not w["spec"].get("keyExtras")]
-check(not unset, f"every widget that reads an extra declares spec.keyExtras ({len(reads)} read one)")
-planted = {"kind": "Form", "apiVersion": f"{GROUP}/v1beta1", "metadata": {"name": "p"},
-           "spec": {"widgetDataTemplate": [{"forPath": "initialValues", "expression": "${ .extras.name }"}]}}
-check(bool(re.search(r"\.extras\b", json.dumps(planted["spec"]["widgetDataTemplate"])) and not planted["spec"].get("keyExtras")),
-      "control: the extras detector flags a widget that reads one without keyExtras")
+# ---- extras: keys used in templates == keyExtras == the row action's extras map -------------------------
+KEY = re.compile(r"\.(row[A-Z]\w*)")
+def template_keys(w):
+    return set(KEY.findall(json.dumps([w["spec"].get("widgetDataTemplate"), w["spec"].get("resourcesRefsTemplate")])))
+drawer_widgets = [w for w in widgets if template_keys(w)]
+check(len(drawer_widgets) == 4, f"four drawer widgets read row extras (2 Descriptions, 2 Forms): {[w['metadata']['name'] for w in drawer_widgets]}")
+def keys_match(w):
+    return template_keys(w) == set(w["spec"].get("keyExtras") or [])
+for w in drawer_widgets:
+    check(keys_match(w), f"{w['metadata']['name']}: the extras it reads == spec.keyExtras ({sorted(template_keys(w))})")
+check(not any(re.search(r"\.extras\b", json.dumps(w["spec"])) for w in widgets), "no template reads .extras.<key> (extras are top-level in widget templates)")
+vt_actions = {a["id"]: a for a in vt["spec"]["widgetData"]["actions"]["openDrawer"]}
+all_used = set().union(*(template_keys(w) for w in drawer_widgets))
+for aid, a in vt_actions.items():
+    check(set(a["extras"]) == all_used, f"row action {aid}: its extras keys == the keys the drawer widgets read ({sorted(all_used)})")
+check(vt["spec"]["widgetData"]["rowActions"][0]["visibleWhenKey"] == "canFix" and vt["spec"]["widgetData"]["rowActionsDisplay"] == "buttons",
+      "Fix tag is shown only where canFix is true; row actions are buttons")
+for aid, a in vt_actions.items():
+    fields = set(a["extras"].values())
+    cells = {c for c in re.findall(r'valueKey:\\"(\w+)\\"', json.dumps(vt["spec"]["widgetDataTemplate"]))}
+    check(fields <= cells, f"row action {aid}: every row field it passes is a cell of the row ({sorted(fields)})")
+# every widget in the drawer declares them (a Flex holds no extra itself)
+for w in widgets:
+    if w["kind"] in ("Descriptions", "Form") and (w["metadata"]["name"].endswith(("fix-facts", "fix-form", "delegate-facts", "delegate-form"))):
+        check(w["spec"].get("keyExtras") == ["rowNamespace", "rowKind", "rowName"], f"{w['metadata']['name']} declares keyExtras")
+# planted controls
+bad = copy.deepcopy(drawer_widgets[0]); bad["spec"]["keyExtras"] = bad["spec"]["keyExtras"][:-1]
+check(not keys_match(bad), "control: a drawer widget missing one key in keyExtras is flagged")
+bad2 = copy.deepcopy(drawer_widgets[0]); bad2["spec"]["keyExtras"] = bad2["spec"]["keyExtras"] + ["rowGhost"]
+check(not keys_match(bad2), "control: a keyExtras key no template reads is flagged")
+bad3 = copy.deepcopy(vt_actions["fix-tag"]); bad3["extras"].pop("rowName")
+check(set(bad3["extras"]) != all_used, "control: a row action missing an extras key is flagged")
+bad4 = copy.deepcopy(drawer_widgets[0]); bad4["spec"]["widgetDataTemplate"][0]["expression"] += " | .extras.rowName"
+check(bool(re.search(r"\.extras\b", json.dumps(bad4["spec"]))), "control: a .extras.<key> read is flagged")
 
 print()
 if fails:
