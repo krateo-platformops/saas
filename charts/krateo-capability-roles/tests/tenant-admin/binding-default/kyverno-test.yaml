@@ -16,3 +16,27 @@ results:
     resources: [tenant-acme]
     generatedResource: generated-acme.yaml
     result: pass
+  - policy: tenant-admin-binding
+    isGeneratingPolicy: true
+    kind: Namespace
+    resources: [tenant-longuser]
+    generatedResource: generated-longuser.yaml
+    result: pass
+  - policy: tenant-admin-binding
+    isGeneratingPolicy: true
+    kind: Namespace
+    resources: [tenant-both]
+    generatedResource: generated-both.yaml
+    result: pass
+  - policy: tenant-admin-binding
+    isGeneratingPolicy: true
+    kind: Namespace
+    resources: [tenant-emptyannotation-label]
+    generatedResource: generated-emptyannotation-label.yaml
+    result: pass
+  # no user marker, an empty annotation alone, or no tenant label: no binding
+  - policy: tenant-admin-binding
+    isGeneratingPolicy: true
+    kind: Namespace
+    resources: [tenant-nouser, tenant-emptyannotation, team-a, team-b]
+    result: skip

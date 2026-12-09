@@ -130,3 +130,11 @@ kind: Namespace
 metadata:
   name: team-b
   annotations: {krateo.io/tenant-username: acme}
+---
+# Empty annotation, label set: the label wins, the subject is never empty.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-emptyannotation-label
+  labels: {krateo.io/tenant: "true", krateo.io/tenant-user: acme}
+  annotations: {krateo.io/tenant-username: ""}

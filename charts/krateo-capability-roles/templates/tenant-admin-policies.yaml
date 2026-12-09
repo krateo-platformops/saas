@@ -3,7 +3,13 @@ The tenant's role in their own namespace, on the policies.kyverno.io/v1 API.
 
 These policies are SEPARATE from the tenant onboarding policy (tenant-namespace-on-login) on
 purpose: its generate rules are immutable, and deleting it deletes every tenant namespace it
-generated. They only read the labels onboarding sets, as the tenant reader binding does.
+generated. They only read what onboarding sets, as the tenant reader binding does.
+
+The user is the namespace annotation tenantAdmin.tenantUsernameAnnotation when it is non-empty, else
+the label tenantReader.tenantUserLabel (the same rule as the tenant reader binding). Onboarding
+always sets the annotation but sets the label only for a user name of at most 63 characters, and
+namespaces from the legacy onboarding policy carry the label only. An empty annotation counts as
+absent, so the subject is never the empty string: the trigger needs one of the two to be non-empty.
 
 binding (GeneratingPolicy <tenantAdmin.bindingPolicyName>): in each tenant namespace, ONE
   RoleBinding, to <aggregationRoles.namePrefix><role>, for User:<tenantUserLabel>.
@@ -58,6 +64,8 @@ escalation prevention), for every role it may bind: policies/kyverno/kyverno-val
 {{- if not (has $ta.defaultRole $roles) }}
 {{- fail (printf "tenantAdmin.defaultRole %q is not one of the catalog's roles %v" $ta.defaultRole $roles) }}
 {{- end }}
+{{- $ann := printf "object.metadata.?annotations[%s].orValue(\"\")" ($ta.tenantUsernameAnnotation | toJson) }}
+{{- $lbl := printf "object.metadata.?labels[%s].orValue(\"\")" ($tr.tenantUserLabel | toJson) }}
 {{- $cmNs := $ta.rolesConfigMap.namespace }}
 {{- $cmName := $ta.rolesConfigMap.name }}
 apiVersion: policies.kyverno.io/v1
@@ -92,10 +100,10 @@ spec:
         {{ $tr.tenantNamespaceLabel }}: "true"
   matchConditions:
     - name: has-tenant-user
-      expression: 'object.metadata.?labels[{{ $tr.tenantUserLabel | toJson }}].orValue("") != ""'
+      expression: '{{ $ann }} != "" || {{ $lbl }} != ""'
   variables:
     - name: user
-      expression: 'string(object.metadata.labels[{{ $tr.tenantUserLabel | toJson }}])'
+      expression: '({{ $ann }} != "" ? {{ $ann }} : {{ $lbl }})'
     - name: roles
       expression: {{ $roles | toJson | squote }}
     # null when the ConfigMap does not exist; an error (and no generation) when it cannot be read.

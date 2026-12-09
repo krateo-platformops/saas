@@ -6,3 +6,62 @@ metadata:
     kubernetes.io/metadata.name: tenant-acme
     krateo.io/tenant: "true"
     krateo.io/tenant-user: acme
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-longuser
+  labels:
+    krateo.io/tenant: "true"
+  annotations:
+    krateo.io/tenant-username: "very-long-user-name-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-both
+  labels:
+    krateo.io/tenant: "true"
+    krateo.io/tenant-user: acme
+  annotations:
+    krateo.io/tenant-username: "acme"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-emptyannotation-label
+  labels:
+    krateo.io/tenant: "true"
+    krateo.io/tenant-user: acme
+  annotations:
+    krateo.io/tenant-username: ""
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-nouser
+  labels:
+    krateo.io/tenant: "true"
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-emptyannotation
+  labels:
+    krateo.io/tenant: "true"
+  annotations:
+    krateo.io/tenant-username: ""
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+  labels:
+    krateo.io/tenant-user: acme
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-b
+  annotations:
+    krateo.io/tenant-username: acme

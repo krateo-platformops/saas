@@ -299,6 +299,12 @@
           "description": "Keep the generated RoleBindings when the binding policy is deleted or replaced (a helm take-over, an uninstall). Kyverno deletes them otherwise. Set false to remove them with the policy.",
           "title": "orphanDownstreamOnPolicyDelete",
           "type": "boolean"
+        },
+        "tenantUsernameAnnotation": {
+          "default": "krateo.io/tenant-username",
+          "description": "Namespace annotation that carries the tenant's user name. Preferred over tenantReader.tenantUserLabel when non-empty; onboarding always sets it, but sets the label only for a user name of at most 63 characters. The binding matches a tenant namespace that has either.",
+          "title": "tenantUsernameAnnotation",
+          "type": "string"
         }
       },
       "title": "tenantAdmin",

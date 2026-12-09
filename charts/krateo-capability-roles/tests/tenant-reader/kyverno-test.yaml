@@ -57,3 +57,10 @@ results:
     resources: [tenant-both]
     generatedResource: generated-both.yaml
     result: pass
+  # empty annotation, label set: the label wins
+  - policy: krateo-tenant-reader-binding
+    isGeneratingPolicy: true
+    kind: Namespace
+    resources: [tenant-emptyannotation-label]
+    generatedResource: generated-emptyannotation-label.yaml
+    result: pass
