@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "global properties section - injected by the Composition Dynamic Controller when installed via composition"
+    },
+    "stores": {
+      "type": "array",
+      "default": [],
+      "description": "ClusterSecretStores to render. Empty renders nothing. Each entry is selected by `provider`; add a new provider as another oneOf branch.",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "provider", "gcpsm"],
+            "properties": {
+              "name": {"$ref": "#/$defs/dnsName"},
+              "provider": {"const": "gcpsm"},
+              "conditions": {"$ref": "#/$defs/conditions"},
+              "gcpsm": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["projectID", "auth"],
+                "properties": {
+                  "projectID": {"type": "string", "minLength": 1, "description": "Google Cloud project that holds the secrets"},
+                  "auth": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["workloadIdentity"],
+                    "properties": {
+                      "workloadIdentity": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["serviceAccountRef", "clusterLocation", "clusterName"],
+                        "properties": {
+                          "serviceAccountRef": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["name", "namespace"],
+                            "properties": {
+                              "name": {"$ref": "#/$defs/dnsName"},
+                              "namespace": {"$ref": "#/$defs/dnsLabel"}
+                            }
+                          },
+                          "clusterLocation": {"type": "string", "minLength": 1},
+                          "clusterName": {"type": "string", "minLength": 1},
+                          "clusterProjectID": {"type": "string", "minLength": 1, "description": "Project of the GKE cluster; read from the metadata server when unset"}
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "dnsLabel": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+    "dnsName": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
+    "conditions": {
+      "type": "array",
+      "description": "Limit the store to namespaces (ClusterSecretStore spec.conditions)",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "namespaces": {"type": "array", "items": {"$ref": "#/$defs/dnsLabel"}},
+          "namespaceRegexes": {"type": "array", "items": {"type": "string"}},
+          "namespaceSelector": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "matchLabels": {"type": "object", "additionalProperties": {"type": "string"}},
+              "matchExpressions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["key", "operator"],
+                  "properties": {
+                    "key": {"type": "string"},
+                    "operator": {"enum": ["In", "NotIn", "Exists", "DoesNotExist"]},
+                    "values": {"type": "array", "items": {"type": "string"}}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -19,7 +19,7 @@ jobs:
 
       - name: Helm lint (charts without OCI deps)
         run: |
-          for chart in krateo-tenant-portal krateo-tenant-composition-page krateo-saas-installer krateo-capability-roles krateo-tag-governance krateo-scheduled-export; do
+          for chart in krateo-tenant-portal krateo-tenant-composition-page krateo-saas-installer krateo-capability-roles krateo-tag-governance krateo-scheduled-export krateo-secret-stores; do
             echo "Linting $chart..."
             # a chart that refuses to render at its defaults ships ci/lint-values.yaml
             v=; [ ! -f charts/$chart/ci/lint-values.yaml ] || v="-f charts/$chart/ci/lint-values.yaml"
@@ -32,7 +32,7 @@ jobs:
           helm lint --strict charts/krateo-tenant
 
   # values.schema.json is maintained by hand: every `default` in it must equal the value in values.yaml.
-  # Covers exactly the six charts that ship a schema; krateo-saas-installer has none and is not listed.
+  # Covers exactly the seven charts that ship a schema; krateo-saas-installer has none and is not listed.
   chart-defaults:
     strategy:
       fail-fast: false
@@ -40,6 +40,7 @@ jobs:
         chart:
           - krateo-capability-roles
           - krateo-scheduled-export
+          - krateo-secret-stores
           - krateo-tag-governance
           - krateo-tenant
           - krateo-tenant-composition-page
@@ -103,6 +104,9 @@ jobs:
 
       - name: krateo-scheduled-export render checks
         run: python charts/krateo-scheduled-export/tests/test_render.py
+
+      - name: krateo-secret-stores render checks (defaults render nothing, schema refusals with controls)
+        run: python charts/krateo-secret-stores/tests/test_render.py
 
       - name: krateo-capability-roles aggregated roles carry no rules (the aggregation controller owns them)
         run: python charts/krateo-capability-roles/tests/test_aggregated_roles.py

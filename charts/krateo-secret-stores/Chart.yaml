@@ -1,0 +1,20 @@
+apiVersion: v2
+name: krateo-secret-stores
+description: External Secrets Operator ClusterSecretStores rendered from values, so the platform installer can declare secret stores as a pinned component. Renders nothing by default.
+type: application
+
+version: 0.1.0
+
+home: https://krateo.io
+icon: "https://raw.githubusercontent.com/krateoplatformops/krateo/main/docs/media/logo.svg"
+keywords:
+  - krateo
+  - saas
+  - secrets
+  - external-secrets
+sources:
+  - https://github.com/krateo-platformops/saas
+annotations:
+  krateo.io/category: security
+  krateo.io/maturity: alpha
+  krateo.io/display-name: Krateo Secret Stores
