@@ -4,6 +4,11 @@ Each role uses an aggregationRule selecting rbac.krateo.io/aggregate-to-<name>=t
 so capability ClusterRoles installed by any service chart are absorbed automatically
 by the control plane - installing a service self-extends the role model with no
 CMP-core change. Role names/titles are reference examples, overridable via values.
+
+The rules key is deliberately absent: once aggregationRule is set the Kubernetes
+clusterrole-aggregation controller owns .rules, and a chart that renders `rules: []`
+makes a reconciler that restores drift fight it forever. tests/check_aggregated_roles.py
+guards this.
 */}}
 {{- if .Values.aggregationRoles.enabled }}
 {{- range .Values.aggregationRoles.roles }}
@@ -20,6 +25,5 @@ aggregationRule:
   clusterRoleSelectors:
     - matchLabels:
         rbac.krateo.io/aggregate-to-{{ .name }}: "true"
-rules: []
 {{- end }}
 {{- end }}

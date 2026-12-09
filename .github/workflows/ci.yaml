@@ -104,6 +104,16 @@ jobs:
       - name: krateo-scheduled-export render checks
         run: python charts/krateo-scheduled-export/tests/test_render.py
 
+      - name: krateo-capability-roles aggregated roles carry no rules (the aggregation controller owns them)
+        run: python charts/krateo-capability-roles/tests/test_aggregated_roles.py
+
+      # Repo-wide: no chart may render a ClusterRole with both aggregationRule and rules. krateo-tenant
+      # renders only after its dependencies are fetched.
+      - name: No chart renders rules next to aggregationRule
+        run: |
+          helm dependency update charts/krateo-tenant
+          python tests/guards/no-rules-on-aggregated-clusterroles.py
+
   # Live Kyverno (chart 3.9.2 = v1.19.2): the tenant reader and admin policies, and that deleting
   # the policies or uninstalling the chart leaves the generated RoleBindings (with a control).
   chart-e2e-kind:
