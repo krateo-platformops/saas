@@ -1,4 +1,4 @@
-CHARTS := krateo-tenant krateo-tenant-portal krateo-tenant-composition-page krateo-saas-installer krateo-capability-roles krateo-tag-governance krateo-scheduled-export
+CHARTS := krateo-tenant krateo-tenant-portal krateo-tenant-composition-page krateo-saas-installer krateo-capability-roles krateo-tag-governance krateo-scheduled-export krateo-secret-stores
 REGISTRY := ghcr.io/krateo-platformops/krateo-saas
 
 .PHONY: lint template package push clean

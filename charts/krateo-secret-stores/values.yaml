@@ -1,0 +1,4 @@
+# ClusterSecretStores for the External Secrets Operator (external-secrets.io/v1).
+# Renders nothing until `stores` has an entry. Only the gcpsm provider with GKE
+# Workload Identity auth is supported.
+stores: []

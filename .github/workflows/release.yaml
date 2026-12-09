@@ -35,7 +35,7 @@ jobs:
           VERSION=${{ steps.version.outputs.VERSION }}
           # Stamp every chart in this repo to the release tag so one tag == one consistent version set.
           # This folds the mechanism charts' independent 0.1.x lineage onto the release tag (see PR notes).
-          for chart in krateo-tenant-composition-page krateo-tenant-portal krateo-tenant krateo-saas-installer krateo-capability-roles krateo-tag-governance krateo-scheduled-export; do
+          for chart in krateo-tenant-composition-page krateo-tenant-portal krateo-tenant krateo-saas-installer krateo-capability-roles krateo-tag-governance krateo-scheduled-export krateo-secret-stores; do
             sed -i "s/^version: .*/version: $VERSION/" charts/$chart/Chart.yaml
             sed -i "s/^appVersion: .*/appVersion: $VERSION/" charts/$chart/Chart.yaml
           done
@@ -104,3 +104,8 @@ jobs:
           echo "=== Publishing krateo-scheduled-export ==="
           helm package charts/krateo-scheduled-export -d dist/
           bash "${CHART_PUSH}" dist/krateo-scheduled-export-$VERSION.tgz oci://${{ env.REGISTRY }}
+
+          # 8. krateo-secret-stores (ESO ClusterSecretStores, no deps)
+          echo "=== Publishing krateo-secret-stores ==="
+          helm package charts/krateo-secret-stores -d dist/
+          bash "${CHART_PUSH}" dist/krateo-secret-stores-$VERSION.tgz oci://${{ env.REGISTRY }}
