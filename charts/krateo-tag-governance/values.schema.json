@@ -160,6 +160,34 @@
       },
       "title": "notifications",
       "type": "object"
+    },
+    "rbac": {
+      "type": "object",
+      "additionalProperties": false,
+      "title": "rbac",
+      "description": "Grants for the portal actions this chart ships. Every action is submitted with the caller's own identity (snowplow forwards it), so the caller needs the matching RBAC. Tenants get none of these.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "title": "enabled",
+          "description": "Render the admin grants below"
+        },
+        "groups": {
+          "type": "array",
+          "default": [
+            "admins"
+          ],
+          "minItems": 1,
+          "uniqueItems": true,
+          "title": "groups",
+          "description": "Groups granted the actions. Cluster-scoped grants, so list platform administrators only, never a tenant group. system:authenticated and system:unauthenticated are refused.",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
     }
   },
   "type": "object"

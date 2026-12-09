@@ -1,0 +1,70 @@
+{{- /*
+Admin grants for the portal actions this chart ships.
+
+snowplow submits every form as the CALLER, so the caller must hold the verb on the
+resource the form writes. Nothing here is broader than one form's write:
+
+  - tag-policy form:    create validatingpolicies.policies.kyverno.io (cluster-scoped)
+  - delegation form:    create events, in the target's namespace
+  - remediation forms:  patch, on exactly the resources in governance.remediation.targets
+
+The ClusterRoles are cluster-scoped grants, so they are bound to platform
+administrators only (rbac.groups, default admins). Tenants are never bound. Delete,
+update and read are not granted: no form here needs them.
+*/}}
+{{- if .Values.rbac.enabled }}
+{{- range .Values.rbac.groups }}
+{{- if or (hasPrefix "system:" .) (eq . "*") }}
+{{- fail (printf "rbac.groups: %q is not a platform administrator group; these grants are cluster-scoped" .) }}
+{{- end }}
+{{- end }}
+{{- $roles := list "tag-policy-author" "tag-delegator" }}
+{{- if .Values.governance.remediation.targets }}{{ $roles = append $roles "tag-remediator" }}{{ end }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-tag-policy-author
+rules:
+  - apiGroups: ["policies.kyverno.io"]
+    resources: ["validatingpolicies"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-tag-delegator
+rules:
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create"]
+{{- if .Values.governance.remediation.targets }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-tag-remediator
+rules:
+{{- range .Values.governance.remediation.targets }}
+  - apiGroups: [{{ if contains "/" .apiVersion }}{{ index (splitList "/" .apiVersion) 0 | quote }}{{ else }}""{{ end }}]
+    resources: [{{ .resource | quote }}]
+    verbs: ["patch"]
+{{- end }}
+{{- end }}
+{{- range $role := $roles }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $.Release.Name }}-{{ $role }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $.Release.Name }}-{{ $role }}
+subjects:
+{{- range $.Values.rbac.groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

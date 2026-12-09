@@ -72,6 +72,9 @@ jobs:
       - name: krateo-tag-governance compliance filter (recorded Kyverno 1.13.4 reports)
         run: python charts/krateo-tag-governance/tests/test_compliance_filter.py
 
+      - name: krateo-tag-governance admin grants (rendered RBAC, exact rules and admins only)
+        run: python charts/krateo-tag-governance/tests/test_rbac.py
+
       # Same Kyverno version the platform runs (chart 3.9.2). Checksum-verified.
       - name: Install Kyverno CLI v1.19.2
         env:
