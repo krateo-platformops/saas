@@ -107,34 +107,31 @@ chart renders three ClusterRoles bound to `catalog.adminGroups` (same validation
 |---|---|
 | `<release>-grants-read` | `get`, `list`, `watch` on `rolebindings`, cluster-wide |
 | `<release>-grants-revoke` | `delete` on `rolebindings`, cluster-wide |
-| `<release>-custom-roles` | `create`, `delete` on `clusterroles` |
+| `<release>-custom-roles` | `create`, `delete` on `clusterroles` (see the blocker below) |
 
 Never granted: `update`, `patch`, `deletecollection`, `escalate`, a wildcard, or any new `bind`.
 
 **What RBAC cannot do.** Kubernetes RBAC scopes a verb by resource, namespace and exact
-`resourceNames`. It cannot scope by label or by name prefix, and the custom roles' names do not
-exist yet. So the grants above are wider than the page uses: `grants-read` shows an admin every
-RoleBinding (read-only, as `catalog-read` does for ClusterRoles), `grants-revoke` could delete any
-RoleBinding and `custom-roles` could create or delete any ClusterRole. The page lists only labelled
-grants and offers Delete only on custom roles, but that is display, not enforcement.
+`resourceNames`, never by label or name prefix. `grants-read` shows an admin every RoleBinding
+(read-only, as `catalog-read` does for ClusterRoles); `grants-revoke` is a plain delete on
+RoleBindings, which the platform already grants its admin group, so there is no guard on it (a guard
+would add no security and only remove a capability). The page lists only labelled grants.
+
+**Custom roles: a known blocker.** The apiserver refuses any ClusterRole create or update that sets
+`aggregationRule` unless the caller may `escalate`, and refuses explicit `rules` the caller does not
+already hold. This chart never grants `escalate`, so an admin cannot create a custom role through
+`custom-roles`; step 13 of `tests/e2e-kind.sh` asserts both refusals. How the page creates custom roles
+is under review; until then the Create custom role form is not usable by a group without escalate.
 
 **The guard.** A `ValidatingAdmissionPolicy` (`admissionregistration.k8s.io/v1`, GA in
-Kubernetes 1.30) and its binding (`Deny`) are rendered with the grants and apply only to callers in
-`catalog.adminGroups`:
+Kubernetes 1.30) and its binding (`Deny`) apply only to callers in `catalog.adminGroups`: a ClusterRole
+may be deleted only if its name starts with `aggregationRoles.namePrefix` AND it is labelled
+`krateo.io/custom-role=true` (the predefined roles share the prefix, so the label tells them apart), and
+created only as the form builds it (prefix, label, aggregationRule, no raw rules).
 
-- a RoleBinding may be deleted only if it is labelled `krateo.io/capability-grant=true`;
-- a ClusterRole may be deleted only if its name starts with `aggregationRoles.namePrefix` AND it is
-  labelled `krateo.io/custom-role=true` (the predefined roles share the prefix, so the label tells
-  them apart);
-- a ClusterRole may be created only as the form builds it: the prefix, the label, an
-  `aggregationRule` and no raw `rules`.
-
-What the guard is not. The apiserver sees the same user whether the request came from the portal
-or from `kubectl`, so the guard limits those groups' deletes of RoleBindings and creates and deletes
-of ClusterRoles **everywhere**, not only from this page: an admin cannot hand-delete a RoleBinding
-without the grant label (a Kyverno-generated one, say). It is a seatbelt, not a boundary against
-cluster-admin: a group that also holds `cluster-admin` has every verb through RBAC, so this policy is
-the only thing narrowing it, and whoever can delete the policy can lift it.
+What the guard is not. The apiserver sees the same user whether the request came from the portal or from
+`kubectl`, so it limits those groups' creates and deletes of ClusterRoles **everywhere**, not only from
+this page. It is a seatbelt, not a boundary against cluster-admin: whoever can delete the policy can lift it.
 
 **Granting a custom role.** `catalog-bind` names only the roles this chart renders plus
 `catalog.extraBindableRoles`. A freshly created custom role is not among them, so granting it works
@@ -147,7 +144,7 @@ assembly does, as before.
 `tests/test_catalog_manage.py` checks the rendered rules, subjects, refusals and the policy's
 expressions. Step 13 of `tests/e2e-kind.sh` proves them against a live apiserver with controls: manage
 off (nothing allowed), tenant groups (nothing allowed), and the policy binding removed (so the
-narrowing is shown to be the policy's).
+ClusterRole delete narrowing is shown to be the policy's).
 
 ## Tenant reader (`tenantReader`)
 

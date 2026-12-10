@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """The guard's CEL expressions (templates/guard.catalog-manage.yaml), EVALUATED over admission requests with a
-CEL implementation (cel-python), each case with its expected verdict: who the guard applies to, which RoleBinding
-deletes and which ClusterRole creates and deletes it allows. It proves the expressions say what the comments say;
+CEL implementation (cel-python), each case with its expected verdict: who the guard applies to, which ClusterRole creates and deletes it allows (it does not guard RoleBindings). It proves the expressions say what the comments say;
 that the apiserver ENFORCES them is step 13 of tests/e2e-kind.sh.
 
 Requires: helm, python3 + PyYAML + cel-python.
@@ -31,11 +30,6 @@ def allowed(a):
     return all(ev(e,a) for e in vals)
 AGG={"clusterRoleSelectors":[]}
 cases=[
- ("RB delete labelled", req("DELETE","rolebindings","g",{"krateo.io/capability-grant":"true"}), True),
- ("RB delete unlabelled", req("DELETE","rolebindings","g",{}), False),
- ("RB delete no labels", req("DELETE","rolebindings","g"), False),
- ("RB delete label false", req("DELETE","rolebindings","g",{"krateo.io/capability-grant":"false"}), False),
- ("RB delete non-admin", req("DELETE","rolebindings","g",{},groups=("tenants",)), "n/a"),
  ("CR delete custom", req("DELETE","clusterroles","krateo-role-x",{"krateo.io/custom-role":"true"}), True),
  ("CR delete predefined", req("DELETE","clusterroles","krateo-role-tenant-admin",{"krateo.io/aggregated-role":"true"}), False),
  ("CR delete cluster-admin", req("DELETE","clusterroles","cluster-admin"), False),

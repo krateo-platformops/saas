@@ -4,8 +4,6 @@ ValidatingAdmissionPolicy (admissionregistration.k8s.io/v1, GA in Kubernetes 1.3
 the admin groups may delete and create, because Kubernetes RBAC cannot scope by label or name prefix.
 It applies ONLY to callers in catalog.adminGroups (matchConditions), and is rendered with the grants:
 
-  RoleBinding   DELETE  only a RoleBinding labelled krateo.io/capability-grant=true, the ones the
-                        Grant a role form made.
   ClusterRole   DELETE  only a custom role: its name starts with aggregationRoles.namePrefix AND it
                         is labelled krateo.io/custom-role=true. The chart's own predefined roles
                         share the prefix, so the label is what tells them apart.
@@ -14,8 +12,9 @@ It applies ONLY to callers in catalog.adminGroups (matchConditions), and is rend
 
 WHAT IT IS AND IS NOT. The apiserver sees the same user whether the request came from the portal or
 from kubectl, so the guard limits those groups' deletes of RoleBindings and creates and deletes of
-ClusterRoles EVERYWHERE, not only from the page: an admin cannot hand-delete a RoleBinding that does not
-carry the grant label (a Kyverno-generated one, say). It is a seatbelt, not a boundary against
+ClusterRoles EVERYWHERE, not only from the page. There is no guard on RoleBinding deletes: the admin groups
+already hold delete on RoleBindings where the platform grants it, so a guard would add no security and only
+remove a capability. It is a seatbelt, not a boundary against
 cluster-admin: a group that also holds cluster-admin has every verb through RBAC, so this policy is the
 only thing narrowing it, and whoever can delete the policy can lift it. For DELETE the object is
 `oldObject`; for CREATE it is `object`.
@@ -32,23 +31,12 @@ spec:
     resourceRules:
       - apiGroups: ["rbac.authorization.k8s.io"]
         apiVersions: ["*"]
-        operations: ["DELETE"]
-        resources: ["rolebindings"]
-      - apiGroups: ["rbac.authorization.k8s.io"]
-        apiVersions: ["*"]
         operations: ["CREATE", "DELETE"]
         resources: ["clusterroles"]
   matchConditions:
     - name: caller-is-a-catalog-admin
       expression: {{ printf "has(request.userInfo.groups) && request.userInfo.groups.exists(g, g in %s)" (.Values.catalog.adminGroups | toJson) | quote }}
   validations:
-    - expression: >-
-        request.resource.resource != 'rolebindings' ||
-        (has(oldObject.metadata.labels) &&
-         'krateo.io/capability-grant' in oldObject.metadata.labels &&
-         oldObject.metadata.labels['krateo.io/capability-grant'] == 'true')
-      message: "krateo: only a RoleBinding made by the Capabilities page (label krateo.io/capability-grant=true) may be deleted by this group"
-      reason: Forbidden
     - expression: >-
         request.resource.resource != 'clusterroles' || request.operation != 'DELETE' ||
         (oldObject.metadata.name.startsWith({{ $prefix | quote }}) &&

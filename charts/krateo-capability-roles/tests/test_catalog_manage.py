@@ -86,12 +86,12 @@ check(pol["apiVersion"] == "admissionregistration.k8s.io/v1", "the policy is adm
 check(bnd["spec"]["policyName"] == "cr-manage-guard" and bnd["spec"]["validationActions"] == ["Deny"], "the binding denies")
 check(pol["spec"]["failurePolicy"] == "Fail", "failurePolicy Fail")
 rules = {(tuple(r["resources"]), tuple(r["operations"])) for r in pol["spec"]["matchConstraints"]["resourceRules"]}
-check(rules == {(("rolebindings",), ("DELETE",)), (("clusterroles",), ("CREATE", "DELETE"))},
-      "matches DELETE of rolebindings and CREATE/DELETE of clusterroles, nothing else")
+check(rules == {(("clusterroles",), ("CREATE", "DELETE"))},
+      "matches CREATE/DELETE of clusterroles only: RoleBinding deletes are not guarded (admins already hold them)")
 cond = pol["spec"]["matchConditions"][0]["expression"]
 check('["admins"]' in cond and "request.userInfo.groups" in cond, "applies only to the catalog admin groups")
 exprs = " ".join(v["expression"] for v in pol["spec"]["validations"])
-check("oldObject.metadata.labels['krateo.io/capability-grant'] == 'true'" in exprs, "a RoleBinding may be deleted only with the grant label")
+check("rolebindings" not in exprs and "capability-grant" not in exprs, "no expression touches RoleBindings")
 check("oldObject.metadata.name.startsWith(\"krateo-role-\")" in exprs and "oldObject.metadata.labels['krateo.io/custom-role'] == 'true'" in exprs,
       "a ClusterRole may be deleted only with the prefix AND the custom-role label")
 check("object.metadata.name.startsWith(\"krateo-role-\")" in exprs and "has(object.aggregationRule)" in exprs and "size(object.rules) == 0" in exprs,
