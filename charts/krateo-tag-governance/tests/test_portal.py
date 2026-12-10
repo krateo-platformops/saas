@@ -12,7 +12,7 @@
   env FRONTEND_CRDS_VERSION  override the floor read from Chart.yaml (local use only)
 Requires: helm, jq, python3 + PyYAML + jsonschema.
 """
-import urllib.request, copy, json, os, re, shutil, subprocess, sys, tempfile
+import copy, json, os, re, shutil, subprocess, sys, tempfile
 import jsonschema, yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -204,22 +204,7 @@ def strict(s):
     return s
 
 
-# The row-action drawer extras are not in a published frontend-crds yet: those widgets are validated
-# against the CRDs of the frontend commit that carries them (pinned; read from the public repo).
-DRAWER_CRD_SHA = "cb7cf8346f17950ff4e8c8009ae6407001b6cd9f"
-DRAWER_CRD_KINDS = sorted({d["kind"] for d in on if d["apiVersion"].startswith(GROUP + "/")})
-drawer_schemas = {}
-for kind in DRAWER_CRD_KINDS:
-    url = f"https://raw.githubusercontent.com/krateo-platformops/frontend/{DRAWER_CRD_SHA}/helm/frontend-crds/templates/{kind}.crd.yaml"
-    with urllib.request.urlopen(url) as resp:
-        crd = yaml.safe_load(resp.read())
-    for v in crd["spec"]["versions"]:
-        if v.get("served"):
-            drawer_schemas[(kind, v["name"])] = v["schema"]["openAPIV3Schema"]
-check(len(drawer_schemas) == len(DRAWER_CRD_KINDS), f"loaded {len(drawer_schemas)} widget CRDs from frontend commit {DRAWER_CRD_SHA[:8]} (row-action drawer extras)")
-
-
-def errors_of(w, schemas=schemas):
+def errors_of(w):
     sch = schemas.get((w["kind"], w["apiVersion"].split("/")[1]))
     if sch is None:
         return [f"no CRD for {w['kind']}"]
@@ -235,26 +220,18 @@ def errors_of(w, schemas=schemas):
 
 widgets = [d for d in on if d["apiVersion"].startswith(GROUP + "/")]
 check(len(widgets) >= 14, f"{len(widgets)} widgets rendered with the page on (existing forms and table included)")
-uses_extras = lambda w: '"extras"' in json.dumps(w["spec"])
 for w in widgets:
-    # at the floor, except the widgets that use the drawer extras (not declared there)
-    if uses_extras(w):
-        e = errors_of(w)
-        check(bool(e), f"{w['kind']}/{w['metadata']['name']} uses row-action extras, which the floor CRDs do not declare (requires-frontend-crd rises with the release)")
-    else:
-        e = errors_of(w)
-        check(not e, f"{w['kind']}/{w['metadata']['name']} validates against its CRD at the floor" + ("" if not e else ": " + "; ".join(e[:3])))
-    e = errors_of(w, drawer_schemas)
-    check(not e, f"{w['kind']}/{w['metadata']['name']} validates against the drawer-extras CRDs" + ("" if not e else ": " + "; ".join(e[:3])))
+    e = errors_of(w)
+    check(not e, f"{w['kind']}/{w['metadata']['name']} validates against its CRD at the floor" + ("" if not e else ": " + "; ".join(e[:3])))
 
 # planted controls: the validator must reject what the CRDs do not declare
 table = copy.deepcopy(next(w for w in widgets if w["kind"] == "Table" and w["metadata"]["name"].endswith("violations-table")))
 table["spec"]["widgetData"]["undeclaredField"] = True
-check(bool(errors_of(table)) and bool(errors_of(table, drawer_schemas)), "control: an undeclared Table widgetData field is rejected")
+check(bool(errors_of(table)), "control: an undeclared Table widgetData field is rejected")
 t2 = copy.deepcopy(table); del t2["spec"]["widgetData"]["undeclaredField"]
-check(any("extras" in e for e in errors_of(t2)) and not errors_of(t2, drawer_schemas), "control: extras on openDrawer is rejected at the floor and accepted at the drawer commit")
+check(not errors_of(t2), "openDrawer extras is declared at the floor (the extras Table validates)")
 t2["spec"]["widgetData"]["rowActions"][0]["extras"] = {"k": "v"}
-check(any("extras" in e for e in errors_of(t2, drawer_schemas)), "control: extras on a rowAction (not an action) is rejected even at the drawer commit")
+check(any("extras" in e for e in errors_of(t2)), "control: rowActions[].extras (a rowAction, not an action) is rejected")
 t3 = copy.deepcopy(flex)
 t3["spec"]["widgetDataTemplate"][0]["forPath"] = "undeclared"
 check(bool(errors_of(t3)), "control: a widgetDataTemplate forPath outside widgetData is rejected")
