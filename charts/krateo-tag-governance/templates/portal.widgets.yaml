@@ -29,6 +29,8 @@ spec:
   widgetData:
     title: Violations
     value: 0
+    # snowplow's dotted forPath does not create a missing parent: it would set valueStyle to the colour string.
+    valueStyle: {}
   widgetDataTemplate:
     - forPath: value
       expression: ${ .violationCount // 0 }
