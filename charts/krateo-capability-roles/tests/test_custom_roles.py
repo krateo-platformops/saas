@@ -149,11 +149,8 @@ for d in docs:
 check(len(admin_rules) > 0, "the premise test sees the rules bound to catalog.adminGroups")
 bad = [(n, r) for n, r in admin_rules if set(r.get("apiGroups", [])) & POLICY_GROUPS]
 check(not bad, f"PREMISE: no role bound to admins touches a Kyverno or policy API group {bad}")
-# The page's own read grant (portal.readerGroups, in the page namespace) is `*` over the widget group only, get/list:
-# the portal's page pattern. It is the one wildcard allowed, and only in exactly that shape.
-PAGE_READ = {"apiGroups": ["widgets.templates.krateo.io"], "resources": ["*"], "verbs": ["get", "list"]}
-bad = [(n, r) for n, r in admin_rules if r != PAGE_READ and set(r.get("resources", [])) & (KYVERNO_KINDS | {"*"})]
-check(not bad, f"PREMISE: no role bound to admins names a Kyverno policy resource or a wildcard (the widget-group page read apart) {bad}")
+bad = [(n, r) for n, r in admin_rules if set(r.get("resources", [])) & (KYVERNO_KINDS | {"*"})]
+check(not bad, f"PREMISE: no role bound to admins names a Kyverno policy resource or a wildcard {bad}")
 bad = [(n, r) for n, r in admin_rules if "*" in r.get("verbs", []) or "escalate" in r.get("verbs", [])]
 check(not bad, f"PREMISE: no role bound to admins has a wildcard verb or escalate {bad}")
 bad = [(n, r) for n, r in admin_rules if "clusterroles" in r.get("resources", []) and set(r.get("verbs", [])) - {"get", "list", "watch"} and not (r.get("verbs") == ["bind"] and r.get("resourceNames"))]

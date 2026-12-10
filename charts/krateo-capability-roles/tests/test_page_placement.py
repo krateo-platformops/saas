@@ -68,10 +68,30 @@ ds = docs()
 objs = placement("defaults", ds)
 check(PAGE_NS in [d["metadata"]["name"] for d in ds if d["kind"] == "Namespace"], "the page namespace is created")
 role = next(d for d in ds if d["kind"] == "Role" and d["metadata"].get("namespace") == PAGE_NS)
+PLURAL = {"Listy": "listies"}
+plural = lambda k: PLURAL.get(k) or k.lower() + ("es" if k.endswith("x") else "" if k.endswith("s") else "s")
+
+
+def granted_matches_rendered(label, ds, role):
+    """The widget resources the Role names equal the kinds rendered into the page namespace, both ways, with no `*`."""
+    kinds = {plural(d["kind"]) for d in ds if d["apiVersion"].startswith(GROUP)}
+    refres = {r["resource"] for d in ds for r in ((d.get("spec") or {}).get("resourcesRefs") or {}).get("items", [])
+              if r.get("apiVersion", "").startswith(GROUP)}
+    wr = role["rules"][0]["resources"]
+    check("*" not in wr and set(wr) == kinds, f"{label}: Role widget resources equal the rendered kinds, both ways (role-only {sorted(set(wr) - kinds)}, rendered-only {sorted(kinds - set(wr))})")
+    check(refres <= set(wr), f"{label}: every resource a ref names is granted ({sorted(refres - set(wr))} missing)")
+    return wr
+
+
+wr = granted_matches_rendered("defaults", ds, role)
 check(role["rules"] == [
-    {"apiGroups": [GROUP], "resources": ["*"], "verbs": ["get", "list"]},
+    {"apiGroups": [GROUP], "resources": wr, "verbs": ["get", "list"]},
     {"apiGroups": ["templates.krateo.io"], "resources": ["restactions"], "verbs": ["get"]}],
     "page Role: widgets get/list and restactions get, nothing else")
+for extra in (["composer.page.enabled=false"],):
+    d2 = docs(*extra)
+    r2 = next(d for d in d2 if d["kind"] == "Role" and d["metadata"].get("namespace") == PAGE_NS)
+    granted_matches_rendered("+".join(extra), d2, r2)
 rb = next(d for d in ds if d["kind"] == "RoleBinding" and d["metadata"].get("namespace") == PAGE_NS)
 check([s["name"] for s in rb["subjects"]] == ["admins"] and rb["roleRef"]["name"] == role["metadata"]["name"], "page RoleBinding binds admins to that Role only")
 flexes = [d for d in ds if d["kind"] == "Flex" and any(k.startswith("krateo.io/nav-") for k in (d["metadata"].get("annotations") or {}))]
