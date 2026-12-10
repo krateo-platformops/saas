@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render checks for krateo-secret-stores (CI).
 
-Default renders nothing; one gcpsm store renders one ClusterSecretStore with the ESO v1
+Default render FAILS (empty stores is refused); one gcpsm store renders one ClusterSecretStore with the ESO v1
 field shape; the closed values schema refuses unknown providers, missing fields and
 extra keys. Every refusal is paired with a control: the valid variant must render first.
 
@@ -9,6 +9,7 @@ Requires: helm, python3 + PyYAML.
 """
 import copy
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -57,16 +58,20 @@ def valid():
     return {"stores": [copy.deepcopy(STORE)]}
 
 
-# default renders nothing
+# default is refused: empty stores would render nothing and report success
 r = render()
-check(r.returncode == 0, "chart renders at defaults")
-check([d for d in yaml.safe_load_all(r.stdout) if d] == [], "defaults render zero objects")
+check(r.returncode != 0 and "stores is empty, so this chart would render NOTHING" in r.stderr
+      and "disable its feature" in r.stderr, "defaults fail with the empty-stores message")
+check(r.stdout.strip() == "", "defaults emit no manifest")
+r = render({"stores": []})
+check(r.returncode != 0 and "would render NOTHING" in r.stderr, "an explicit empty stores list fails too")
 
 # one store
 r = render(valid())
 check(r.returncode == 0, "one gcpsm store renders" + (f": {r.stderr}" if r.returncode else ""))
 docs = [d for d in yaml.safe_load_all(r.stdout) if d]
-check(len(docs) == 1 and docs[0]["kind"] == "ClusterSecretStore", "exactly one ClusterSecretStore")
+check(len(docs) == 1 and docs[0]["kind"] == "ClusterSecretStore", "control: exactly one ClusterSecretStore (README gcpsm example)")
+check(all(re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", d["metadata"]["name"]) for d in docs), "every rendered name is RFC-1123")
 if docs:
     d = docs[0]
     check(d["apiVersion"] == "external-secrets.io/v1", "apiVersion external-secrets.io/v1")
