@@ -116,13 +116,16 @@ spec:
         target:
           type: string
           description: Non-compliant resource to delegate (namespace/Kind/name)
+          descriptionKey: app.tag-governance.delegation-form.target-description
           enum: []
         assignee:
           type: string
           description: User or group the remediation is delegated to
+          descriptionKey: app.tag-governance.delegation-form.assignee-description
         note:
           type: string
           description: Optional note for the assignee
+          descriptionKey: app.tag-governance.delegation-form.note-description
     submitActionId: delegate-remediation
     actions:
       rest:
@@ -198,9 +201,11 @@ spec:
         title:
           type: string
           description: Human-readable policy title
+          descriptionKey: app.tag-governance.policy-form.title-description
         ruleType:
           type: string
           description: Governance rule type
+          descriptionKey: app.tag-governance.policy-form.rule-type-description
           enum:
             - required-tags
             - allowed-values
@@ -208,6 +213,7 @@ spec:
         action:
           type: string
           description: Audit (report only) or Enforce (block at admission)
+          descriptionKey: app.tag-governance.policy-form.action-description
           default: Audit
           enum:
             - Audit
@@ -215,6 +221,7 @@ spec:
         matchKinds:
           type: array
           description: Resource kinds the policy applies to
+          descriptionKey: app.tag-governance.policy-form.match-kinds-description
           items:
             type: string
             enum:
@@ -223,22 +230,27 @@ spec:
         tags:
           type: array
           description: Mandatory tag keys (required-tags)
+          descriptionKey: app.tag-governance.policy-form.tags-description
           items:
             type: string
         tagKey:
           type: string
           description: Tag key to constrain (allowed-values)
+          descriptionKey: app.tag-governance.policy-form.tag-key-description
         allowedValues:
           type: array
           description: Allowed values for the tag key (allowed-values)
+          descriptionKey: app.tag-governance.policy-form.allowed-values-description
           items:
             type: string
         pattern:
           type: string
           description: Regular expression resource names must match (naming-pattern)
+          descriptionKey: app.tag-governance.policy-form.pattern-description
         message:
           type: string
           description: Violation message shown in reports
+          descriptionKey: app.tag-governance.policy-form.message-description
     submitActionId: create-tag-policy
     actions:
       rest:
@@ -329,9 +341,11 @@ spec:
         tagKey:
           type: string
           description: Tag key to set
+          descriptionKey: app.tag-governance.remediation-form.tag-key-description
         tagValue:
           type: string
           description: Tag value to set
+          descriptionKey: app.tag-governance.remediation-form.tag-value-description
     submitActionId: remediate-tags
     actions:
       rest:
@@ -430,18 +444,25 @@ spec:
     allowedResources: []
     columns:
     - title: Policy
+      titleKey: app.tag-governance.compliance-table.column-policy
       valueKey: policy
     - title: Rule
+      titleKey: app.tag-governance.compliance-table.column-rule
       valueKey: rule
     - title: Kind
+      titleKey: app.tag-governance.compliance-table.column-kind
       valueKey: resourceKind
     - title: Name
+      titleKey: app.tag-governance.compliance-table.column-name
       valueKey: resourceName
     - title: Namespace
+      titleKey: app.tag-governance.compliance-table.column-namespace
       valueKey: resourceNamespace
     - title: Severity
+      titleKey: app.tag-governance.compliance-table.column-severity
       valueKey: severity
     - title: Message
+      titleKey: app.tag-governance.compliance-table.column-message
       valueKey: message
     # Rows are bound through `dataSource` (with `pagination`), the current Table
     # widget schema. The older `data`/`pageSize` fields are no longer in the Table

@@ -123,9 +123,7 @@ already hold), and this chart never grants `escalate`. See "Custom roles (`custo
 made instead; the page shows them read-only.
 
 **Granting a custom role.** `catalog-bind` names only the roles this chart renders plus
-`catalog.extraBindableRoles`. A custom role is not among them, so granting it works only for an admin who
-already holds every permission in it (Kubernetes' escalation check), or once its name is listed in
-`catalog.extraBindableRoles`.
+`catalog.extraBindableRoles`. Generated custom roles are granted through their bind siblings (see Custom roles below).
 
 The chart does not itself grant `create` on RoleBindings (the role-grant form's write); the platform
 assembly does, as before.
@@ -237,9 +235,30 @@ write, and step 14 of `tests/e2e-kind.sh` asserts it with SubjectAccessReviews a
 `GeneratingPolicy`, `MutatingPolicy`, `ValidatingPolicy`, `DeletingPolicy`, `ClusterPolicy` and `Policy`. If a
 platform grants admins policy creation, leave `customRoles.enabled` off.
 
-**Granting a custom role.** Open (the page's Grant a role form cannot grant a generated role yet): `catalog-bind` names exact roles, and a custom role's name carries a uid, so
-an admin cannot bind it (Kubernetes' escalation check refuses a RoleBinding to a role the caller does not
-hold; asserted in step 14) until its exact name is listed in `catalog.extraBindableRoles`.
+**Granting a custom role.** Each generated role comes with a **bind sibling**, `<role>-bind`: a ClusterRole with exactly
+ONE rule (verb `bind` on `clusterroles`, `resourceNames: [<role>]`), labelled `krateo.io/custom-role-bind=true` and
+nothing else of ours. The chart owns an aggregated ClusterRole, `<release>-catalog-bind-custom`
+(`aggregationRule` on that label only, no rules of its own), bound to `catalog.adminGroups`; the aggregation
+controller fills it from the siblings, so an admin may bind exactly the generated custom roles and never a
+`krateo-role-*` or `cluster-admin` (SubjectAccessReviews in step 14). `catalog-bind` and `catalog.*` are unchanged.
+Why this needs no `bind` for the controller: `bind` is the verb for creating a RoleBinding; creating a ClusterRole
+that CONTAINS a bind rule needs the creator to hold it or to have `escalate`, which the background controller has.
+The `-bind` suffix cannot be produced by a role name (those end in `-<uid8>`), so no request can name a sibling.
+
+The admission policy pins every write the controllers can make, not only which object. A custom role: no rules of
+its own on create (the aggregation controller fills them; an update leaves them as they were or blank, because Kyverno re-applies its own object, which has none, and the aggregation controller refills; it can never set them), an `aggregationRule`
+of `matchLabels {krateo.io/capability-id: <id>}` selectors only (no expressions, one key each), and none of the
+labels `rbac.authorization.k8s.io/aggregate-to-*`, `krateo.io/capability`, `krateo.io/capability-id`. A bind
+sibling: exactly the one rule above, its single resourceName derived from its own name, no `aggregationRule`, and no
+label of ours but the bind label. (The policy cannot look up the catalog, so "an id the catalog installs" is
+checked by the request's ValidatingPolicy and the GeneratingPolicy's own CEL.)
+
+The cleanup policy deletes a role AND its sibling when no live request produces them, by the same
+prefix-and-label rule. If its ConfigMap lookup fails it deletes nothing: Kyverno v1.19.2 collects a condition error
+(`pkg/cel/policies/dpol/compiler/policy.go`, `Policy.match`), `Engine.Handle` returns it, and the controller
+(`pkg/controllers/deleting/controller.go`) records it and moves on without deleting. Step 14 takes the controller's
+`list` on ConfigMaps away for two cycles and shows every role, sibling and an orphaned bait survive, then restores it
+and shows the bait goes (the GC was blind, not broken). A failed run is retried with a growing delay (up to many minutes, a Kyverno workqueue backoff), so after a long outage an orphan can linger until the next retry or a restart of the cleanup controller; nothing is ever deleted wrongly in the meantime.
 
 `tests/test_custom_roles.py` checks the rendering, the premise and the refusals; step 14 of
 `tests/e2e-kind.sh` proves the behaviour against Kyverno 3.9.2 with the controller grants applied as

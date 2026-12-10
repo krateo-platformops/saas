@@ -45,9 +45,11 @@ spec:
         title:
           type: string
           description: Human-readable policy title
+          descriptionKey: app.tag-governance.policy-form.title-description
         ruleType:
           type: string
           description: Governance rule type
+          descriptionKey: app.tag-governance.policy-form.rule-type-description
           enum:
             - required-tags
             - allowed-values
@@ -55,6 +57,7 @@ spec:
         action:
           type: string
           description: Audit (report only) or Enforce (block at admission)
+          descriptionKey: app.tag-governance.policy-form.action-description
           default: Audit
           enum:
             - Audit
@@ -62,6 +65,7 @@ spec:
         matchKinds:
           type: array
           description: Resource kinds the policy applies to
+          descriptionKey: app.tag-governance.policy-form.match-kinds-description
           items:
             type: string
             enum:
@@ -71,22 +75,27 @@ spec:
         tags:
           type: array
           description: Mandatory tag keys (required-tags)
+          descriptionKey: app.tag-governance.policy-form.tags-description
           items:
             type: string
         tagKey:
           type: string
           description: Tag key to constrain (allowed-values)
+          descriptionKey: app.tag-governance.policy-form.tag-key-description
         allowedValues:
           type: array
           description: Allowed values for the tag key (allowed-values)
+          descriptionKey: app.tag-governance.policy-form.allowed-values-description
           items:
             type: string
         pattern:
           type: string
           description: Regular expression resource names must match (naming-pattern)
+          descriptionKey: app.tag-governance.policy-form.pattern-description
         message:
           type: string
           description: Violation message shown in reports
+          descriptionKey: app.tag-governance.policy-form.message-description
     submitActionId: create-tag-policy
     actions:
       rest:

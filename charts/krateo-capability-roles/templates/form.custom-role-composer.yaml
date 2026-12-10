@@ -1,4 +1,5 @@
 {{- if and .Values.composer.enabled .Values.customRoles.enabled }}
+{{- $ns := .Values.portal.namespace }}
 {{- /*
 Custom-role composer: admins pick catalog capabilities, never raw verbs x resources. The form does NOT write a
 ClusterRole (the apiserver refuses an aggregationRule role without `escalate`); it writes a REQUEST ConfigMap
@@ -13,7 +14,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
 metadata:
   name: {{ .Release.Name }}-custom-role-composer
-  namespace: {{ .Values.portal.namespace }}
+  namespace: {{ $ns }}
   annotations:
     "krateo.io/verbose": "true"
 spec:
@@ -99,5 +100,5 @@ spec:
         verb: POST
   apiRef:
     name: {{ .Release.Name }}-capability-catalog
-    namespace: {{ .Values.portal.namespace }}
+    namespace: {{ $ns }}
 {{- end }}

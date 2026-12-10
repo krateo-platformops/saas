@@ -12,8 +12,8 @@ yields violations with an empty kind/name and an empty remediation target list.
 This test fails if that regresses.
 
 It also resolves the compliance Table's row template over those violations and
-checks the result against the Table widgetData schema recorded from a live
-cluster (fixtures/table-widgetdata-schema.v1beta1.json). Fields the CRD does
+checks the result against the Table widgetData schema (frontend-crds 1.8.193, the chart floor;
+fixtures/table-widgetdata-schema.v1beta1.json). Fields the CRD does
 not declare are pruned by the apiserver without an error, so a table bound to
 an undeclared field installs cleanly and renders empty.
 

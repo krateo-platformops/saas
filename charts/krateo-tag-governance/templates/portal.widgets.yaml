@@ -15,7 +15,11 @@ spec:
     items: []
   widgetData:
     title: {{ .Values.portal.nav.label | quote }}
+{{- if eq .Values.portal.nav.label "Tag governance" }}
+    titleKey: app.tag-governance.header.title
+{{- end }}
     subtitle: "Tag policies, violations and fixes for the whole platform."
+    subtitleKey: app.tag-governance.header.subtitle
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Statistic
@@ -28,6 +32,7 @@ spec:
     namespace: {{ $ns }}
   widgetData:
     title: Violations
+    titleKey: app.tag-governance.violations-stat.title
     value: 0
     # snowplow's dotted forPath does not create a missing parent: it would set valueStyle to the colour string.
     valueStyle: {}
@@ -83,7 +88,9 @@ spec:
   widgetData:
     status: info
     title: No tag policies yet
+    titleKey: app.tag-governance.no-policies.title
     subTitle: Create a policy to start checking tags on Namespaces and Deployments. Violations appear here once a policy exists.
+    subTitleKey: app.tag-governance.no-policies.subtitle
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Result
@@ -97,6 +104,7 @@ spec:
   widgetData:
     status: success
     title: No violations
+    titleKey: app.tag-governance.no-violations.title
     subTitle: Every governed resource passes the tag policies.
   widgetDataTemplate:
     - forPath: subTitle
@@ -116,18 +124,23 @@ spec:
     allowedResources: []
     columns:
     - title: Policy
+      titleKey: app.tag-governance.policies-table.column-policy
       valueKey: policy
       width: 120
     - title: Rule type
+      titleKey: app.tag-governance.policies-table.column-rule-type
       valueKey: ruleType
       width: 95
     - title: Action
+      titleKey: app.tag-governance.policies-table.column-action
       valueKey: action
       width: 75
     - title: Governed kinds
+      titleKey: app.tag-governance.policies-table.column-governed-kinds
       valueKey: kinds
       width: 120
     - title: Status
+      titleKey: app.tag-governance.policies-table.column-status
       valueKey: status
       width: 150
     dataSource: []
@@ -167,25 +180,33 @@ spec:
     allowedResources: []
     columns:
     - title: Policy
+      titleKey: app.tag-governance.violations-table.column-policy
       valueKey: policy
     - title: Kind
+      titleKey: app.tag-governance.violations-table.column-kind
       valueKey: resourceKind
     - title: Name
+      titleKey: app.tag-governance.violations-table.column-name
       valueKey: resourceName
     - title: Namespace
+      titleKey: app.tag-governance.violations-table.column-namespace
       valueKey: resourceNamespace
     - title: Severity
+      titleKey: app.tag-governance.violations-table.column-severity
       valueKey: severity
     - title: Message
+      titleKey: app.tag-governance.violations-table.column-message
       valueKey: message
     rowActionsDisplay: buttons
     rowActions:
     - actionId: fix-tag
       label: Fix tag
+      labelKey: app.tag-governance.violations-table.action-fix-tag
       type: default
       visibleWhenKey: canFix
     - actionId: delegate
       label: Delegate
+      labelKey: app.tag-governance.violations-table.action-delegate
       type: default
     actions:
       openDrawer:
@@ -193,11 +214,13 @@ spec:
         type: openDrawer
         resourceRefId: fix-drawer
         title: Fix tag
+        titleKey: app.tag-governance.violations-table.drawer-fix-tag-title
         extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName}
       - id: delegate
         type: openDrawer
         resourceRefId: delegate-drawer
         title: Delegate
+        titleKey: app.tag-governance.violations-table.drawer-delegate-title
         extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName}
     dataSource: []
     pagination:
@@ -234,6 +257,7 @@ spec:
   widgetData:
     allowedResources: [paragraphs, forms]
     title: New tag policy
+    titleKey: app.tag-governance.new-policy-card.title
     variant: outlined
     items:
     - resourceRefId: subtitle
@@ -324,6 +348,7 @@ metadata:
 spec:
   widgetData:
     text: {{ $t | quote }}
+    textKey: app.tag-governance.heading-{{ $k }}.text
     level: 4
 {{- end }}
 {{- end }}
