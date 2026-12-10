@@ -45,9 +45,9 @@ builtin = ("v1", "rbac.authorization.k8s.io/v1")
 crds, rows, seen = [], [], set()
 for d in docs:
     av = d["apiVersion"]
-    if av in builtin or av.startswith("admissionregistration") or av.startswith("policies.kyverno.io"):
-        continue
-    g, v = av.split("/")
+    g, _, v = av.rpartition("/")
+    if g == "" or g.endswith(".k8s.io") or "." not in g or g.startswith("policies.kyverno.io"):
+        continue   # core, apps, rbac, admissionregistration...: built in, no stub
     if (g, d["kind"]) not in seen:
         seen.add((g, d["kind"]))
         crds.append({"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
