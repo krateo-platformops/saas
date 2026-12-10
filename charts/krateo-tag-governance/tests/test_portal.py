@@ -268,6 +268,82 @@ for w in widgets:
     e = errors_of(w)
     check(not e, f"{w['kind']}/{w['metadata']['name']} validates against its CRD at the floor" + ("" if not e else ": " + "; ".join(e[:3])))
 
+# ---- widgetDataTemplate applied the way snowplow applies it, then validated -----------------------------
+# snowplow (plumbing maps.SetNestedValue, called from the widget resolver) does NOT create missing
+# intermediate objects: walking a dotted forPath, an absent intermediate ends the walk and the VALUE
+# REPLACES THAT INTERMEDIATE KEY. `forPath: valueStyle.color` with no static `valueStyle: {}` therefore
+# sets `valueStyle: "inherit"` and the Statistic CRD refuses it (must be of type object).
+def set_nested(obj, fields, value):
+    cur, parent, pkey = obj, None, None
+    for i, f in enumerate(fields):
+        last = i == len(fields) - 1
+        if isinstance(cur, dict):
+            if last:
+                cur[f] = value
+                return
+            parent, pkey, cur = cur, f, cur.get(f)
+        elif isinstance(cur, list):
+            idx = int(f) if f.isdigit() else -1
+            if not 0 <= idx < len(cur):
+                raise ValueError(f"invalid index {f}")
+            if last:
+                cur[idx] = value
+                return
+            parent, pkey, cur = cur, idx, cur[idx]
+        else:
+            if last and isinstance(parent, (dict, list)):
+                parent[pkey] = value
+                return
+            raise ValueError("not navigable")
+
+
+def applied(w, data=None):
+    """widgetData after snowplow merges the widgetDataTemplate results (each expression run by jq over
+    `data`, default {}; an expression that fails or yields nothing is skipped, as snowplow does for empty)."""
+    out = copy.deepcopy(w)
+    wd = out["spec"].setdefault("widgetData", {})
+    for t in (w["spec"].get("widgetDataTemplate") or []):
+        expr = (t.get("expression") or "").strip()
+        if not (expr.startswith("${") and expr.endswith("}")):
+            continue
+        r = run(["jq", "-c", expr[2:-1]], input=json.dumps(data or {}))
+        if r.returncode != 0 or not r.stdout.strip():
+            continue
+        path = [p for p in t["forPath"].strip().lstrip(".").replace("[", ".").replace("]", "").split(".") if p]
+        try:
+            set_nested(wd, path, json.loads(r.stdout.splitlines()[0]))
+        except ValueError:
+            pass
+    return out
+
+
+def missing_parents(w):
+    """Intermediate segments of a dotted forPath that are absent (or scalar) in the static widgetData."""
+    bad = []
+    for t in (w["spec"].get("widgetDataTemplate") or []):
+        path = [p for p in t["forPath"].strip().lstrip(".").replace("[", ".").replace("]", "").split(".") if p]
+        cur = w["spec"].get("widgetData") or {}
+        for f in path[:-1]:
+            cur = cur.get(f) if isinstance(cur, dict) else cur[int(f)] if isinstance(cur, list) and f.isdigit() and int(f) < len(cur) else None
+            if not isinstance(cur, (dict, list)):
+                bad.append(f"{t['forPath']} (no object at {f!r})")
+                break
+    return bad
+
+
+for w in widgets:
+    mp = missing_parents(w)
+    check(not mp, f"{w['kind']}/{w['metadata']['name']}: every dotted forPath has its parent objects in widgetData"
+          + ("" if not mp else ": " + "; ".join(mp)))
+
+for w in widgets:
+    if not (w["spec"].get("widgetDataTemplate")):
+        continue
+    for data in ({}, {"violationCount": 3}):
+        e = errors_of(applied(w, data))
+        check(not e, f"{w['kind']}/{w['metadata']['name']}: widgetData after widgetDataTemplate is applied (data {sorted(data)}) validates against its CRD"
+              + ("" if not e else ": " + "; ".join(e[:3])))
+
 # planted controls: the validator must reject what the CRDs do not declare
 table = copy.deepcopy(next(w for w in widgets if w["kind"] == "Table" and w["metadata"]["name"].endswith("violations-table")))
 table["spec"]["widgetData"]["undeclaredField"] = True
@@ -282,6 +358,10 @@ check(bool(errors_of(t3)), "control: a widgetDataTemplate forPath outside widget
 t4 = copy.deepcopy(next(w for w in widgets if w["kind"] == "Statistic"))
 t4["spec"]["widgetData"]["valueStyle"] = {"undeclared": "x"}
 check(bool(errors_of(t4)), "control: an undeclared nested field is rejected")
+t5 = copy.deepcopy(next(w for w in widgets if w["kind"] == "Statistic" and w["metadata"]["name"].endswith("violations")))
+t5["spec"]["widgetData"].pop("valueStyle", None)
+check(bool(errors_of(applied(t5, {"violationCount": 3}))),
+      "control: a dotted forPath whose parent object is absent from widgetData makes snowplow set the parent to the leaf value, and the CRD refuses it")
 
 # ---- extras: keys used in templates == keyExtras == the row action's extras map -------------------------
 KEY = re.compile(r"\.(row[A-Z]\w*)")
