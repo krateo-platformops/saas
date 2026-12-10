@@ -1,9 +1,12 @@
 {{- if .Values.portal.enabled }}
+{{- $kindOf := dict }}
+{{- range .Values.governance.kinds }}{{ $_ := set $kindOf .resource .kind }}{{ end }}
 {{- /*
 Page data: the tag policies that exist (ValidatingPolicies named by governance.policyNamePrefix)
 and the violation count, in one read. On Kyverno 1.15+ readiness is
 status.conditionStatus.ready and its message status.conditionStatus.message (the CRD declares
 no status.ready), read here with fallbacks to "not ready".
+A resource plural is shown as its Kind (from governance.kinds); a resource not listed there is shown as the plural as it is.
 Every read runs as the signed-in person; the read grant is rbac.read.yaml.
 */}}
 apiVersion: templates.krateo.io/v1
@@ -30,6 +33,7 @@ spec:
     errorKey: clusterPolicyReportsError
   filter: >
     {{ .Values.governance.policyNamePrefix | toJson }} as $prefix
+    | {{ $kindOf | toJson }} as $kindOf
     | (
         [
           (.validatingPolicies.items // [])[]
@@ -49,7 +53,9 @@ spec:
                           else "" end)
                   end),
               action: (if ((.spec.validationActions // []) | index("Deny")) != null then "Enforce" else "Audit" end),
-              kinds: ([ (.spec.matchConstraints.resourceRules // [])[] | (.resources // [])[] ] | unique | join(", ")),
+              kinds: ([ (.spec.matchConstraints.resourceRules // [])[] | (.resources // [])[] ]
+                      | reduce .[] as $r ([]; if index($r) != null then . else . + [$r] end)
+                      | map($kindOf[.] // .) | join(", ")),
               ready: $ready,
               message: (.status.conditionStatus.message // "")
             }

@@ -32,12 +32,15 @@ spec:
     - {id: not-ready, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: {{ $rel }}-tag-governance-not-ready, namespace: {{ $ns }}}
     - {id: no-policies, apiVersion: widgets.templates.krateo.io/v1beta1, resource: results, verb: GET, name: {{ $rel }}-tag-governance-no-policies, namespace: {{ $ns }}}
     - {id: new-policy, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $rel }}-tag-governance-new-policy, namespace: {{ $ns }}}
+    - {id: h-summary, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $rel }}-tag-governance-heading-summary, namespace: {{ $ns }}}
+    - {id: h-policies, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $rel }}-tag-governance-heading-policies, namespace: {{ $ns }}}
+    - {id: h-violations, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $rel }}-tag-governance-heading-violations, namespace: {{ $ns }}}
     - {id: summary, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rows, verb: GET, name: {{ $rel }}-tag-governance-summary, namespace: {{ $ns }}}
     - {id: policy-row, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rows, verb: GET, name: {{ $rel }}-tag-governance-policy-row, namespace: {{ $ns }}}
     - {id: violations, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ $rel }}-tag-governance-violations-table, namespace: {{ $ns }}}
     - {id: no-violations, apiVersion: widgets.templates.krateo.io/v1beta1, resource: results, verb: GET, name: {{ $rel }}-tag-governance-no-violations, namespace: {{ $ns }}}
   widgetData:
-    allowedResources: [pageheaders, alerts, results, cards, rows, tables]
+    allowedResources: [pageheaders, alerts, results, cards, rows, tables, paragraphs]
     vertical: true
     gap: middle
     items:
@@ -49,6 +52,6 @@ spec:
         + (if (.policyCount // 0) == 0
            then [ { resourceRefId: "no-policies" }, { resourceRefId: "new-policy" } ]
            else ((if (.notReadyCount // 0) > 0 then [ { resourceRefId: "not-ready" } ] else [] end)
-               + [ { resourceRefId: "summary" }, { resourceRefId: "policy-row" } ]
+               + [ { resourceRefId: "h-summary" }, { resourceRefId: "summary" }, { resourceRefId: "h-policies" }, { resourceRefId: "policy-row" }, { resourceRefId: "h-violations" } ]
                + (if (.violationCount // 0) == 0 then [ { resourceRefId: "no-violations" } ] else [ { resourceRefId: "violations" } ] end)) end) }
 {{- end }}

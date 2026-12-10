@@ -101,6 +101,48 @@ cells = json.loads(run(["jq", "-c", vt_expr], input=json.dumps({"violations": [
 check([[c["stringValue"] for c in r if c["valueKey"] == "canFix"][0] for r in cells] == ["true", "false", "false"],
       "canFix is true only for a namespaced row of a remediable kind")
 
+# ---- human values, layout, styling ------------------------------------------------------------------
+pt = next(d for d in on if d["kind"] == "Table" and d["metadata"]["name"].endswith("policies-table"))
+pexpr = pt["spec"]["widgetDataTemplate"][0]["expression"].strip()[2:-1]
+def cell(row, key):
+    return next(c for c in row if c["valueKey"] == key)
+enum = form["spec"]["widgetData"]["schema"]["properties"]["ruleType"]["enum"]
+rows = json.loads(run(["jq", "-c", pexpr], input=json.dumps({"policies": [
+    {"name": "p", "title": "p", "ruleType": e, "action": "Audit", "kinds": "Namespace", "ready": True, "message": ""} for e in enum]})).stdout)
+labels = [cell(r, "ruleType")["stringValue"] for r in rows]
+check(all(l != e and l and l[0].isupper() and "-" not in l for l, e in zip(labels, enum)),
+      f"every rule type in the policy form's enum has a label ({dict(zip(enum, labels))})")
+rows = json.loads(run(["jq", "-c", pexpr], input=json.dumps({"policies": [
+    {"name": "p", "ruleType": "something-new", "action": "Audit", "kinds": "", "ready": False, "message": "why"}]})).stdout)
+check(cell(rows[0], "ruleType")["stringValue"] == "something-new", "control: a rule type with no label is shown as its slug")
+st = cell(rows[0], "status")
+check(st["secondaryText"] == "why" and st["color"] == "error", "NotReady tag: red, with the condition message as secondaryText")
+sev = json.loads(run(["jq", "-c", vt["spec"]["widgetDataTemplate"][0]["expression"].strip()[2:-1]], input=json.dumps({"violations": [
+    {"severity": x, "resourceKind": "Namespace"} for x in ("critical", "high", "medium", "low", "", "weird")]})).stdout)
+check([cell(r, "severity")["color"] for r in sev] == ["error", "error", "warning", "gray", "gray", "gray"],
+      "severity tags: critical and high error, medium warning, low and unknown default")
+ra_ = vt["spec"]["widgetData"]["rowActions"]
+check(all(a.get("type") == "default" for a in ra_), "Fix tag and Delegate are both default (non-primary) buttons")
+prow = next(d for d in on if d["kind"] == "Row" and d["metadata"]["name"].endswith("policy-row"))
+sizes = {i["resourceRefId"]: i["size"] for i in prow["spec"]["widgetData"]["items"]}
+check(sizes == {"policies-table": 14, "new-policy": 10}, "policies table 14 of 24, new-policy form 10 of 24 (about 60/40)")
+heads = sorted(d["spec"]["widgetData"]["text"] for d in on if d["kind"] == "Paragraph" and d["spec"]["widgetData"].get("level"))
+check(heads == ["Compliance summary", "Policies", "Violations"], "section headings: Compliance summary, Policies, Violations")
+tiles = [d for d in on if d["kind"] == "Card" and d["metadata"]["name"].endswith("-tile")]
+check(len(tiles) == 2 and all(t["spec"]["widgetData"]["items"] for t in tiles), "each summary Statistic sits in a Card tile")
+pol_stat = next(d for d in on if d["kind"] == "Statistic" and d["metadata"]["name"].endswith("policies"))
+check(pol_stat["spec"]["widgetData"]["title"] == "Policies (tag-policy-*)" and "suffix" not in pol_stat["spec"]["widgetData"], "Policies tile: the prefix is in the title, no suffix")
+for d in on:
+    if d["kind"] == "Descriptions":
+        check(d["spec"]["widgetData"].get("bordered") is True, f"{d['metadata']['name']} is bordered")
+fix_form = next(d for d in on if d["kind"] == "Form" and d["metadata"]["name"].endswith("tag-fix-form"))
+fl = fix_form["spec"]["widgetData"]["fieldLayout"]
+props = set(fix_form["spec"]["widgetData"]["schema"]["properties"])
+check(fl == [{"fields": ["tagKey", "tagValue"]}] and all(f in props for r in fl for f in r["fields"]),
+      "Fix tag fields side by side; every fieldLayout key exists in the schema")
+bad_fl = [{"fields": ["tagKey", "tagValu"]}]
+check(not all(f in props for r in bad_fl for f in r["fields"]), "control: a fieldLayout key missing from the schema is flagged")
+
 # ---- the read grant ---------------------------------------------------------------------------
 reader = next(d for d in on if d["kind"] == "ClusterRole" and d["metadata"]["name"].endswith("tag-governance-reader"))
 check(reader["rules"] == [
@@ -143,18 +185,20 @@ data = {"validatingPolicies": {"items": [
             vp("tag-policy-a", False, "missing permissions: cannot list namespaces"),
             vp("other-policy", True),
             vp("tag-policy-c", None),
+            {**vp("tag-policy-u", True), "spec": {"matchConstraints": {"resourceRules": [{"resources": ["namespaces", "widgets", "namespaces"]}]}}},
             vp("tag-policy-r", True, annotations={"krateo.io/rule-type": "allowed-values"}),
             vp("tag-policy-d1", True, expr='["owner"].all(t, object.metadata.?labels[t].orValue(\'\') != \'\')'),
             vp("tag-policy-d2", True, expr="object.metadata.?labels[\"env\"].orValue('') in [\"dev\"]"),
             vp("tag-policy-d3", True, expr='object.metadata.name.matches("^a-")')]},
         **reports}
 out = json.loads(run(["jq", "-c", ra["spec"]["filter"]], input=json.dumps(data)).stdout)
-check([p["name"] for p in out["policies"]] == ["tag-policy-a", "tag-policy-b", "tag-policy-c", "tag-policy-d1", "tag-policy-d2", "tag-policy-d3", "tag-policy-r"],
+check([p["name"] for p in out["policies"]] == ["tag-policy-a", "tag-policy-b", "tag-policy-c", "tag-policy-d1", "tag-policy-d2", "tag-policy-d3", "tag-policy-r", "tag-policy-u"],
       "policies: only the tag-policy-* ones, sorted; other-policy is left out")
 byn = {p["name"]: p for p in out["policies"]}
 check(byn["tag-policy-b"]["action"] == "Enforce" and byn["tag-policy-a"]["action"] == "Audit", "Deny shows as Enforce, Audit as Audit")
 check(byn["tag-policy-b"]["title"] == "Team tag" and byn["tag-policy-a"]["title"] == "tag-policy-a", "title comes from the krateo.io/title annotation, else the name")
-check(byn["tag-policy-a"]["kinds"] == "deployments, namespaces", "governed kinds come from matchConstraints.resourceRules")
+check(byn["tag-policy-a"]["kinds"] == "Deployment, Namespace", "governed kinds are shown as Kinds (mapped from governance.kinds), in rule order")
+check(byn["tag-policy-u"]["kinds"] == "Namespace, widgets", "control: a resource governance.kinds does not list falls back to the plural as it is")
 check(byn["tag-policy-b"]["ready"] is True and byn["tag-policy-a"]["ready"] is False, "readiness is read from status.conditionStatus.ready")
 check(byn["tag-policy-a"]["message"].startswith("missing permissions"), "the condition message is carried")
 check(byn["tag-policy-c"]["ready"] is False, "a policy with no status yet counts as not ready")
@@ -162,7 +206,7 @@ check(byn["tag-policy-r"]["ruleType"] == "allowed-values", "rule type: read from
 check([byn[n]["ruleType"] for n in ("tag-policy-d1", "tag-policy-d2", "tag-policy-d3")] == ["required-tags", "allowed-values", "naming-pattern"],
       "rule type: derived from the validation expression when the annotation is absent")
 check(byn["tag-policy-a"]["ruleType"] == "" and byn["tag-policy-b"]["ruleType"] == "", "rule type: blank when neither annotation nor expression says")
-check(out["policyCount"] == 7 and out["notReadyCount"] == 2, "counts: 7 policies, 2 not ready")
+check(out["policyCount"] == 8 and out["notReadyCount"] == 2, "counts: 8 policies, 2 not ready")
 fails_in_reports = sum(1 for k in ("policyReports", "clusterPolicyReports") for r in reports[k]["items"]
                        for x in r.get("results", []) if x["result"] == "fail" and x["policy"].startswith("tag-policy-"))
 check(out["violationCount"] == fails_in_reports and fails_in_reports > 0, f"violationCount matches the failed tag-policy results ({fails_in_reports})")

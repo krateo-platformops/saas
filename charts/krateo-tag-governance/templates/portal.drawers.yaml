@@ -46,6 +46,7 @@ metadata:
 spec:
   keyExtras: [rowNamespace, rowKind, rowName]
   widgetData:
+    bordered: true
     column: 1
     items:
     - {label: Namespace, value: ""}
@@ -87,6 +88,8 @@ spec:
           type: string
           description: Tag value to set
     propertiesToHide: [namespace, kind, name]
+    fieldLayout:
+    - fields: [tagKey, tagValue]
     initialValues: {}
     buttonConfig:
       primary:
@@ -152,6 +155,7 @@ metadata:
 spec:
   keyExtras: [rowNamespace, rowKind, rowName]
   widgetData:
+    bordered: true
     column: 1
     items:
     - {label: Namespace, value: ""}

@@ -45,9 +45,8 @@ spec:
     name: {{ $rel }}-tag-policies
     namespace: {{ $ns }}
   widgetData:
-    title: Policies
+    title: {{ printf "Policies (%s*)" .Values.governance.policyNamePrefix | quote }}
     value: 0
-    suffix: {{ printf "%s*" .Values.governance.policyNamePrefix | quote }}
   widgetDataTemplate:
     - forPath: value
       expression: ${ .policyCount // 0 }
@@ -116,14 +115,19 @@ spec:
     columns:
     - title: Policy
       valueKey: policy
+      width: 120
     - title: Rule type
       valueKey: ruleType
+      width: 95
     - title: Action
       valueKey: action
+      width: 75
     - title: Governed kinds
       valueKey: kinds
+      width: 120
     - title: Status
       valueKey: status
+      width: 150
     dataSource: []
     pagination:
       defaultPageSize: {{ .Values.governance.reportPageSize }}
@@ -134,7 +138,7 @@ spec:
           (.policies // [])
           | map([
               { valueKey:"policy", kind:"jsonSchemaType", type:"string", stringValue:(.title // .name), secondaryText:.name },
-              { valueKey:"ruleType", kind:"jsonSchemaType", type:"string", stringValue:(.ruleType // "") },
+              { valueKey:"ruleType", kind:"jsonSchemaType", type:"string", stringValue:(({"required-tags":"Required tags","allowed-values":"Allowed values","naming-pattern":"Naming pattern"})[.ruleType // ""] // (.ruleType // "")) },
               { valueKey:"action", kind:"tag", type:"string", stringValue:.action, color:(if .action == "Enforce" then "orange" else "blue" end) },
               { valueKey:"kinds",  kind:"jsonSchemaType", type:"string", stringValue:(.kinds // "") },
               { valueKey:"status", kind:"tag", type:"string",
@@ -176,6 +180,7 @@ spec:
     rowActions:
     - actionId: fix-tag
       label: Fix tag
+      type: default
       visibleWhenKey: canFix
     - actionId: delegate
       label: Delegate
@@ -186,11 +191,13 @@ spec:
         type: openDrawer
         resourceRefId: fix-drawer
         title: Fix tag
+        size: large
         extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName}
       - id: delegate
         type: openDrawer
         resourceRefId: delegate-drawer
         title: Delegate
+        size: large
         extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName}
     dataSource: []
     pagination:
@@ -205,7 +212,7 @@ spec:
               { valueKey:"resourceKind",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceKind // "") },
               { valueKey:"resourceName",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceName // "") },
               { valueKey:"resourceNamespace", kind:"jsonSchemaType", type:"string", stringValue:(if (.resourceNamespace // "") == "" then "—" else .resourceNamespace end) },
-              { valueKey:"severity",          kind:"tag", type:"string", stringValue:(.severity // ""), color:"gray" },
+              { valueKey:"severity",          kind:"tag", type:"string", stringValue:(.severity // ""), color:(({"critical":"error","high":"error","medium":"warning","low":"gray"})[(.severity // "") | ascii_downcase] // "gray") },
               { valueKey:"message",           kind:"jsonSchemaType", type:"string", stringValue:(.message // "") },
               { valueKey:"rawNamespace",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceNamespace // "") },
               { valueKey:"canFix",            kind:"jsonSchemaType", type:"string",
@@ -243,6 +250,36 @@ spec:
 ---
 {{- /* Row of the two tiles, row of policies table beside the existing new-policy Form. */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: {{ $rel }}-tag-governance-violations-tile
+  namespace: {{ $ns }}
+spec:
+  resourcesRefs:
+    items:
+    - {id: stat, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: {{ $rel }}-tag-governance-violations, namespace: {{ $ns }}}
+  widgetData:
+    allowedResources: [statistics]
+    variant: outlined
+    items:
+    - resourceRefId: stat
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: {{ $rel }}-tag-governance-policies-tile
+  namespace: {{ $ns }}
+spec:
+  resourcesRefs:
+    items:
+    - {id: stat, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: {{ $rel }}-tag-governance-policies, namespace: {{ $ns }}}
+  widgetData:
+    allowedResources: [statistics]
+    variant: outlined
+    items:
+    - resourceRefId: stat
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Row
 metadata:
   name: {{ $rel }}-tag-governance-summary
@@ -250,14 +287,15 @@ metadata:
 spec:
   resourcesRefs:
     items:
-    - {id: violations, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: {{ $rel }}-tag-governance-violations, namespace: {{ $ns }}}
-    - {id: policies, apiVersion: widgets.templates.krateo.io/v1beta1, resource: statistics, verb: GET, name: {{ $rel }}-tag-governance-policies, namespace: {{ $ns }}}
+    - {id: violations, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $rel }}-tag-governance-violations-tile, namespace: {{ $ns }}}
+    - {id: policies, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $rel }}-tag-governance-policies-tile, namespace: {{ $ns }}}
   widgetData:
-    allowedResources: [statistics]
+    allowedResources: [cards]
     items:
     - resourceRefId: violations
     - resourceRefId: policies
 ---
+{{- /* Policies table about 60% of the row, the new-policy form about 40% (Row item size = antd span of 24). */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Row
 metadata:
@@ -270,7 +308,22 @@ spec:
     - {id: new-policy, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $rel }}-tag-governance-new-policy, namespace: {{ $ns }}}
   widgetData:
     allowedResources: [tables, cards]
+    alignment: top
     items:
     - resourceRefId: policies-table
+      size: 14
     - resourceRefId: new-policy
+      size: 10
+{{- range $k, $t := dict "summary" "Compliance summary" "policies" "Policies" "violations" "Violations" }}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: {{ $rel }}-tag-governance-heading-{{ $k }}
+  namespace: {{ $ns }}
+spec:
+  widgetData:
+    text: {{ $t | quote }}
+    level: 4
+{{- end }}
 {{- end }}
