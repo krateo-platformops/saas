@@ -2,7 +2,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Table
 metadata:
   name: {{ .Release.Name }}-tag-compliance-table
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
 spec:
   widgetData:
     allowedResources: []
@@ -52,4 +52,4 @@ spec:
         }
   apiRef:
     name: {{ .Release.Name }}-tag-compliance
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Values.portal.namespace }}

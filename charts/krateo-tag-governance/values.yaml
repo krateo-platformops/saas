@@ -121,6 +121,17 @@ portal:
   # @schema
   enabled: false
   # @schema
+  # description: The namespace this chart creates and renders every portal object of the page into (page root, widgets, forms, tables and RESTActions). Never the portal shell's namespace, whose Role lets every signed-in tenant read widgets. No schema default.
+  # type: string
+  # @schema
+  namespace: krateo-tag-governance
+  # @schema
+  # description: Groups granted read of the page in portal.namespace (a Role and RoleBinding there). Administrators only; an empty name, *, system:* and tenants are refused. No schema default.
+  # type: array
+  # @schema
+  readerGroups:
+    - admins
+  # @schema
   # description: Sidebar entry, carried as krateo.io/nav-* annotations on the page root Flex
   # type: object
   # @schema

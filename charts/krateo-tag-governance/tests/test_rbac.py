@@ -81,8 +81,9 @@ check("tg-tag-remediator" not in r4 and "tg-tag-remediator" not in b4, "no remed
 
 # Disabled renders nothing.
 docs = render("rbac.enabled=false")
-check(not [d for d in docs if d["kind"] in ("ClusterRole", "ClusterRoleBinding", "Role", "RoleBinding")],
-      "rbac.enabled=false renders no RBAC object")
+check(not [d for d in docs if d["kind"] in ("ClusterRole", "ClusterRoleBinding")]
+      and all(d["metadata"]["namespace"] == "krateo-tag-governance" for d in docs if d["kind"] in ("Role", "RoleBinding")),
+      "rbac.enabled=false renders no cluster-scoped grant (the page-namespace read Role/RoleBinding is not a write grant)")
 
 # Broad groups are refused.
 for g in ("system:authenticated", "system:unauthenticated", "*"):

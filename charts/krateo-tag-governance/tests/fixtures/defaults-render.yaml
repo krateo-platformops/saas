@@ -1,4 +1,12 @@
 ---
+# Source: krateo-tag-governance/templates/portal.namespace.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: krateo-tag-governance
+  labels:
+    krateo.io/page-set: tag-governance
+---
 # Source: krateo-tag-governance/templates/rbac.admin.yaml
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -71,6 +79,43 @@ subjects:
     kind: Group
     name: "admins"
 ---
+# Source: krateo-tag-governance/templates/portal.namespace.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: admins-read-tag-governance-pages
+  namespace: krateo-tag-governance
+rules:
+- apiGroups:
+  - widgets.templates.krateo.io
+  resources:
+  - forms
+  - tables
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - templates.krateo.io
+  resources:
+  - restactions
+  verbs:
+  - get
+---
+# Source: krateo-tag-governance/templates/portal.namespace.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: admins-read-tag-governance-pages
+  namespace: krateo-tag-governance
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: admins-read-tag-governance-pages
+subjects:
+- kind: Group
+  name: "admins"
+  apiGroup: rbac.authorization.k8s.io
+---
 # Source: krateo-tag-governance/templates/alert.tag-remediation-delegated.yaml
 apiVersion: observability.krateo.io/v1alpha1
 kind: Alert
@@ -102,7 +147,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
 metadata:
   name: tg-tag-delegation-form
-  namespace: krateo-system
+  namespace: krateo-tag-governance
   annotations:
     "krateo.io/verbose": "true"
 spec:
@@ -175,14 +220,14 @@ spec:
         verb: POST
   apiRef:
     name: tg-tag-compliance
-    namespace: krateo-system
+    namespace: krateo-tag-governance
 ---
 # Source: krateo-tag-governance/templates/form.tag-policy.yaml
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
 metadata:
   name: tg-tag-policy-form
-  namespace: krateo-system
+  namespace: krateo-tag-governance
   annotations:
     "krateo.io/verbose": "true"
 spec:
@@ -322,7 +367,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
 metadata:
   name: tg-tag-remediation-form-deployments
-  namespace: krateo-system
+  namespace: krateo-tag-governance
   annotations:
     "krateo.io/verbose": "true"
 spec:
@@ -381,14 +426,14 @@ spec:
         verb: PATCH
   apiRef:
     name: tg-tag-compliance
-    namespace: krateo-system
+    namespace: krateo-tag-governance
 ---
 # Source: krateo-tag-governance/templates/restaction.tag-compliance.yaml
 apiVersion: templates.krateo.io/v1
 kind: RESTAction
 metadata:
   name: tg-tag-compliance
-  namespace: krateo-system
+  namespace: krateo-tag-governance
 spec:
   api:
   - name: policyReports
@@ -438,7 +483,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Table
 metadata:
   name: tg-tag-compliance-table
-  namespace: krateo-system
+  namespace: krateo-tag-governance
 spec:
   widgetData:
     allowedResources: []
@@ -488,4 +533,4 @@ spec:
         }
   apiRef:
     name: tg-tag-compliance
-    namespace: krateo-system
+    namespace: krateo-tag-governance

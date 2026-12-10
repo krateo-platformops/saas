@@ -8,7 +8,7 @@ Which blocks show depends on the data: no policy yet shows the empty state and t
 form only; no violation swaps the violations table for a success Result; a policy that cannot
 be evaluated adds a warning Alert. The items list is computed from the page's own RESTAction.
 */}}
-{{- $ns := .Release.Namespace }}
+{{- $ns := .Values.portal.namespace }}
 {{- $rel := .Release.Name }}
 {{- $n := .Values.portal.nav }}
 apiVersion: widgets.templates.krateo.io/v1beta1
