@@ -1,7 +1,7 @@
 {{- if .Values.portal.enabled }}
 {{- /* The widgets of the Tag governance page. Names are release-scoped. Fields are only those the
 frontend widget CRDs declare (tests/test_portal.py validates them against the pinned frontend-crds). */}}
-{{- $ns := .Release.Namespace }}
+{{- $ns := .Values.portal.namespace }}
 {{- $rel := .Release.Name }}
 {{- $fixKinds := list }}
 {{- range .Values.governance.remediation.targets }}{{ $fixKinds = append $fixKinds .kind }}{{ end }}

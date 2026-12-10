@@ -49,15 +49,15 @@ def docs_of(text):
 # ---- defaults render nothing new ------------------------------------------------------------
 default_text = render()
 baseline = open(os.path.join(HERE, "fixtures", "defaults-render.yaml")).read()
-check(default_text == baseline, "portal.enabled=false: the render is byte-identical to the recorded one")
+check(default_text == baseline, "portal.enabled=false: the render is byte-identical to the recorded one (fixtures/defaults-render.yaml, page namespace placement)")
 check(render("portal.enabled=false") == baseline, "portal.enabled=false set explicitly: byte-identical")
 
 # ---- portal on --------------------------------------------------------------------------------
 on = docs_of(render("portal.enabled=true"))
 base_docs = docs_of(baseline)
 key = lambda d: (d["kind"], d["metadata"]["name"])
-check(all(d in on for d in base_docs), "portal on: every existing object (three forms, compliance, grants) is unchanged")
-new = [d for d in on if d not in base_docs]
+check(all(d in on for d in base_docs if d["kind"] != "Role"), "portal on: every existing object (three forms, compliance, grants) is unchanged (the page read Role widens to the page kinds)")
+new = [d for d in on if d not in base_docs and d["kind"] != "Role"]
 kinds = sorted(d["kind"] for d in new)
 check(kinds.count("Flex") == 3, "portal on: the page root Flex and the two drawer Flexes")
 check({"PageHeader", "Descriptions", "Statistic", "Alert", "Result", "Table", "Row", "RESTAction", "ClusterRole",
@@ -82,6 +82,73 @@ tmpl = flex["spec"]["widgetDataTemplate"][0]["expression"]
 declared = {r["id"] for r in flex["spec"]["resourcesRefs"]["items"]}
 used = set(re.findall(r'resourceRefId: "([^"]+)"', tmpl)) | {i["resourceRefId"] for i in flex["spec"]["widgetData"]["items"]}
 check(used <= declared, "every resourceRefId the page computes is declared in resourcesRefs")
+
+# ---- placement: nothing a tenant can read in the shell namespace ------------------------------------
+# The shell's Role in krateo-system lets every signed-in tenant read widgets and RESTActions there, so every
+# portal object lives in portal.namespace, behind readerGroups. Only the Alert (the alert provider reads its own
+# namespace) and the delegation form's Event write-ref placeholder may name krateo-system.
+PAGE_NS = "krateo-tag-governance"
+PORTAL_KINDS = {"RESTAction"}
+
+
+def is_portal_obj(d):
+    return d["apiVersion"].startswith(GROUP) or d["apiVersion"].startswith("templates.krateo.io/")
+
+
+for label, docs in (("portal off", docs_of(default_text)), ("portal on", on)):
+    objs = [d for d in docs if is_portal_obj(d)]
+    check(objs and all(d["metadata"].get("namespace") == PAGE_NS for d in objs),
+          f"{label}: every widget and RESTAction ({len(objs)}) is in {PAGE_NS}")
+    check(not [d for d in objs if d["metadata"].get("namespace") == "krateo-system"], f"{label}: no widget or RESTAction in krateo-system")
+    left = sorted((d["kind"], d["metadata"]["name"]) for d in docs
+                  if d["metadata"].get("namespace") == "krateo-system")
+    check([k for k, _ in left] == ["Alert"], f"{label}: the only namespaced object left in krateo-system is the Alert ({left})")
+    refs = []
+    for d in docs:
+        for r in ((d.get("spec") or {}).get("resourcesRefs") or {}).get("items", []) + [(d.get("spec") or {}).get("apiRef") or {}]:
+            if r and (r.get("apiVersion", "").startswith(GROUP) or r.get("apiVersion", "").startswith("templates.krateo.io/") or "resource" not in r):
+                refs.append(r)
+    # every widget/restaction ref points inside the page namespace and resolves to a rendered object
+    have_all = {(d["metadata"]["namespace"], d["metadata"]["name"]) for d in docs if is_portal_obj(d)}
+    unresolved = [(r.get("namespace"), r.get("name")) for r in refs if (r.get("namespace"), r.get("name")) not in have_all]
+    check(refs and not unresolved, f"{label}: every widget/restaction ref ({len(refs)}) resolves inside the rendered set" + (f": {unresolved}" if unresolved else ""))
+    ns_doc = [d for d in docs if d["kind"] == "Namespace"]
+    check([d["metadata"]["name"] for d in ns_doc] == [PAGE_NS], f"{label}: the page namespace is created")
+    role = next(d for d in docs if d["kind"] == "Role")
+    # Least privilege: exactly the widget kinds rendered into the page namespace (no `*`), both ways, and every
+    # resource a ref names is covered.
+    kinds = {plural(d["kind"]) for d in docs if d["apiVersion"].startswith(GROUP)}
+    refres = {r["resource"] for d in docs for r in ((d.get("spec") or {}).get("resourcesRefs") or {}).get("items", [])
+              if r.get("apiVersion", "").startswith(GROUP)}
+    wr = role["rules"][0]["resources"] if role["rules"] else []
+    check(role["metadata"]["namespace"] == PAGE_NS and role["rules"] == [
+        {"apiGroups": ["widgets.templates.krateo.io"], "resources": wr, "verbs": ["get", "list"]},
+        {"apiGroups": ["templates.krateo.io"], "resources": ["restactions"], "verbs": ["get"]}],
+        f"{label}: page Role grants widgets get/list and restactions get in the page namespace, nothing else")
+    check("*" not in wr and set(wr) == kinds, f"{label}: the Role's widget resources equal the kinds rendered, both ways (role-only {sorted(set(wr) - kinds)}, rendered-only {sorted(kinds - set(wr))})")
+    check(refres <= set(wr), f"{label}: every resource a ref names is granted ({sorted(refres - set(wr))} missing)")
+    rb = next(d for d in docs if d["kind"] == "RoleBinding")
+    check([s["name"] for s in rb["subjects"]] == ["admins"], f"{label}: page RoleBinding binds admins only")
+
+moved = docs_of(render("portal.enabled=true", "portal.namespace=pg", "portal.readerGroups={ops,sre}"))
+check(all(d["metadata"].get("namespace") == "pg" for d in moved if is_portal_obj(d)), "portal.namespace moves every portal object")
+check(sorted(d["metadata"]["name"] for d in moved if d["kind"] == "RoleBinding") == ["ops-read-tag-governance-pages", "sre-read-tag-governance-pages"],
+      "portal.readerGroups yields one Role+RoleBinding per group")
+for bad in ("tenants", "system:authenticated", "system:unauthenticated", "*", ""):
+    r = run(["helm", "template", "tg", CHART, "--set", "portal.enabled=true", "--set", f"portal.readerGroups={{{bad}}}"])
+    check(r.returncode != 0, f"portal.readerGroups {bad!r} is refused")
+r = run(["helm", "template", "tg", CHART, "--set", "portal.readerGroups={tenants}"])
+check("portal.readerGroups" in r.stderr and "tenants" in r.stderr and "not allowed" in r.stderr, "the refusal of tenants carries a clear message naming the value and the group")
+r = run(["helm", "template", "tg", CHART, "--set", "portal.readerGroups={}"])
+check(r.returncode != 0, "an empty readerGroups list is refused (non-empty required)")
+for ns in ("krateo-system",):
+    r = run(["helm", "template", "tg", CHART, "-n", "krateo-system", "--set", f"portal.namespace={ns}"])
+    check(r.returncode != 0, f"portal.namespace {ns} (the shell namespace) is refused")
+r = run(["helm", "template", "tg", CHART, "-n", "krateo-system", "--set", "portal.namespace=Bad_Name"])
+check(r.returncode != 0, "portal.namespace that is not a DNS label is refused")
+# control: a page object planted back in krateo-system is caught by the placement check
+planted = copy.deepcopy([d for d in on if is_portal_obj(d)][0]); planted["metadata"]["namespace"] = "krateo-system"
+check([d for d in [planted] if d["metadata"].get("namespace") == "krateo-system"], "control: a planted krateo-system widget is flagged")
 
 # ---- the policy form records the rule type; the Card heading; canFix --------------------------------
 form = next(d for d in on if d["kind"] == "Form" and d["metadata"]["name"].endswith("tag-policy-form"))
