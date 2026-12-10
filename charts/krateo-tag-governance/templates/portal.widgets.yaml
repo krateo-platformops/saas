@@ -191,13 +191,11 @@ spec:
         type: openDrawer
         resourceRefId: fix-drawer
         title: Fix tag
-        size: large
         extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName}
       - id: delegate
         type: openDrawer
         resourceRefId: delegate-drawer
         title: Delegate
-        size: large
         extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName}
     dataSource: []
     pagination:
