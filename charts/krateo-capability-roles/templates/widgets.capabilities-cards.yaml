@@ -241,6 +241,9 @@ spec:
     titleKey: app.capabilities.cards.custom-roles
     titleVariant: eyebrow
     variant: outlined
+{{- if .Values.customRoles.enabled }}
+    extraRefId: create-role-small
+{{- end }}
     allowedResources:
     - buttons
     - tables
@@ -252,11 +255,38 @@ spec:
     expression: '${ if .failed.roles then [ { resourceRefId: "roles-failed" } ] elif ((.customRoles // []) | length) == 0 then [ { resourceRefId: "roles-empty" } ] else [ { resourceRefId: "roles-table" } ] end }'
   resourcesRefs:
     items:
+{{- if .Values.customRoles.enabled }}
+    - {id: create-role-small, apiVersion: widgets.templates.krateo.io/v1beta1, resource: buttons, verb: GET, name: {{ $r }}-create-role-small, namespace: {{ $ns }}}
+{{- end }}
     - {id: roles-table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ $r }}-roles-table, namespace: {{ $ns }}}
     - {id: roles-failed, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $r }}-roles-failed, namespace: {{ $ns }}}
     - {id: roles-empty, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $r }}-roles-empty, namespace: {{ $ns }}}
 ---
-{{- /* One row per custom role (ClusterRole labelled krateo.io/custom-role=true). Read-only: creating and deleting custom roles needs permissions this chart does not grant. */}}
+{{- if .Values.customRoles.enabled }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Button
+metadata:
+  name: {{ $r }}-create-role-small
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  widgetData:
+    label: Create custom role
+    labelKey: app.capabilities.header.create-role
+    icon: fa-plus
+    type: default
+    size: small
+    clickActionId: create-role
+    actions:
+      navigate:
+        - id: create-role
+          type: navigate
+          path: {{ $nav }}/roles/new
+  resourcesRefs:
+    items: []
+---
+{{- end }}
+{{- /* One row per custom role (ClusterRole labelled krateo.io/custom-role=true whose name starts with customRoles.namePrefix). With customRoles.enabled, Delete removes the role's REQUEST ConfigMap (Kyverno's DeletingPolicy then removes the role within about a minute) and is offered only on a role with no grants made here (the deletable cell). Without it the card is read-only. */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Table
 metadata:
@@ -272,6 +302,15 @@ spec:
     allowedResources: []
     bordered: false
     size: small
+{{- if .Values.customRoles.enabled }}
+    rowActionsDisplay: buttons
+    rowActions:
+    - actionId: delete-role
+      label: Delete
+      labelKey: app.capabilities.delete-role.label
+      danger: true
+      visibleWhenKey: deletable
+{{- end }}
     columns:
     - valueKey: role
       title: Role
@@ -283,6 +322,31 @@ spec:
       title: Grants
       titleKey: app.capabilities.roles-columns.granted-to
     dataSource: []
+{{- if .Values.customRoles.enabled }}
+    actions:
+      rest:
+      - id: delete-role
+        type: rest
+        resourceRefId: delete-custom-role-request
+        headers:
+        - 'Accept: application/json'
+        payloadToOverride:
+        - name: metadata.name
+          value: '${ .json.requestName }'
+        - name: metadata.namespace
+          value: '${ {{ .Values.customRoles.namespace | quote }} }'
+        confirmation:
+          title: Delete this custom role?
+          titleKey: app.capabilities.delete-role.confirm-title
+          message: This deletes the role's request. Kyverno removes the role within about a minute. It has no grants made here, so nobody loses access through this page.
+          messageKey: app.capabilities.delete-role.confirm-message
+          okLabel: Delete
+          okLabelKey: app.capabilities.delete-role.label
+        successMessage: Custom role deleted. It disappears within about a minute.
+        successMessageKey: app.capabilities.delete-role.success
+        loading:
+          display: true
+{{- end }}
   widgetDataTemplate:
   - forPath: dataSource
     expression: >
@@ -290,10 +354,22 @@ spec:
          [ (.customRoles // [])[] | [
             cell("role"; .role),
             cell("capabilities"; .capabilities),
-            cell("grants"; .grants)
+            cell("grants"; .grants),
+            cell("requestName"; (.requestName // "")),
+            cell("deletable"; (.deletable // "false"))
          ] ] }
   resourcesRefs:
+{{- if .Values.customRoles.enabled }}
+    items:
+    - id: delete-custom-role-request
+      apiVersion: v1
+      resource: configmaps
+      name: select-a-request
+      namespace: {{ .Values.customRoles.namespace }}
+      verb: DELETE
+{{- else }}
     items: []
+{{- end }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Card

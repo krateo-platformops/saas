@@ -57,7 +57,7 @@ try:
     cf = os.path.join(tmp, "c", "Chart.yaml")
     text = open(cf).read()
     open(cf, "w").write(text.replace("CHART_VERSION", "0.0.0"))
-    docs = [d for d in yaml.safe_load_all(helm("template", "cr", os.path.join(tmp, "c"), "-n", "krateo-system")) if d]
+    docs = [d for d in yaml.safe_load_all(helm("template", "cr", os.path.join(tmp, "c"), "-n", "krateo-system", "--set", "customRoles.enabled=true")) if d]
 finally:
     shutil.rmtree(tmp)
 

@@ -21,8 +21,8 @@ annotations:
   krateo.io/display-name: Krateo Capability Roles
   krateoSupportedVersion: "2.7.0"
   # The page keys its text (app.capabilities.*, frontend ui/src/i18n en.json and it.json).
-  krateo.io/requires-frontend: ">= 1.8.198"
-  krateo.io/requires-frontend-reason: "(c) cosmetic: below 1.8.198 the catalog has no app.capabilities entries, so the page shows its English literals in every language; nothing else changes"
+  krateo.io/requires-frontend: ">= 1.8.199"
+  krateo.io/requires-frontend-reason: "(c) cosmetic: below 1.8.199 the catalog lacks the app.capabilities entries (the Create custom role page and Delete keys arrive in 1.8.199), so the page shows its English literals in every language; nothing else changes"
   # The sibling <field>Key fields (frontend-crds 1.8.133 declares them); tests/test_widget_crds.py validates every widget against the CRDs at this floor.
-  krateo.io/requires-frontend-crd: ">= 1.8.133"
-  krateo.io/requires-frontend-crd-reason: "(a) silently pruned field: below 1.8.133 the widget CRDs do not declare the <field>Key siblings, so the apiserver drops them and the page shows English only"
+  krateo.io/requires-frontend-crd: ">= 1.8.187"
+  krateo.io/requires-frontend-crd-reason: "(a) silently pruned field: below 1.8.133 the widget CRDs do not declare the <field>Key siblings, so the apiserver drops them and the page shows English only; with customRoles.enabled, below 1.8.187 the Table CRD does not declare visibleWhenKey on a row action, so the apiserver drops it and every custom role row offers Delete, including one that still has grants"

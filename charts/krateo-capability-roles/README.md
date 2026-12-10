@@ -105,15 +105,13 @@ labelled `krateo.io/capability-grant=true`, but that is display, not enforcement
 narrows it: the platform already grants its admin group delete on RoleBindings, so a guard would add no
 security and only remove a capability.
 
-**Custom roles are not created here.** The apiserver refuses any ClusterRole create or update that sets
-`aggregationRule` unless the caller may `escalate` (and refuses explicit `rules` the caller does not
-already hold), and this chart never grants `escalate`. So the page shows existing custom roles read-only
-and offers no create or delete.
+**Custom roles are not created from this page's grants.** The apiserver refuses any ClusterRole create or update
+that sets `aggregationRule` unless the caller may `escalate` (and refuses explicit `rules` the caller does not
+already hold), and this chart never grants `escalate`. See "Custom roles (`customRoles`)" for how they are
+made instead; the page shows them read-only.
 
 **Granting a custom role.** `catalog-bind` names only the roles this chart renders plus
-`catalog.extraBindableRoles`. A custom role is not among them, so granting it works only for an admin who
-already holds every permission in it (Kubernetes' escalation check), or once its name is listed in
-`catalog.extraBindableRoles`.
+`catalog.extraBindableRoles`. Generated custom roles are granted through their bind siblings (see Custom roles below).
 
 The chart does not itself grant `create` on RoleBindings (the role-grant form's write); the platform
 assembly does, as before.
@@ -121,6 +119,141 @@ assembly does, as before.
 `tests/test_catalog_manage.py` checks the rendered rules, subjects and refusals. Step 13 of
 `tests/e2e-kind.sh` proves them against a live apiserver with controls: manage off (nothing allowed) and a
 tenants group (nothing allowed on any verb).
+
+## Custom roles (`customRoles`)
+
+Off by default. A group admin cannot write a custom role: the apiserver refuses any ClusterRole that sets
+`aggregationRule` to a caller without `escalate`, and RBAC cannot scope a ClusterRole write by name or
+label. So an admin writes a **request**, and Kyverno's background controller, which holds the extra grant,
+generates the role.
+
+```yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: support-lead                      # at most 40 characters, lowercase letters, digits, dashes
+  namespace: krateo-custom-roles          # customRoles.namespace
+  labels: {krateo.io/custom-role-request: "true"}
+data:
+  capabilities: '["tickets-open", "compositions-read"]'   # capability ids, 1 to 50
+  title: Support lead                                       # optional, at most 80 characters
+```
+
+becomes the aggregated ClusterRole `krateo-custom-role-support-lead-<uid8>` (labels
+`krateo.io/custom-role=true` and `krateo.io/aggregated-role=true`, an `aggregationRule` with one selector per
+id on `krateo.io/capability-id`). `<uid8>` is the first 8 characters of the request's uid. Aggregation stays
+live: a capability ClusterRole added later under one of the ids extends the role, and editing the request
+(adding or removing an id) updates it.
+
+**The name carries the uid on purpose.** Editing a request keeps the role. Deleting a request and creating
+another of the same name makes a NEW role, so the RoleBindings of the old one stay inert instead of
+reviving.
+
+**The prefix is distinct from the built-in roles.** `krateo-role-*` (`aggregationRoles.namePrefix`) belongs to
+the built-in roles (`auditor`, `operator`, `org-admin`, `read-only`, `tenant-admin`, `tenant-reader`), which
+are Helm-managed. Custom roles are `customRoles.namePrefix` (`krateo-custom-role-`). The chart refuses a prefix
+that overlaps either built-in prefix, and the generate policy, the admission policy, the cleanup policy and the
+page all key on the prefix AND the label, so a request named `tenant-admin` produces
+`krateo-custom-role-tenant-admin-<uid8>` and touches nothing built in.
+
+| Object | What it does |
+|---|---|
+| `Namespace` + `Role`/`RoleBinding` | the request namespace; `catalog.adminGroups` get ConfigMap `get, list, watch, create, update, delete` in it and nowhere else |
+| `GeneratingPolicy <release>-custom-roles` | request to role; re-checks every id in CEL and generates nothing for a bad request; **`synchronize` off** (below) |
+| `ValidatingPolicy <release>-custom-role-requests` | refuses a bad request at admission: the label, the name, only the keys `capabilities` and `title`, a JSON list of 1 to 50 plain ids, every id one the catalog installs (so no selector, no `aggregate-to-admin`, no `cluster-admin`) |
+| `DeletingPolicy <release>-custom-roles-gc` | deletes a role whose request is gone, on `customRoles.gcSchedule` (every minute): prefix AND label AND no request of that name and uid |
+| `ValidatingAdmissionPolicy <release>-custom-roles-controllers` | the two Kyverno controllers may write a ClusterRole only if its name starts with the prefix AND it has the label; on DELETE the old object is read; on UPDATE the label must be on the old and the new object |
+
+**Why `synchronize` is off.** With it on, Kyverno reverts the generated role to its own desired object (which
+has no `.rules`) every time the aggregation controller fills `.rules`, and the two write each other in a loop
+(measured: about 40 writes a second, `.rules` flipping between empty and filled, written by
+`background-controller` and `clusterrole-aggregation-controller` in turn). `useServerSideApply: true` does not
+help (the revert is a full update), and no supported option excludes `.rules`. So nothing in Kyverno deletes a
+role when its request goes; the `DeletingPolicy` does, within one period.
+
+**What this chart does not grant.** The Kyverno controllers' own grants come from the installer's Kyverno values,
+not from here. They are the controllers' aggregated ClusterRoles, extended through the upstream chart's
+`rbac.clusterRole.extraResources`. For the installer (the `componentValues.kyverno.kyverno` node is open, so no
+schema change is needed there):
+
+```yaml
+componentValues:
+  kyverno:
+    kyverno:
+      backgroundController:
+        rbac:
+          clusterRole:
+            extraResources:
+              - apiGroups: [rbac.authorization.k8s.io]
+                resources: [clusterroles]
+                verbs: [get, list, watch, create, update, delete, escalate]
+      cleanupController:
+        rbac:
+          clusterRole:
+            extraResources:
+              - apiGroups: [rbac.authorization.k8s.io]
+                resources: [clusterroles]
+                verbs: [get, list, watch, delete]
+```
+
+**Helm replaces a list, it does not merge it.** `backgroundController.rbac.clusterRole.extraResources` already
+carries entries in `policies/kyverno/kyverno-values.yaml` (the tenant reader's namespaces, rolebindings and `bind`).
+If the installer's value for that list is set, the new entry must be ADDED to that list, not written beside it, or
+the tenant reader loses its grants. `cleanupController` has no `extraResources` today, and the 3.9.2 chart's
+cleanup role already lists ConfigMaps cluster-wide (checked), so it needs only the one entry. Kyverno rejects a
+policy whose controller grant is missing at creation, so these must be in place before this chart's policies.
+
+Never `bind`, `patch`, a wildcard. The admission policy narrows both to the prefix and the label. It applies to
+every ClusterRole write by those two ServiceAccounts, so no other Kyverno policy may generate or delete a
+ClusterRole while it is on (none does today).
+
+**On the page.** With `customRoles.enabled` (and the composer page), Capabilities & roles shows a **Create custom
+role** button (the page header and the Custom roles card) that opens `<navPath>/roles/new`. Its form picks a
+name, capabilities from the catalog and an optional title, and writes the request ConfigMap above (one
+namespace, labelled, `data.capabilities` and `data.title` only). The Custom roles card lists the roles named
+`<namePrefix>*` with the label, and offers **Delete** on a role with no grants made here: it deletes the request
+ConfigMap, and the confirmation says Kyverno removes the role within about a minute (`customRoles.gcSchedule`).
+With it off, the card is read-only and neither button is rendered. Both write paths are plain namespaced
+ConfigMap calls, covered by the Role above and nothing else.
+
+**The premise.** This is safe only while group admins cannot create Kyverno policies: a GeneratingPolicy of their
+own would run with the same grant. `tests/test_custom_roles.py` asserts that no role bound to
+`catalog.adminGroups` touches a Kyverno policy API group or resource, a wildcard, `escalate`, or a ClusterRole
+write, and step 14 of `tests/e2e-kind.sh` asserts it with SubjectAccessReviews and real create attempts for
+`GeneratingPolicy`, `MutatingPolicy`, `ValidatingPolicy`, `DeletingPolicy`, `ClusterPolicy` and `Policy`. If a
+platform grants admins policy creation, leave `customRoles.enabled` off.
+
+**Granting a custom role.** Each generated role comes with a **bind sibling**, `<role>-bind`: a ClusterRole with exactly
+ONE rule (verb `bind` on `clusterroles`, `resourceNames: [<role>]`), labelled `krateo.io/custom-role-bind=true` and
+nothing else of ours. The chart owns an aggregated ClusterRole, `<release>-catalog-bind-custom`
+(`aggregationRule` on that label only, no rules of its own), bound to `catalog.adminGroups`; the aggregation
+controller fills it from the siblings, so an admin may bind exactly the generated custom roles and never a
+`krateo-role-*` or `cluster-admin` (SubjectAccessReviews in step 14). `catalog-bind` and `catalog.*` are unchanged.
+Why this needs no `bind` for the controller: `bind` is the verb for creating a RoleBinding; creating a ClusterRole
+that CONTAINS a bind rule needs the creator to hold it or to have `escalate`, which the background controller has.
+The `-bind` suffix cannot be produced by a role name (those end in `-<uid8>`), so no request can name a sibling.
+
+The admission policy pins every write the controllers can make, not only which object. A custom role: no rules of
+its own on create (the aggregation controller fills them; an update leaves them as they were or blank, because Kyverno re-applies its own object, which has none, and the aggregation controller refills; it can never set them), an `aggregationRule`
+of `matchLabels {krateo.io/capability-id: <id>}` selectors only (no expressions, one key each), and none of the
+labels `rbac.authorization.k8s.io/aggregate-to-*`, `krateo.io/capability`, `krateo.io/capability-id`. A bind
+sibling: exactly the one rule above, its single resourceName derived from its own name, no `aggregationRule`, and no
+label of ours but the bind label. (The policy cannot look up the catalog, so "an id the catalog installs" is
+checked by the request's ValidatingPolicy and the GeneratingPolicy's own CEL.)
+
+The cleanup policy deletes a role AND its sibling when no live request produces them, by the same
+prefix-and-label rule. If its ConfigMap lookup fails it deletes nothing: Kyverno v1.19.2 collects a condition error
+(`pkg/cel/policies/dpol/compiler/policy.go`, `Policy.match`), `Engine.Handle` returns it, and the controller
+(`pkg/controllers/deleting/controller.go`) records it and moves on without deleting. Step 14 takes the controller's
+`list` on ConfigMaps away for two cycles and shows every role, sibling and an orphaned bait survive, then restores it
+and shows the bait goes (the GC was blind, not broken). A failed run is retried with a growing delay (up to many minutes, a Kyverno workqueue backoff), so after a long outage an orphan can linger until the next retry or a restart of the cleanup controller; nothing is ever deleted wrongly in the meantime.
+
+`tests/test_custom_roles.py` checks the rendering, the premise and the refusals; step 14 of
+`tests/e2e-kind.sh` proves the behaviour against Kyverno 3.9.2 with the controller grants applied as
+test-only objects: the role is generated and aggregates, the planted negatives (an id the catalog does not
+install, a selector, a malformed list, an unlabelled ConfigMap, an extra key) are refused, the GeneratingPolicy
+CEL alone generates nothing for a bad request, the controllers are narrowed on create, update and delete,
+an unlabelled built-in-like role survives a full cleanup cycle, and deleting a request deletes its role.
 
 ## Tenant reader (`tenantReader`)
 

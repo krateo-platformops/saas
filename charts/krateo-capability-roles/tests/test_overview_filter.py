@@ -75,10 +75,15 @@ try:
 
     # Custom roles: Delete only when no grant names the role.
     cr = {r["roleName"]: r for r in o["customRoles"]}
-    check(cr["krateo-role-support-lead"]["deletable"] == "false" and cr["krateo-role-support-lead"]["grants"] == "1", "a role with a grant is not deletable")
-    check(cr["krateo-role-unused"]["deletable"] == "true", "a role with none is")
-    check(cr["krateo-role-support-lead"]["capabilities"] == "tickets-open" and cr["krateo-role-support-lead"]["role"] == "Support lead · krateo-role-support-lead",
+    SL, UN = "krateo-custom-role-support-lead-0a1b2c3d", "krateo-custom-role-unused-4e5f6a7b"
+    check(set(cr) == {SL, UN}, "the Custom roles are the labelled roles that carry the custom prefix (a labelled krateo-role-* is neither custom nor predefined)")
+    check(all(r["name"] != "sneaky" for r in o["byRole"]) and "sneaky" not in str(o["stats"][1]), "...and a labelled role without the prefix is not counted as predefined either")
+    check(cr[SL]["deletable"] == "false" and cr[SL]["grants"] == "1", "a role with a grant is not deletable")
+    check(cr[UN]["deletable"] == "true", "a role with none is")
+    check(cr[SL]["capabilities"] == "tickets-open" and cr[SL]["role"] == "Support lead · " + SL,
           "the role row reads its capabilities from the aggregationRule and its title from the annotation")
+    check(cr[SL]["requestName"] == "support-lead", "the request name comes from the role's annotation (Delete removes that ConfigMap)")
+    check(cr[UN]["requestName"] == "unused", "...or, without the annotation, from the name minus the prefix and the uid suffix")
 
     # By role and the foot line.
     check([(b["name"], b["count"], b["percent"]) for b in o["byRole"]] == [("auditor", 1, 100), ("operator", 1, 100), ("org-admin", 1, 100)],

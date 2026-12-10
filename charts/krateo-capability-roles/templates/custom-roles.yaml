@@ -1,0 +1,357 @@
+{{- /*
+Custom roles made by Kyverno from a request ConfigMap (customRoles.enabled, off by default).
+
+WHY KYVERNO. The apiserver refuses to create or update a ClusterRole that sets aggregationRule to a
+caller without `escalate`, and RBAC cannot scope a ClusterRole write by name or label. So an admin never
+writes the role: they write a REQUEST (a ConfigMap in a dedicated namespace) and Kyverno's background
+controller, which holds the extra grant, generates the role.
+
+  request    ConfigMap <customRoles.namespace>/<name>, label krateo.io/custom-role-request=true,
+             data.capabilities = a JSON list of capability ids, optional data.title
+  role       ClusterRole <namePrefix><name>-<uid8>, labels krateo.io/custom-role=true and
+             krateo.io/aggregated-role=true, the annotation krateo.io/custom-role-request=<name> (the page deletes by it),
+             an aggregationRule with one selector per id on the
+             krateo.io/capability-id label. Live aggregation is kept: a capability added later extends it.
+             uid8 is the first 8 characters of the request's uid: an edit keeps the role, a deleted and
+             re-created request of the same name is a NEW role, so the old role's RoleBindings stay inert.
+
+THE PREFIX. <namePrefix> is distinct from the built-in roles' prefix (aggregationRoles.namePrefix, today
+krateo-role-). Every key below (generate, validate, delete, admission) is the prefix AND the label, so a
+request named tenant-admin can never produce or touch a built-in role.
+
+THE POLICIES (policies.kyverno.io/v1)
+  GeneratingPolicy  synchronize OFF, on purpose. With it on, Kyverno reverts the role to its own desired
+                    object (no .rules) every time the aggregation controller fills .rules, and the two
+                    fight in a loop (about 40 writes a second, measured). useServerSideApply does not help:
+                    the revert is a full update. No supported option ignores .rules.
+  ValidatingPolicy  rejects a bad request at admission: label, name, only the capabilities and title keys,
+                    a JSON list of 1 to 50 plain ids, every id one the catalog installs. The
+                    GeneratingPolicy re-checks the same in CEL and generates nothing for a bad request.
+  BIND SIBLING      each role gets a companion ClusterRole <role>-bind with exactly ONE rule: verb bind on clusterroles,
+                    resourceNames [<role>], label krateo.io/custom-role-bind=true (and no other label of ours). The chart's
+                    aggregated ClusterRole <release>-catalog-bind-custom (aggregationRule on that label) is bound to
+                    catalog.adminGroups, so admins can bind a generated role from the Grant form without the controller ever
+                    holding `bind` (creating a ClusterRole that CONTAINS a bind rule needs `escalate`, which it has).
+                    The suffix -bind cannot be produced by a role name (those end in -<uid8>), so a request can never
+                    name a sibling. A bind sibling reaches only a custom role: the admission policy pins its one rule.
+  DeletingPolicy    with synchronize off nothing removes a role whose request is gone, so this does, on
+                    a schedule. It selects on prefix AND label AND no request with that name and uid.
+  ValidatingAdmissionPolicy  narrows the two Kyverno controllers on ClusterRoles to prefix AND label (on
+                    DELETE the old object; on UPDATE the label on BOTH the old and the new object).
+
+WHAT THIS CHART DOES NOT GIVE. The Kyverno controllers' own grants come from the installer's Kyverno values:
+  background controller  clusterroles get, list, watch, create, update, delete, escalate
+  cleanup controller     clusterroles get, list, watch, delete   (it already lists configmaps)
+Never bind, patch or a wildcard. The chart cannot grant them without giving this namespace's policies a way to be
+rewritten, and rendering `escalate` to anyone is refused by test_custom_roles.py.
+
+THE PREMISE. Admins can create a request because they hold ConfigMap access in ONE namespace. That is only
+safe while they cannot create policies: a GeneratingPolicy of their own would run with the same grant.
+test_custom_roles.py and the kind e2e assert that catalog.adminGroups can create no generatingpolicies,
+mutatingpolicies, validatingpolicies, deletingpolicies, policies or clusterpolicies.
+*/}}
+{{- if .Values.customRoles.enabled }}
+{{- $cr := .Values.customRoles }}
+{{- $prefix := $cr.namePrefix }}
+{{- $ns := $cr.namespace }}
+{{- if not (regexMatch "^[a-z0-9][-a-z0-9]*-$" $prefix) }}
+{{- fail (printf "customRoles.namePrefix %q must be lowercase letters, digits and dashes and end with a dash" $prefix) }}
+{{- end }}
+{{- range $other := list .Values.aggregationRoles.namePrefix .Values.capabilityRoles.namePrefix }}
+{{- if or (hasPrefix $other $prefix) (hasPrefix $prefix $other) }}
+{{- fail (printf "customRoles.namePrefix %q overlaps %q, the prefix of a built-in role: the two must be disjoint so a custom role can never be (or be mistaken for) a built-in one" $prefix $other) }}
+{{- end }}
+{{- end }}
+{{- range .Values.catalog.adminGroups }}
+{{- if or (eq . "") (eq . "*") (hasPrefix "system:" .) }}
+{{- fail (printf "catalog.adminGroups: %q is not a platform administrator group; they get ConfigMap access in %s" . $ns) }}
+{{- end }}
+{{- end }}
+{{- $rel := .Release.Name }}
+{{- $bg := printf "system:serviceaccount:%s:%s" $cr.kyverno.namespace $cr.kyverno.backgroundServiceAccount }}
+{{- $clean := printf "system:serviceaccount:%s:%s" $cr.kyverno.namespace $cr.kyverno.cleanupServiceAccount }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: krateo-capability-roles
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $rel }}-custom-role-requests
+  namespace: {{ $ns }}
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $rel }}-custom-role-requests
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $rel }}-custom-role-requests
+subjects:
+{{- range .Values.catalog.adminGroups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+{{- end }}
+---
+# The admins' bind grant for generated roles. The CHART owns this aggregated ClusterRole (installed by Helm, not by admins):
+# the aggregation controller fills its rules from the bind siblings Kyverno generates, one `bind` rule per custom role, so
+# an admin can bind exactly the generated custom roles and never krateo-role-* or cluster-admin.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $rel }}-catalog-bind-custom
+aggregationRule:
+  clusterRoleSelectors:
+    - matchLabels:
+        krateo.io/custom-role-bind: "true"
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $rel }}-catalog-bind-custom
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $rel }}-catalog-bind-custom
+subjects:
+{{- range .Values.catalog.adminGroups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+{{- end }}
+---
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: {{ $rel }}-custom-roles
+spec:
+  evaluation:
+    skipBackgroundRequests: false
+    generateExisting:
+      enabled: false
+    # OFF on purpose, see the header: ON loops against the aggregation controller.
+    synchronize:
+      enabled: false
+    orphanDownstreamOnPolicyDelete:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns | quote }}
+    objectSelector:
+      matchLabels:
+        krateo.io/custom-role-request: "true"
+  variables:
+    - name: ids
+      expression: >-
+        json.unmarshal(object.data.capabilities)
+    - name: catalog
+      expression: >-
+        dyn(resource.List("rbac.authorization.k8s.io/v1", "clusterroles", "").items)
+          .filter(r, r.metadata.?labels["krateo.io/capability"].orValue("") == "true")
+          .map(r, r.metadata.labels["krateo.io/capability-id"])
+    - name: title
+      expression: >-
+        string(object.?data["title"].orValue(""))
+    - name: ok
+      expression: >-
+        type(variables.ids) == list && variables.ids.size() > 0 && variables.ids.size() <= 50 &&
+        variables.ids.all(i, type(i) == string && i.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && i in variables.catalog) &&
+        size(variables.title) <= 80
+    - name: roleName
+      expression: >-
+        {{ $prefix | quote }} + string(object.metadata.name) + "-" + string(object.metadata.uid).substring(0, 8)
+    - name: role
+      expression: >-
+        !variables.ok ? [] : [{
+          "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+          "kind": dyn("ClusterRole"),
+          "metadata": dyn({
+            "name": dyn(variables.roleName),
+            "labels": dyn({"krateo.io/custom-role": dyn("true"), "krateo.io/aggregated-role": dyn("true")}),
+            "annotations": dyn(variables.title == "" ? {"krateo.io/custom-role-request": string(object.metadata.name)} : {"krateo.io/custom-role-request": string(object.metadata.name), "krateo.io/title": variables.title})
+          }),
+          "aggregationRule": dyn({
+            "clusterRoleSelectors": dyn(variables.ids.map(i, {"matchLabels": {"krateo.io/capability-id": i}}))
+          })
+        }, {
+          "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+          "kind": dyn("ClusterRole"),
+          "metadata": dyn({
+            "name": dyn(variables.roleName + "-bind"),
+            "labels": dyn({"krateo.io/custom-role-bind": dyn("true")})
+          }),
+          "rules": dyn([{
+            "apiGroups": dyn(["rbac.authorization.k8s.io"]),
+            "resources": dyn(["clusterroles"]),
+            "verbs": dyn(["bind"]),
+            "resourceNames": dyn([variables.roleName])
+          }])
+        }]
+  generate:
+    - expression: generator.Apply("", variables.role)
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: {{ $rel }}-custom-role-requests
+spec:
+  validationActions: [Deny]
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [configmaps]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ns | quote }}
+  variables:
+    - name: catalog
+      expression: >-
+        dyn(resource.List("rbac.authorization.k8s.io/v1", "clusterroles", "").items)
+          .filter(r, r.metadata.?labels["krateo.io/capability"].orValue("") == "true")
+          .map(r, r.metadata.labels["krateo.io/capability-id"])
+    - name: ids
+      expression: json.unmarshal(object.?data["capabilities"].orValue("[]"))
+  validations:
+    - expression: object.metadata.?labels["krateo.io/custom-role-request"].orValue("") == "true"
+      message: "krateo: a ConfigMap here must be labelled krateo.io/custom-role-request=true"
+    - expression: object.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$') && size(object.metadata.name) <= 40
+      message: "krateo: the name becomes {{ $prefix }}<name>-<uid>: lowercase letters, digits and dashes, at most 40 characters"
+    - expression: object.?data.orValue({}).all(k, k in ['capabilities', 'title'])
+      message: "krateo: only the data keys capabilities and title are allowed"
+    - expression: size(string(object.?data["title"].orValue(""))) <= 80
+      message: "krateo: data.title is at most 80 characters"
+    - expression: type(variables.ids) == list && size(variables.ids) > 0 && size(variables.ids) <= 50
+      message: "krateo: data.capabilities must be a JSON list of 1 to 50 capability ids"
+    - expression: variables.ids.all(i, type(i) == string && i.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'))
+      message: "krateo: every capability id must be a plain id (lowercase letters, digits, dashes), never a selector"
+    - expression: variables.ids.all(i, i in variables.catalog)
+      message: "krateo: every capability id must be one the catalog installs (a ClusterRole labelled krateo.io/capability=true with that krateo.io/capability-id)"
+---
+apiVersion: policies.kyverno.io/v1
+kind: DeletingPolicy
+metadata:
+  name: {{ $rel }}-custom-roles-gc
+spec:
+  schedule: {{ $cr.gcSchedule | quote }}
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        resources: [clusterroles]
+  conditions:
+    - name: is-ours-by-prefix-and-label
+      expression: >-
+        object.metadata.name.startsWith({{ $prefix | quote }}) &&
+        (object.metadata.?labels["krateo.io/custom-role"].orValue("") == "true" ||
+         (object.metadata.name.endsWith("-bind") && object.metadata.?labels["krateo.io/custom-role-bind"].orValue("") == "true"))
+    - name: its-request-is-gone
+      expression: >-
+        dyn(resource.List("v1", "configmaps", {{ $ns | quote }}).items).filter(c, {{ $prefix | quote }} + c.metadata.name + "-" + string(c.metadata.uid).substring(0, 8) == (object.metadata.name.endsWith("-bind") ? object.metadata.name.substring(0, size(object.metadata.name) - 5) : object.metadata.name)).size() == 0
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $rel }}-custom-roles-controllers
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [clusterroles]
+  matchConditions:
+    - name: caller-is-a-kyverno-controller
+      expression: request.userInfo.username in [{{ $bg | quote }}, {{ $clean | quote }}]
+  variables:
+    - name: target
+      expression: "request.operation == 'DELETE' ? oldObject : object"
+    - name: tname
+      expression: "variables.target.metadata.name"
+    - name: tlabels
+      expression: "has(variables.target.metadata.labels) ? variables.target.metadata.labels : {}"
+    # A custom role: prefix + label krateo.io/custom-role=true. A bind sibling: prefix + the -bind suffix (no role name ends in it,
+    # they end in -<uid8>) + label krateo.io/custom-role-bind=true and NOT the custom-role label.
+    - name: isCustom
+      expression: >-
+        variables.tname.startsWith({{ $prefix | quote }}) && !variables.tname.endsWith('-bind') &&
+        'krateo.io/custom-role' in variables.tlabels && variables.tlabels['krateo.io/custom-role'] == 'true'
+    - name: isBind
+      expression: >-
+        variables.tname.startsWith({{ $prefix | quote }}) && variables.tname.endsWith('-bind') &&
+        'krateo.io/custom-role-bind' in variables.tlabels && variables.tlabels['krateo.io/custom-role-bind'] == 'true' &&
+        !('krateo.io/custom-role' in variables.tlabels)
+    # An unset rules list can arrive as null (a Kyverno-generated object), so read it through these.
+    - name: newRules
+      expression: "has(object.rules) && object.rules != null ? object.rules : []"
+    - name: oldRules
+      expression: "has(oldObject.rules) && oldObject.rules != null ? oldObject.rules : []"
+    - name: siblingOf
+      expression: "variables.tname.endsWith('-bind') ? variables.tname.substring(0, size(variables.tname) - 5) : variables.tname"
+  validations:
+    - expression: variables.isCustom || variables.isBind
+      message: "krateo: the Kyverno controllers may write only a custom role ({{ $prefix }}*, label krateo.io/custom-role=true) or its bind sibling ({{ $prefix }}*-bind, label krateo.io/custom-role-bind=true)"
+      reason: Forbidden
+    - expression: >-
+        request.operation != 'UPDATE' ||
+        (oldObject.metadata.name.startsWith({{ $prefix | quote }}) && has(oldObject.metadata.labels) &&
+         (('krateo.io/custom-role' in oldObject.metadata.labels && oldObject.metadata.labels['krateo.io/custom-role'] == 'true') ||
+          ('krateo.io/custom-role-bind' in oldObject.metadata.labels && oldObject.metadata.labels['krateo.io/custom-role-bind'] == 'true')))
+      message: "krateo: the Kyverno controllers may not turn another ClusterRole into a custom role"
+      reason: Forbidden
+    # What they may WRITE, not only which object. Nothing below applies to DELETE.
+    - expression: >-
+        request.operation == 'DELETE' ||
+        !variables.tlabels.exists(k, k.startsWith('rbac.authorization.k8s.io/aggregate-to-') || k in ['krateo.io/capability', 'krateo.io/capability-id'])
+      message: "krateo: a generated role may not carry rbac.authorization.k8s.io/aggregate-to-*, krateo.io/capability or krateo.io/capability-id (it would join or impersonate a catalog capability)"
+      reason: Forbidden
+    - expression: >-
+        request.operation == 'DELETE' || !variables.isCustom ||
+        (!('krateo.io/custom-role-bind' in variables.tlabels) &&
+         has(object.aggregationRule) && has(object.aggregationRule.clusterRoleSelectors) && size(object.aggregationRule.clusterRoleSelectors) > 0 &&
+         object.aggregationRule.clusterRoleSelectors.all(s, has(s.matchLabels) && !has(s.matchExpressions) && size(s.matchLabels) == 1 &&
+           'krateo.io/capability-id' in s.matchLabels && s.matchLabels['krateo.io/capability-id'].matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')))
+      message: "krateo: a custom role aggregates exactly matchLabels {krateo.io/capability-id: <id>} selectors, never expressions or any other label, and does not carry the bind label"
+      reason: Forbidden
+    - expression: >-
+        request.operation == 'DELETE' || !variables.isCustom ||
+        (request.operation == 'CREATE' && size(variables.newRules) == 0) ||
+        (request.operation == 'UPDATE' && (size(variables.newRules) == 0 || variables.newRules == variables.oldRules))
+      message: "krateo: a custom role has no rules of its own on CREATE (the aggregation controller fills them), and an update may leave them as they were or blank (Kyverno re-applies its object, which has none; the aggregation controller refills) but never set rules"
+      reason: Forbidden
+    - expression: >-
+        request.operation == 'DELETE' || !variables.isBind ||
+        (!has(object.aggregationRule) && !('krateo.io/aggregated-role' in variables.tlabels) &&
+         variables.siblingOf.matches('^{{ $prefix }}[a-z0-9]([-a-z0-9]*[a-z0-9])?-[0-9a-f]{8}$') &&
+         variables.newRules == [{'apiGroups': ['rbac.authorization.k8s.io'], 'resources': ['clusterroles'], 'verbs': ['bind'], 'resourceNames': [string(variables.siblingOf)]}])
+      message: "krateo: a bind sibling has exactly one rule, verb bind on clusterroles with resourceNames exactly [its own custom role], no aggregationRule and no label of ours but krateo.io/custom-role-bind"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $rel }}-custom-roles-controllers
+spec:
+  policyName: {{ $rel }}-custom-roles-controllers
+  validationActions: [Deny]
+{{- end }}

@@ -15,6 +15,9 @@ KIND_TO_RESOURCE = {
     "Flex": "flexes", "Row": "rows", "Listy": "listies", "Paragraph": "paragraphs", "Segmented": "segmenteds",
 }
 fails = []
+# CUSTOM_ROLES=1 renders with customRoles.enabled: a second create page, a Create button, and a Delete row action.
+CUSTOM = bool(os.environ.get("CUSTOM_ROLES"))
+SETS = ("customRoles.enabled=true",) if CUSTOM else ()
 
 def check(cond, msg):
     print(("PASS  " if cond else "FAIL  ") + msg)
@@ -40,7 +43,7 @@ def render(*sets):
 def widgets_of(docs):
     return [d for d in docs if d["apiVersion"].startswith("widgets.templates.krateo.io/")]
 
-docs = render()
+docs = render(*SETS)
 wds = widgets_of(docs)
 nav = [d for d in wds if d["kind"] == "Flex" and "krateo.io/nav-path" in (d["metadata"].get("annotations") or {})]
 sidebar = [d for d in nav if "krateo.io/nav-label" in d["metadata"]["annotations"]]
@@ -55,8 +58,8 @@ check(a.get("krateo.io/filter-keys") == "projects,kind,view", "page declares the
 
 # The create route: nav-path ONLY, so they route without a sidebar entry.
 check(sorted(d["metadata"]["annotations"]["krateo.io/nav-path"] for d in routes)
-      == ["/settings/capabilities/grants/new"],
-      "exactly one route-only page, at /settings/capabilities/grants/new")
+      == (["/settings/capabilities/grants/new", "/settings/capabilities/roles/new"] if CUSTOM else ["/settings/capabilities/grants/new"]),
+      "route-only pages: " + ("grants/new and roles/new" if CUSTOM else "exactly one, at /settings/capabilities/grants/new"))
 for d in routes:
     check(set(d["metadata"]["annotations"]) == {"krateo.io/nav-path"},
           f"{d['metadata']['name']} carries krateo.io/nav-path and nothing else (no sidebar entry)")
@@ -123,13 +126,35 @@ for tname, rid, res in (("cr-grants-table", "revoke-grant", "rolebindings"),):
     check(act["resourceRefId"] == rid and any(o["name"] == "metadata.name" for o in act["payloadToOverride"]),
           f"{tname}: the action takes the target name from the row")
     check(bool(act.get("confirmation")), f"{tname}: the action has its own confirmation words")
-check("rowActions" not in tables["cr-roles-table"]["spec"]["widgetData"] and "actions" not in tables["cr-roles-table"]["spec"]["widgetData"],
-      "the Custom roles table is read-only: no row action, no write ref")
-check(not [r for d in wds for r in (d["spec"].get("resourcesRefs") or {}).get("items", []) if r.get("resource") == "clusterroles"],
-      "no widget writes a ClusterRole")
-check(not [d for d in wds if "create-role" in d["metadata"]["name"] or "custom-role" in d["metadata"]["name"]], "no Create custom role button or form")
-
-check(not [d for d in render("composer.page.enabled=false") if d["kind"] == "Flex"], "composer.page.enabled=false removes the page and the create page")
+rt = tables["cr-roles-table"]["spec"]
+if not CUSTOM:
+    check("rowActions" not in rt["widgetData"] and "actions" not in rt["widgetData"], "the Custom roles table is read-only: no row action, no write ref")
+    check(not [d for d in wds if "create-role" in d["metadata"]["name"] or "custom-role" in d["metadata"]["name"]], "no Create custom role button or form")
+else:
+    ra = rt["widgetData"]["rowActions"]
+    check(len(ra) == 1 and ra[0]["actionId"] == "delete-role" and ra[0]["visibleWhenKey"] == "deletable" and ra[0]["danger"] is True,
+          "the Custom roles table has one danger Delete, shown only when the row's deletable cell is true")
+    ref = rt["resourcesRefs"]["items"][0]
+    check(ref == {"id": "delete-custom-role-request", "apiVersion": "v1", "resource": "configmaps", "name": "select-a-request",
+                  "namespace": "krateo-custom-roles", "verb": "DELETE"},
+          "Delete is a DELETE on a ConfigMap in the request namespace with a sentinel name (never a ClusterRole)")
+    act = rt["widgetData"]["actions"]["rest"][0]
+    check(act["resourceRefId"] == "delete-custom-role-request" and act["payloadToOverride"] == [{"name": "metadata.name", "value": "${ .json.requestName }"}, {"name": "metadata.namespace", "value": '${ "krateo-custom-roles" }'}],
+          "Delete takes the request name from the row and the namespace from the chart (without it the call has no namespace)")
+    check("within about a minute" in act["confirmation"]["message"], "the confirmation says the role goes within about a minute")
+    form = next(d for d in wds if d["kind"] == "Form" and d["metadata"]["name"] == "cr-custom-role-composer")["spec"]
+    fa = form["widgetData"]["actions"]["rest"][0]
+    check(form["resourcesRefs"]["items"] == [{"id": "request-to-post", "apiVersion": "v1", "namespace": "krateo-custom-roles", "resource": "configmaps", "verb": "POST"}],
+          "the create form POSTs a ConfigMap in the request namespace (never a ClusterRole)")
+    ov = {o["name"]: o["value"] for o in fa["payloadToOverride"]}
+    check("krateo.io/custom-role-request" in ov["metadata"] and "krateo-custom-roles" in ov["metadata"], "the request is labelled and in the request namespace")
+    check("tojson" in ov["data"] and "title" in ov["data"] and set(ov) == {"metadata", "data"}, "its data is exactly capabilities (JSON) and an optional title")
+    check(form["widgetData"]["schema"]["properties"]["name"]["maxLength"] == 40, "the name is capped at 40, as the request policy requires")
+    check(not [r for d in wds for r in (d["spec"].get("resourcesRefs") or {}).get("items", []) if r.get("resource") == "clusterroles"],
+          "no widget writes a ClusterRole")
+    btn = [d["metadata"]["name"] for d in wds if d["kind"] == "Button" and "create-role" in d["metadata"]["name"]]
+    check(sorted(btn) == ["cr-create-role", "cr-create-role-small"], "a Create custom role button in the header and one in the card")
+check(not [d for d in render("composer.page.enabled=false", *SETS) if d["kind"] == "Flex"], "composer.page.enabled=false removes the page and the create page")
 check(not [d for d in render("composer.enabled=false") if d["kind"] in ("Flex", "PageHeader")], "composer.enabled=false removes the page too")
 print()
 if fails:

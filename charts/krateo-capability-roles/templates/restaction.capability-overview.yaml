@@ -65,6 +65,7 @@ spec:
     | ((.view // "") | tostring | if . == "table" then . else "" end) as $view
     | ((.projects // "") | tostring) as $projects
     | {{ .Values.aggregationRoles.namePrefix | quote }} as $prefix
+    | {{ .Values.customRoles.namePrefix | quote }} as $cprefix
     | [ (.capabilityClusterRoles.items // [])[]
         | { id: (((.metadata.labels // {})["krateo.io/capability-id"]) // .metadata.name),
             requiresAcr: (((.metadata.annotations // {})["krateo.io/requires-acr"]) // ""),
@@ -73,9 +74,11 @@ spec:
         | { name: .metadata.name,
             short: (.metadata.name | ltrimstr($prefix)),
             title: (((.metadata.annotations // {})["krateo.io/title"]) // .metadata.name),
-            custom: ((((.metadata.labels // {})["krateo.io/custom-role"]) // "") == "true"),
+            labelled: ((((.metadata.labels // {})["krateo.io/custom-role"]) // "") == "true"),
+            custom: (((((.metadata.labels // {})["krateo.io/custom-role"]) // "") == "true") and (.metadata.name | startswith($cprefix))),
+            requestName: (((.metadata.annotations // {})["krateo.io/custom-role-request"]) // (.metadata.name | ltrimstr($cprefix) | sub("-[0-9a-f]{8}$"; ""))),
             selectors: [ (.aggregationRule.clusterRoleSelectors // [])[] | ((.matchLabels // {})["krateo.io/capability-id"]) // empty ] } ] as $roles
-    | [ $roles[] | select(.custom | not) ] as $predefined
+    | [ $roles[] | select(.labelled | not) ] as $predefined
     | [ $roles[] | select(.custom) ] as $custom
     | [ (.bindings.items // [])[]
         | { name: .metadata.name, namespace: (.metadata.namespace // ""),
@@ -104,7 +107,7 @@ spec:
         grants: [ (if $view == "table" then $grants else $grants[0:5] end)[]
                   | { name, namespace, subject: (.kind + " " + .subject), role, created } ],
         customRoles: [ $custom[] | .name as $n | ([ $allGrants[] | select(.role == $n) ] | length) as $g
-                       | { roleName: $n,
+                       | { roleName: $n, requestName: .requestName,
                            role: (if .title != $n then .title + " · " + $n else $n end),
                            capabilities: (.selectors | join(" · ")),
                            grants: (if $bindOk then ($g | tostring) else "" end),
