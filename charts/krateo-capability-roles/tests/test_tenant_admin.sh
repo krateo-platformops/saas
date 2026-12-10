@@ -23,7 +23,9 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 helm template cr "$CHART" --show-only templates/tenant-admin-policies.yaml > "$WORK/policies.yaml"
-helm template cr "$CHART" > "$WORK/all.yaml"
+# catalog.enabled=false: the catalog admin grants are the only ClusterRoleBindings the chart renders, bound to
+# platform admin groups (tests/test_catalog_admin.py); this check is about tenant grants.
+helm template cr "$CHART" --set catalog.enabled=false > "$WORK/all.yaml"
 
 python3 -I - "$WORK/policies.yaml" "$WORK/all.yaml" "$CHART/values.yaml" <<'PY'
 import json, sys, yaml
