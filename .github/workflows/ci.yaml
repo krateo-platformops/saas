@@ -68,7 +68,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install test dependencies
-        run: python -m pip install pyyaml jsonschema
+        run: python -m pip install pyyaml jsonschema cel-python
 
       - name: krateo-tag-governance compliance filter (recorded Kyverno 1.13.4 reports)
         run: python charts/krateo-tag-governance/tests/test_compliance_filter.py
@@ -107,6 +107,9 @@ jobs:
 
       - name: krateo-capability-roles manage grants and guard (exact rules, subjects, policy expressions, refusals)
         run: python charts/krateo-capability-roles/tests/test_catalog_manage.py
+
+      - name: krateo-capability-roles guard expressions evaluated as CEL over admission requests
+        run: python charts/krateo-capability-roles/tests/test_guard_cel.py
 
       - name: krateo-capability-roles tenant reader (kyverno test over the rendered policies)
         run: charts/krateo-capability-roles/tests/test_tenant_reader.sh
