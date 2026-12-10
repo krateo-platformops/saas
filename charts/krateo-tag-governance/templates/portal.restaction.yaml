@@ -13,7 +13,7 @@ apiVersion: templates.krateo.io/v1
 kind: RESTAction
 metadata:
   name: {{ .Release.Name }}-tag-policies
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
 spec:
   api:
   - name: validatingPolicies

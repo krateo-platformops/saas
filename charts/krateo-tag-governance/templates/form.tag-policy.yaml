@@ -26,7 +26,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
 metadata:
   name: {{ .Release.Name }}-tag-policy-form
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
   annotations:
     "krateo.io/verbose": "true"
 spec:

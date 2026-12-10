@@ -63,6 +63,17 @@ No wildcards, no read/update/delete. The grants are cluster-scoped, so list plat
 administrator groups only: `system:*` groups and `*` are refused at render time, and
 tenants are never bound. `rbac.enabled=false` renders none of it.
 
+## Where the page lives
+
+Every portal object (the page root, widgets, forms, tables, RESTActions) renders into
+`portal.namespace` (default `krateo-tag-governance`), which the chart creates, and never into the portal
+shell's namespace: the shell's Role there lets every signed-in tenant read widgets and RESTActions. A Role and
+RoleBinding in `portal.namespace` grant `portal.readerGroups` (default `[admins]`) get/list on the widgets and get on
+RESTActions; the sidebar lists only the page roots the caller may list, so a group not listed never sees the entry
+and a deep link is refused. `tenants`, `system:*`, `*` and `""` are refused. The Alert stays in `notifications.alert.namespace`
+and the policy, event and patch writes are unchanged. Changing `portal.namespace` after install orphans the old one.
+`tests/e2e-page-rbac.sh` proves the denial and the allow with SubjectAccessReviews on kind.
+
 ## Tier split
 
 This chart ships only the mechanism (form → policy CRs, reports view, remediation

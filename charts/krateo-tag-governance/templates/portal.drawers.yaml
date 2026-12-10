@@ -25,7 +25,7 @@ widget resolves, so its widgetDataTemplate writes the Event body that does not d
 (`actions.rest[0].payload`: namespace, involvedObject, reason, type, source) and the one override that
 does (`message`, which names the assignee and the note) with the target already inside it.
 */}}
-{{- $ns := .Release.Namespace }}
+{{- $ns := .Values.portal.namespace }}
 {{- $rel := .Release.Name }}
 {{- $targets := .Values.governance.remediation.targets | toJson }}
 {{- $kinds := .Values.governance.kinds | toJson }}

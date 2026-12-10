@@ -45,7 +45,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
 metadata:
   name: {{ $.Release.Name }}-tag-remediation-form-{{ .resource }}
-  namespace: {{ $.Release.Namespace }}
+  namespace: {{ $.Values.portal.namespace }}
   annotations:
     "krateo.io/verbose": "true"
 spec:
@@ -104,5 +104,5 @@ spec:
         verb: PATCH
   apiRef:
     name: {{ $.Release.Name }}-tag-compliance
-    namespace: {{ $.Release.Namespace }}
+    namespace: {{ $.Values.portal.namespace }}
 {{- end }}
