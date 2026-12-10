@@ -1,0 +1,123 @@
+{
+  "computed": {},
+  "restactionItems": [
+    "app.capabilities.chips.all",
+    "app.capabilities.chips.groups",
+    "app.capabilities.chips.service-accounts",
+    "app.capabilities.chips.users",
+    "app.capabilities.tiles.capabilities",
+    "app.capabilities.tiles.capabilities-detail",
+    "app.capabilities.tiles.custom",
+    "app.capabilities.tiles.custom-detail",
+    "app.capabilities.tiles.grants",
+    "app.capabilities.tiles.grants-detail",
+    "app.capabilities.tiles.predefined",
+    "app.capabilities.tiles.unreadable"
+  ],
+  "widgets": {
+    "Button/cr-ask-agentiko": {
+      "labelKey": "app.capabilities.header.ask-agentiko"
+    },
+    "Button/cr-grant-create-ask-agentiko": {
+      "labelKey": "app.capabilities.header.ask-agentiko"
+    },
+    "Button/cr-grant-role": {
+      "labelKey": "app.capabilities.header.grant-role"
+    },
+    "Card/cr-by-role-card": {
+      "titleKey": "app.capabilities.cards.by-role"
+    },
+    "Card/cr-catalog-card": {
+      "extraKey": "app.capabilities.cards.capabilities-extra",
+      "titleKey": "app.capabilities.cards.capabilities"
+    },
+    "Card/cr-grants-card": {
+      "titleKey": "app.capabilities.cards.grants"
+    },
+    "Card/cr-roles-card": {
+      "titleKey": "app.capabilities.cards.custom-roles"
+    },
+    "Form/cr-role-grant": {
+      "buttonConfig.primary.labelKey": "app.capabilities.grant-form.submit",
+      "buttonConfig.secondary.labelKey": "app.capabilities.grant-form.cancel",
+      "schema.properties.name.descriptionKey": "app.capabilities.grant-fields.name-description",
+      "schema.properties.name.titleKey": "app.capabilities.grant-fields.name-title",
+      "schema.properties.namespace.descriptionKey": "app.capabilities.grant-fields.namespace-description",
+      "schema.properties.namespace.titleKey": "app.capabilities.grant-fields.namespace-title",
+      "schema.properties.role.descriptionKey": "app.capabilities.grant-fields.role-description",
+      "schema.properties.role.titleKey": "app.capabilities.grant-fields.role-title",
+      "schema.properties.subjectKind.descriptionKey": "app.capabilities.grant-fields.subject-kind-description",
+      "schema.properties.subjectKind.titleKey": "app.capabilities.grant-fields.subject-kind-title",
+      "schema.properties.subjectName.descriptionKey": "app.capabilities.grant-fields.subject-name-description",
+      "schema.properties.subjectName.titleKey": "app.capabilities.grant-fields.subject-name-title"
+    },
+    "PageHeader/cr-grant-create-header": {
+      "subtitleKey": "app.capabilities.grant-page.subtitle",
+      "titleKey": "app.capabilities.grant-page.title"
+    },
+    "PageHeader/cr-page-header": {
+      "subtitleKey": "app.capabilities.header.subtitle",
+      "titleKey": "app.capabilities.header.title"
+    },
+    "Paragraph/cr-by-role-note": {
+      "textKey": "app.capabilities.notes.by-role"
+    },
+    "Paragraph/cr-foot-all-joined-none-step-up": {
+      "textKey": "app.capabilities.foot.all-joined-none-step-up"
+    },
+    "Paragraph/cr-foot-all-joined-some-step-up": {
+      "textKey": "app.capabilities.foot.all-joined-some-step-up"
+    },
+    "Paragraph/cr-foot-some-unjoined-none-step-up": {
+      "textKey": "app.capabilities.foot.some-unjoined-none-step-up"
+    },
+    "Paragraph/cr-foot-some-unjoined-some-step-up": {
+      "textKey": "app.capabilities.foot.some-unjoined-some-step-up"
+    },
+    "Paragraph/cr-grants-empty": {
+      "textKey": "app.capabilities.empty.grants"
+    },
+    "Paragraph/cr-grants-failed": {
+      "textKey": "app.capabilities.empty.grants-failed"
+    },
+    "Paragraph/cr-grants-filtered": {
+      "textKey": "app.capabilities.empty.grants-filtered"
+    },
+    "Paragraph/cr-grants-note": {
+      "textKey": "app.capabilities.notes.grants"
+    },
+    "Paragraph/cr-roles-empty": {
+      "textKey": "app.capabilities.empty.roles"
+    },
+    "Paragraph/cr-roles-failed": {
+      "textKey": "app.capabilities.empty.roles-failed"
+    },
+    "Segmented/cr-grants-view": {
+      "ariaLabelKey": "app.capabilities.view.aria",
+      "options[0].labelKey": "app.capabilities.view.summary",
+      "options[1].labelKey": "app.capabilities.view.full-list"
+    },
+    "Table/cr-capability-catalog-table": {
+      "columns[0].titleKey": "app.capabilities.catalog-columns.title",
+      "columns[1].titleKey": "app.capabilities.catalog-columns.capability",
+      "columns[2].titleKey": "app.capabilities.catalog-columns.requires-acr",
+      "columns[3].titleKey": "app.capabilities.catalog-columns.aggregates-to"
+    },
+    "Table/cr-grants-table": {
+      "actions.rest[0].confirmation.messageKey": "app.capabilities.revoke.confirm-message",
+      "actions.rest[0].confirmation.okLabelKey": "app.capabilities.revoke.label",
+      "actions.rest[0].confirmation.titleKey": "app.capabilities.revoke.confirm-title",
+      "actions.rest[0].successMessageKey": "app.capabilities.revoke.success",
+      "columns[0].titleKey": "app.capabilities.grants-columns.subject",
+      "columns[1].titleKey": "app.capabilities.grants-columns.role",
+      "columns[2].titleKey": "app.capabilities.grants-columns.namespace",
+      "columns[3].titleKey": "app.capabilities.grants-columns.granted",
+      "rowActions[0].labelKey": "app.capabilities.revoke.label"
+    },
+    "Table/cr-roles-table": {
+      "columns[0].titleKey": "app.capabilities.roles-columns.role",
+      "columns[1].titleKey": "app.capabilities.roles-columns.capabilities",
+      "columns[2].titleKey": "app.capabilities.roles-columns.granted-to"
+    }
+  }
+}

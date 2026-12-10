@@ -1,0 +1,120 @@
+{{- if and .Values.composer.enabled .Values.composer.page.enabled }}
+{{- /*
+The read behind the Capabilities & roles page: the tiles, the Grants chips and rows, the Custom
+roles rows, the Capabilities-by-role bars, the foot line and the Ask Agentiko link, from one
+RESTAction run AS THE SIGNED-IN USER (no endpointRef, no userAccessFilter: the apiserver's RBAC
+is the authorization).
+
+Three reads, each with continueOnError and its own errorKey, so a read the caller may not make
+shows as "could not be read" on its tile and never as a 0:
+  - the capability ClusterRoles (label krateo.io/capability=true), as the catalog RESTAction reads them;
+  - the aggregating ClusterRoles (krateo.io/aggregated-role=true). A custom role is one of them that
+    also carries krateo.io/custom-role=true, so one read serves both lists;
+  - the RoleBindings this page's grant form made (label krateo.io/capability-grant=true), across
+    namespaces. This read needs `list rolebindings` cluster-wide (catalog.manage.enabled renders it).
+
+Every list item carries its on-screen text as a literal AND its catalog key beside it
+(titleKey, labelKey, detailKey), which the frontend resolves at any depth of a widget's data. A
+text that is data (a role name, a count) has no key.
+
+It is a SEPARATE RESTAction from <release>-capability-catalog, which the two forms still read
+unchanged: the forms do not pay for a cluster-wide list of RoleBindings.
+
+Extras: kind (users | groups | serviceaccounts; anything else is All), view (table = the Full
+list; anything else the Summary) and projects (the shell scope, echoed into every route).
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: {{ .Release.Name }}-capability-overview
+  namespace: {{ .Release.Namespace }}
+spec:
+  api:
+  - name: capabilityClusterRoles
+    path: "/apis/rbac.authorization.k8s.io/v1/clusterroles?labelSelector=krateo.io%2Fcapability%3Dtrue"
+    verb: GET
+    headers:
+      - 'Accept: application/json'
+    continueOnError: true
+    errorKey: capabilityClusterRolesError
+  - name: aggregatedClusterRoles
+    path: "/apis/rbac.authorization.k8s.io/v1/clusterroles?labelSelector=krateo.io%2Faggregated-role%3Dtrue"
+    verb: GET
+    headers:
+      - 'Accept: application/json'
+    continueOnError: true
+    errorKey: aggregatedClusterRolesError
+  - name: bindings
+    path: "/apis/rbac.authorization.k8s.io/v1/rolebindings?labelSelector=krateo.io%2Fcapability-grant%3Dtrue"
+    verb: GET
+    headers:
+      - 'Accept: application/json'
+    continueOnError: true
+    errorKey: bindingsError
+  filter: >
+    def kindName($k): if $k == "users" then "User" elif $k == "groups" then "Group" elif $k == "serviceaccounts" then "ServiceAccount" else "" end;
+    def route($k; $view; $projects): ([ (if $k != "" then "kind=" + $k else empty end), (if $view != "" then "view=" + ($view | @uri) else empty end), (if $projects != "" then "projects=" + ($projects | @uri) else empty end) ] | join("&")) as $q | {{ .Values.composer.page.navPath | quote }} + (if $q == "" then "" else "?" + $q end);
+    def tile($title; $titleKey; $ok; $value; $detail; $detailKey):
+      if $ok then { title: $title, titleKey: $titleKey, value: ($value | tostring), detail: $detail, detailKey: $detailKey, color: "", highlight: false }
+      else { title: $title, titleKey: $titleKey, value: "", detail: "could not be read", detailKey: "app.capabilities.tiles.unreadable", color: "orange", highlight: true } end;
+    (.capabilityClusterRoles | type == "object") as $capsOk
+    | (.aggregatedClusterRoles | type == "object") as $rolesOk
+    | (.bindings | type == "object") as $bindOk
+    | ((.kind // "") | tostring) as $kindIn
+    | (if ($kindIn | IN("users", "groups", "serviceaccounts")) then $kindIn else "" end) as $sel
+    | ((.view // "") | tostring | if . == "table" then . else "" end) as $view
+    | ((.projects // "") | tostring) as $projects
+    | {{ .Values.aggregationRoles.namePrefix | quote }} as $prefix
+    | [ (.capabilityClusterRoles.items // [])[]
+        | { id: (((.metadata.labels // {})["krateo.io/capability-id"]) // .metadata.name),
+            requiresAcr: (((.metadata.annotations // {})["krateo.io/requires-acr"]) // ""),
+            joins: [ (.metadata.labels // {}) | to_entries[] | select(.key | startswith("rbac.krateo.io/aggregate-to-")) | .key | sub("rbac.krateo.io/aggregate-to-"; "") ] } ] as $caps
+    | [ (.aggregatedClusterRoles.items // [])[]
+        | { name: .metadata.name,
+            short: (.metadata.name | ltrimstr($prefix)),
+            title: (((.metadata.annotations // {})["krateo.io/title"]) // .metadata.name),
+            custom: ((((.metadata.labels // {})["krateo.io/custom-role"]) // "") == "true"),
+            selectors: [ (.aggregationRule.clusterRoleSelectors // [])[] | ((.matchLabels // {})["krateo.io/capability-id"]) // empty ] } ] as $roles
+    | [ $roles[] | select(.custom | not) ] as $predefined
+    | [ $roles[] | select(.custom) ] as $custom
+    | [ (.bindings.items // [])[]
+        | { name: .metadata.name, namespace: (.metadata.namespace // ""),
+            kind: ((.subjects // [])[0].kind // ""), subject: ((.subjects // [])[0].name // ""),
+            role: (.roleRef.name // ""), created: (.metadata.creationTimestamp // "") } ] as $allGrants
+    | [ $allGrants[] | select($sel == "" or .kind == kindName($sel)) ] | sort_by(.created) | reverse as $grants
+    | ([ $caps[] | select(.joins | length == 0) ] | length) as $unjoined
+    | ([ $caps[] | select(.requiresAcr != "") ] | length) as $acr
+    | ([ $predefined[] | .short as $s | { name: $s, count: ([ $caps[] | select(.joins | index($s)) ] | length) } ] | sort_by(-.count, .name)) as $by
+    | (([ $by[].count ] | max) // 0) as $max
+    | {
+        failed: { capabilities: ($capsOk | not), roles: ($rolesOk | not), grants: ($bindOk | not) },
+        stats: [
+          tile("Capabilities"; "app.capabilities.tiles.capabilities"; $capsOk; ($caps | length); "installed by service charts"; "app.capabilities.tiles.capabilities-detail"),
+          tile("Predefined roles"; "app.capabilities.tiles.predefined"; $rolesOk; ($predefined | length); ($predefined | map(.short) | sort | join(", ")); ""),
+          tile("Custom roles"; "app.capabilities.tiles.custom"; $rolesOk; ($custom | length); "bundles of capabilities"; "app.capabilities.tiles.custom-detail"),
+          tile("Grants"; "app.capabilities.tiles.grants"; $bindOk; ($allGrants | length); "made here, across namespaces"; "app.capabilities.tiles.grants-detail")
+        ],
+        chips: (if $bindOk | not then [] else
+          [ { key: "", label: "All", labelKey: "app.capabilities.chips.all" },
+            { key: "users", label: "Users", labelKey: "app.capabilities.chips.users" },
+            { key: "groups", label: "Groups", labelKey: "app.capabilities.chips.groups" },
+            { key: "serviceaccounts", label: "Service accounts", labelKey: "app.capabilities.chips.service-accounts" } ]
+          | map(. as $c | $c + { count: ([ $allGrants[] | select($c.key == "" or .kind == kindName($c.key)) ] | length), active: ($c.key == $sel), route: route($c.key; $view; $projects) }) end),
+        grantsMatched: ($grants | length),
+        grants: [ (if $view == "table" then $grants else $grants[0:5] end)[]
+                  | { name, namespace, subject: (.kind + " " + .subject), role, created } ],
+        customRoles: [ $custom[] | .name as $n | ([ $allGrants[] | select(.role == $n) ] | length) as $g
+                       | { roleName: $n,
+                           role: (if .title != $n then .title + " · " + $n else $n end),
+                           capabilities: (.selectors | join(" · ")),
+                           grants: (if $bindOk then ($g | tostring) else "" end),
+                           deletable: (($bindOk and $g == 0) | tostring) } ],
+        byRole: [ $by[] | . + { percent: (if $max == 0 then 0 else (.count * 100 / $max | floor) end) } ],
+        footId: (if ($capsOk | not) or ($caps | length) == 0 then "" else "foot-" + (if $unjoined == 0 then "all-joined" else "some-unjoined" end) + "-" + (if $acr == 0 then "none" else "some" end) + "-step-up" end),
+        askHref: ({{ .Values.composer.page.navPath | quote }} + "?ask=" + (("I am on the Capabilities and roles page. "
+          + (if $capsOk then ($caps | length | tostring) + " capabilities" else "capabilities could not be read" end) + ", "
+          + (if $rolesOk then ($predefined | length | tostring) + " predefined roles, " + ($custom | length | tostring) + " custom roles" else "roles could not be read" end) + ", "
+          + (if $bindOk then ($allGrants | length | tostring) + " grants made here." else "grants could not be read (listing RoleBindings needs a grant an administrator makes on purpose)." end)
+          + " Help me understand who can do what.") | @uri))
+      }
+{{- end }}

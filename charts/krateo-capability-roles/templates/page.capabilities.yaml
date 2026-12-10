@@ -1,50 +1,244 @@
 {{- if and .Values.composer.enabled .Values.composer.page.enabled }}
 {{- /*
-The admin page for the role composer: the capability catalog, the role-grant form
-and the custom-role composer, reachable from the sidebar under the Administration group.
-The portal's sidebar-nav RESTAction lists every Flex carrying krateo.io/nav-path and runs
-as the signed-in user, so this page is visible only to identities that can read Flexes
-in {{ .Release.Namespace }}: platform admins, never tenants. No extra gating is needed.
+The admin page for the role composer, built like the portal's Dashboard and Compositions pages:
+actions in the header, four count tiles, a main card with filter chips and a Summary / Full list
+switch, a narrow right column of breakdowns, and a one-line summary at the foot. Reachable from
+the sidebar under the Administration group.
+
+The portal's sidebar-nav RESTAction lists every Flex carrying krateo.io/nav-path and runs as the
+signed-in user, so this page is visible only to identities that can read Flexes in
+{{ .Release.Namespace }}: platform admins, never tenants. No extra gating is needed.
+
+Every widget on the page receives the page's URL params (krateo.io/filter-keys below), so every one
+declares them in keyExtras: snowplow declines to cache a widget that receives an extra it does not
+declare. The two forms live on pages of their own (page.capability-forms.yaml).
 */}}
+{{- $r := .Release.Name }}
+{{- $ns := .Release.Namespace }}
+{{- $nav := .Values.composer.page.navPath }}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: PageHeader
 metadata:
-  name: {{ .Release.Name }}-page-header
-  namespace: {{ .Release.Namespace }}
+  name: {{ $r }}-page-header
+  namespace: {{ $ns }}
 spec:
-  # Required by the PageHeader CRD (spec.required: [resourcesRefs, widgetData]) even when
-  # the header has no child widgets, as on every live PageHeader.
-  resourcesRefs:
-    items: []
+  keyExtras: [projects, kind, view]
   widgetData:
     title: {{ .Values.composer.page.navLabel | quote }}
+    titleKey: app.capabilities.header.title
     subtitle: "Capabilities installed by service charts, the predefined roles they join, and the grants and custom roles built from them."
+    subtitleKey: app.capabilities.header.subtitle
+    allowedResources:
+    - buttons
+    items:
+    - resourceRefId: ask-agentiko
+    - resourceRefId: grant-role
+  resourcesRefs:
+    items:
+    - {id: ask-agentiko, apiVersion: widgets.templates.krateo.io/v1beta1, resource: buttons, verb: GET, name: {{ $r }}-ask-agentiko, namespace: {{ $ns }}}
+    - {id: grant-role, apiVersion: widgets.templates.krateo.io/v1beta1, resource: buttons, verb: GET, name: {{ $r }}-grant-role, namespace: {{ $ns }}}
+---
+{{- /* "Ask Agentiko →": navigates to THIS page with an ?ask seed the rail consumes on mount. The href is built by the RESTAction from what is on screen, so a failed read is asked about and never described as nothing. */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Button
+metadata:
+  name: {{ $r }}-ask-agentiko
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  apiRef:
+    name: {{ $r }}-capability-overview
+    namespace: {{ $ns }}
+  widgetData:
+    label: Ask Agentiko →
+    labelKey: app.capabilities.header.ask-agentiko
+    intent: agentiko
+    size: middle
+    clickActionId: ask
+    actions:
+      navigate:
+        - id: ask
+          type: navigate
+          path: {{ $nav }}
+  widgetDataTemplate:
+    - forPath: actions
+      expression: '${ { navigate: [ { id: "ask", type: "navigate", path: (if (.askHref // "") != "" then .askHref else {{ $nav | quote }} end) } ] } }'
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Button
+metadata:
+  name: {{ $r }}-grant-role
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  widgetData:
+    label: Grant a role
+    labelKey: app.capabilities.header.grant-role
+    icon: fa-plus
+    type: primary
+    size: middle
+    clickActionId: grant-role
+    actions:
+      navigate:
+        - id: grant-role
+          type: navigate
+          path: {{ $nav }}/grants/new
+  resourcesRefs:
+    items: []
+---
+{{- /* The four figures. Each item carries its literal and its key (titleKey, detailKey); a read the caller could not make is an empty value captioned "could not be read", orange and highlighted, never a 0. */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Listy
+metadata:
+  name: {{ $r }}-tiles
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  apiRef:
+    name: {{ $r }}-capability-overview
+    namespace: {{ $ns }}
+  widgetData:
+    itemTemplate:
+      rowVariant: statistic
+      primaryText: '{title}'
+      secondaryText: '{value}'
+      subPrimaryText: '{detail}'
+      color:
+        value: '{color}'
+      highlight: '{highlight}'
+    dataSource: []
+  widgetDataTemplate:
+  - forPath: dataSource
+    expression: '${ .stats // [] }'
+  resourcesRefs:
+    items: []
+---
+{{- /* The foot line: one fixed sentence per combination of "every capability joins a predefined role" and "some need a step-up (ACR)". The page picks one; none is shown while the catalog could not be read or is empty. */}}
+{{- range $v := list "all-joined-none-step-up" "some-unjoined-none-step-up" "all-joined-some-step-up" "some-unjoined-some-step-up" }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: {{ $r }}-foot-{{ $v }}
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  widgetData:
+{{- if eq $v "all-joined-none-step-up" }}
+    text: "Every capability joins at least one predefined role · none needs a step-up (ACR)."
+{{- else if eq $v "some-unjoined-none-step-up" }}
+    text: "Some capabilities join no predefined role · none needs a step-up (ACR)."
+{{- else if eq $v "all-joined-some-step-up" }}
+    text: "Every capability joins at least one predefined role · some need a step-up (ACR)."
+{{- else }}
+    text: "Some capabilities join no predefined role · some need a step-up (ACR)."
+{{- end }}
+    textKey: app.capabilities.foot.{{ $v }}
+  resourcesRefs:
+    items: []
+---
+{{- end }}
+{{- /* The main row: the lists on the left two thirds, the breakdowns on the right third. At narrow widths, or with the Agentiko rail open, both take the full width. */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Row
+metadata:
+  name: {{ $r }}-main
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  widgetData:
+    allowedResources:
+    - flexes
+    alignment: top
+    items:
+    - resourceRefId: main-left
+      size: 16
+      xs: 24
+      lg: 16
+    - resourceRefId: main-side
+      size: 8
+      xs: 24
+      lg: 8
+  resourcesRefs:
+    items:
+    - {id: main-left, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: {{ $r }}-main-left, namespace: {{ $ns }}}
+    - {id: main-side, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: {{ $r }}-main-side, namespace: {{ $ns }}}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
 metadata:
-  name: page-{{ .Release.Name }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ $r }}-main-left
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  widgetData:
+    allowedResources:
+    - cards
+    vertical: true
+    gap: middle
+    items:
+    - resourceRefId: grants-card
+    - resourceRefId: roles-card
+    - resourceRefId: catalog-card
+  resourcesRefs:
+    items:
+    - {id: grants-card, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $r }}-grants-card, namespace: {{ $ns }}}
+    - {id: roles-card, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $r }}-roles-card, namespace: {{ $ns }}}
+    - {id: catalog-card, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $r }}-catalog-card, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: {{ $r }}-main-side
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  widgetData:
+    allowedResources:
+    - cards
+    vertical: true
+    gap: middle
+    items:
+    - resourceRefId: by-role-card
+  resourcesRefs:
+    items:
+    - {id: by-role-card, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $r }}-by-role-card, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: page-{{ $r }}
+  namespace: {{ $ns }}
   annotations:
     krateo.io/nav-path: {{ .Values.composer.page.navPath | quote }}
     krateo.io/nav-label: {{ .Values.composer.page.navLabel | quote }}
     krateo.io/nav-group: {{ .Values.composer.page.navGroup | quote }}
     krateo.io/nav-order: {{ .Values.composer.page.navOrder | quote }}
     krateo.io/nav-icon: {{ .Values.composer.page.navIcon | quote }}
+    krateo.io/filter-keys: "projects,kind,view"
 spec:
+  keyExtras: [projects, kind, view]
+  apiRef:
+    name: {{ $r }}-capability-overview
+    namespace: {{ $ns }}
   resourcesRefs:
     items:
-      - {id: page-header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: {{ .Release.Name }}-page-header, namespace: {{ .Release.Namespace }}}
-      - {id: catalog, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ .Release.Name }}-capability-catalog-table, namespace: {{ .Release.Namespace }}}
-      - {id: role-grant, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: {{ .Release.Name }}-role-grant, namespace: {{ .Release.Namespace }}}
-      - {id: custom-role-composer, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: {{ .Release.Name }}-custom-role-composer, namespace: {{ .Release.Namespace }}}
+      - {id: page-header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: {{ $r }}-page-header, namespace: {{ $ns }}}
+      - {id: tiles, apiVersion: widgets.templates.krateo.io/v1beta1, resource: listies, verb: GET, name: {{ $r }}-tiles, namespace: {{ $ns }}}
+      - {id: main, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rows, verb: GET, name: {{ $r }}-main, namespace: {{ $ns }}}
+{{- range $v := list "all-joined-none-step-up" "some-unjoined-none-step-up" "all-joined-some-step-up" "some-unjoined-some-step-up" }}
+      - {id: foot-{{ $v }}, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $r }}-foot-{{ $v }}, namespace: {{ $ns }}}
+{{- end }}
   widgetData:
-    allowedResources: [pageheaders, tables, forms]
+    allowedResources: [pageheaders, listies, rows, paragraphs]
     vertical: true
     gap: middle
     items:
       - resourceRefId: page-header
-      - resourceRefId: catalog
-      - resourceRefId: role-grant
-      - resourceRefId: custom-role-composer
+      - resourceRefId: tiles
+      - resourceRefId: main
+  widgetDataTemplate:
+    - forPath: items
+      expression: '${ [ { resourceRefId: "page-header" }, { resourceRefId: "tiles" }, { resourceRefId: "main" } ] + (if (.footId // "") != "" then [ { resourceRefId: .footId } ] else [] end) }'
 {{- end }}

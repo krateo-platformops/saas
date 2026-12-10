@@ -9,14 +9,22 @@ against the CRDs themselves rather than a hand-kept list: it pulls the public
 frontend-crds chart and checks each rendered widgets.templates.krateo.io object against
 its CRD's openAPIV3Schema (required fields, types, enums).
 
-  env FRONTEND_CRDS_VERSION  frontend-crds chart version (default: the one krateo-demo runs)
+  env FRONTEND_CRDS_VERSION  frontend-crds chart version (default: the floor in Chart.yaml, krateo.io/requires-frontend-crd)
 Requires: helm, python3 + PyYAML + jsonschema.
 """
 import os, shutil, subprocess, sys, tempfile
 import jsonschema, yaml
 
 CHART = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CRDS_VERSION = os.environ.get("FRONTEND_CRDS_VERSION", "1.8.16")
+def _floor():
+    """The chart's own requires-frontend-crd floor (Chart.yaml): the oldest CRDs the widgets must validate against."""
+    for line in open(os.path.join(CHART, "Chart.yaml")):
+        if line.strip().startswith("krateo.io/requires-frontend-crd:"):
+            return line.split('"')[1].lstrip("> =")
+    raise SystemExit("Chart.yaml has no krateo.io/requires-frontend-crd floor")
+
+
+CRDS_VERSION = os.environ.get("FRONTEND_CRDS_VERSION") or _floor()
 GROUP = "widgets.templates.krateo.io"
 fails = []
 

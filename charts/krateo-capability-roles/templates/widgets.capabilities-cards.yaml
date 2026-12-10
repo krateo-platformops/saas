@@ -1,0 +1,369 @@
+{{- if and .Values.composer.enabled .Values.composer.page.enabled }}
+{{- /*
+The cards of the Capabilities & roles page (see page.capabilities.yaml for the layout):
+Grants (chips, Summary / Full list, Revoke), Custom roles (read-only), Capabilities (the catalog
+table) and Capabilities by role (bars).
+
+REVOKE IS A ROW ACTION ON A STATIC REF. It names ONE ref whose name is a sentinel that is never a real
+object (select-a-grant); the row's own name replaces it through payloadToOverride metadata.name, which the
+action fabric writes into the /call URL (the access-requests page's decide action works the same way).
+The target rides in cells that have no column. A row action's confirmation cannot read the row, so its
+words are fixed.
+
+THE ENFORCEMENT IS NOT HERE. This page lists only the RoleBindings it made (label
+krateo.io/capability-grant=true), but that is display: Revoke is a plain RoleBinding delete, which the
+platform already grants its admin group (rbac.catalog-manage.yaml adds the read the list needs).
+*/}}
+{{- $r := .Release.Name }}
+{{- $ns := .Release.Namespace }}
+{{- $nav := .Values.composer.page.navPath }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: {{ $r }}-grants-card
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  apiRef:
+    name: {{ $r }}-capability-overview
+    namespace: {{ $ns }}
+  widgetData:
+    title: Grants
+    titleKey: app.capabilities.cards.grants
+    titleVariant: eyebrow
+    variant: outlined
+    extraRefId: grants-view
+    allowedResources:
+    - listies
+    - tables
+    - paragraphs
+    - segmenteds
+    items:
+    - resourceRefId: grants-chips
+    - resourceRefId: grants-table
+    - resourceRefId: grants-note
+  widgetDataTemplate:
+  - forPath: items
+    expression: '${ if .failed.grants then [ { resourceRefId: "grants-failed" } ] else [ { resourceRefId: "grants-chips" } ] + (if (.grantsMatched // 0) == 0 then [ { resourceRefId: (if ((.chips[0].count // 0) == 0) then "grants-empty" else "grants-filtered" end) } ] else [ { resourceRefId: "grants-table" } ] end) + [ { resourceRefId: "grants-note" } ] end }'
+  resourcesRefs:
+    items:
+    - {id: grants-view, apiVersion: widgets.templates.krateo.io/v1beta1, resource: segmenteds, verb: GET, name: {{ $r }}-grants-view, namespace: {{ $ns }}}
+    - {id: grants-chips, apiVersion: widgets.templates.krateo.io/v1beta1, resource: listies, verb: GET, name: {{ $r }}-grants-chips, namespace: {{ $ns }}}
+    - {id: grants-table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ $r }}-grants-table, namespace: {{ $ns }}}
+    - {id: grants-failed, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $r }}-grants-failed, namespace: {{ $ns }}}
+    - {id: grants-empty, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $r }}-grants-empty, namespace: {{ $ns }}}
+    - {id: grants-filtered, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $r }}-grants-filtered, namespace: {{ $ns }}}
+    - {id: grants-note, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $r }}-grants-note, namespace: {{ $ns }}}
+---
+{{- /* "Summary | Full list", top right of the Grants card: the five latest grants, or all of them. Summary is the default, so picking it removes ?view; every other param stays on the URL. */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Segmented
+metadata:
+  name: {{ $r }}-grants-view
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  widgetData:
+    queryParam: view
+    ariaLabel: Grants view
+    ariaLabelKey: app.capabilities.view.aria
+    defaultValue: summary
+    size: small
+    options:
+    - value: summary
+      label: Summary
+      labelKey: app.capabilities.view.summary
+    - value: table
+      label: Full list
+      labelKey: app.capabilities.view.full-list
+  resourcesRefs:
+    items: []
+---
+{{- /* The subject-kind chips, the card's filter: All, Users, Groups, Service accounts, each with its count over the grants this page made. Each route keeps ?view and ?projects (the RESTAction builds them). */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Listy
+metadata:
+  name: {{ $r }}-grants-chips
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  apiRef:
+    name: {{ $r }}-capability-overview
+    namespace: {{ $ns }}
+  widgetData:
+    itemTemplate:
+      rowVariant: chip
+      primaryText: '{label}'
+      navigateTo: '{route}'
+    dataSource: []
+  widgetDataTemplate:
+  - forPath: dataSource
+    expression: '${ .chips // [] }'
+  resourcesRefs:
+    items: []
+---
+{{- /* One row per RoleBinding this page made. The binding's own name and namespace ride in cells that have no column (bindingName, bindingNamespace): a row action fires with every cell of the row. */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: {{ $r }}-grants-table
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  apiRef:
+    name: {{ $r }}-capability-overview
+    namespace: {{ $ns }}
+  widgetData:
+    fitContent: true
+    allowedResources: []
+    bordered: false
+    size: small
+    rowActionsDisplay: buttons
+    rowActions:
+    - actionId: revoke
+      label: Revoke
+      labelKey: app.capabilities.revoke.label
+      danger: true
+    columns:
+    - valueKey: subject
+      title: Subject
+      titleKey: app.capabilities.grants-columns.subject
+    - valueKey: role
+      title: Role
+      titleKey: app.capabilities.grants-columns.role
+    - valueKey: namespace
+      title: Namespace
+      titleKey: app.capabilities.grants-columns.namespace
+    - valueKey: created
+      title: Granted
+      titleKey: app.capabilities.grants-columns.granted
+    dataSource: []
+    pagination:
+      defaultPageSize: 50
+    actions:
+      rest:
+      - id: revoke
+        type: rest
+        resourceRefId: revoke-grant
+        headers:
+        - 'Accept: application/json'
+        payloadToOverride:
+        - name: metadata.name
+          value: '${ .json.bindingName }'
+        - name: metadata.namespace
+          value: '${ .json.bindingNamespace }'
+        confirmation:
+          title: Revoke this grant?
+          titleKey: app.capabilities.revoke.confirm-title
+          message: This deletes the RoleBinding. The subject loses what the role gave in that namespace.
+          messageKey: app.capabilities.revoke.confirm-message
+          okLabel: Revoke
+          okLabelKey: app.capabilities.revoke.label
+        successMessage: Grant revoked
+        successMessageKey: app.capabilities.revoke.success
+        loading:
+          display: true
+  widgetDataTemplate:
+  - forPath: dataSource
+    expression: >
+      ${ def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: v };
+         [ (.grants // [])[] | [
+            cell("subject"; .subject),
+            cell("role"; .role),
+            cell("namespace"; .namespace),
+            (cell("created"; .created) + { format: "ago" }),
+            cell("bindingName"; .name),
+            cell("bindingNamespace"; .namespace)
+         ] ] }
+  resourcesRefs:
+    items:
+    - id: revoke-grant
+      apiVersion: rbac.authorization.k8s.io/v1
+      resource: rolebindings
+      name: select-a-grant
+      namespace: {{ $ns }}
+      verb: DELETE
+---
+{{- range $n := list "grants-failed" "grants-empty" "grants-filtered" "grants-note" "roles-failed" "roles-empty" "by-role-note" }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: {{ $r }}-{{ $n }}
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  widgetData:
+{{- if eq $n "grants-failed" }}
+    text: "The grants could not be read. Listing RoleBindings needs a grant an administrator makes on purpose."
+    textKey: app.capabilities.empty.grants-failed
+    type: warning
+{{- else if eq $n "grants-empty" }}
+    text: "No grants made here yet."
+    textKey: app.capabilities.empty.grants
+    type: secondary
+{{- else if eq $n "grants-filtered" }}
+    text: "No grants of this kind."
+    textKey: app.capabilities.empty.grants-filtered
+    type: secondary
+{{- else if eq $n "grants-note" }}
+    text: "Each grant is a RoleBinding this page made. Revoking deletes it."
+    textKey: app.capabilities.notes.grants
+    type: secondary
+{{- else if eq $n "roles-failed" }}
+    text: "The roles could not be read. Listing ClusterRoles needs the catalog read grant."
+    textKey: app.capabilities.empty.roles-failed
+    type: warning
+{{- else if eq $n "roles-empty" }}
+    text: "No custom roles yet."
+    textKey: app.capabilities.empty.roles
+    type: secondary
+{{- else }}
+    text: "Counted from the Aggregates to column below."
+    textKey: app.capabilities.notes.by-role
+    type: secondary
+{{- end }}
+  resourcesRefs:
+    items: []
+---
+{{- end }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: {{ $r }}-roles-card
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  apiRef:
+    name: {{ $r }}-capability-overview
+    namespace: {{ $ns }}
+  widgetData:
+    title: Custom roles
+    titleKey: app.capabilities.cards.custom-roles
+    titleVariant: eyebrow
+    variant: outlined
+    allowedResources:
+    - buttons
+    - tables
+    - paragraphs
+    items:
+    - resourceRefId: roles-table
+  widgetDataTemplate:
+  - forPath: items
+    expression: '${ if .failed.roles then [ { resourceRefId: "roles-failed" } ] elif ((.customRoles // []) | length) == 0 then [ { resourceRefId: "roles-empty" } ] else [ { resourceRefId: "roles-table" } ] end }'
+  resourcesRefs:
+    items:
+    - {id: roles-table, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ $r }}-roles-table, namespace: {{ $ns }}}
+    - {id: roles-failed, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $r }}-roles-failed, namespace: {{ $ns }}}
+    - {id: roles-empty, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $r }}-roles-empty, namespace: {{ $ns }}}
+---
+{{- /* One row per custom role (ClusterRole labelled krateo.io/custom-role=true). Read-only: creating and deleting custom roles needs permissions this chart does not grant. */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: {{ $r }}-roles-table
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  apiRef:
+    name: {{ $r }}-capability-overview
+    namespace: {{ $ns }}
+  widgetData:
+    fitContent: true
+    allowedResources: []
+    bordered: false
+    size: small
+    columns:
+    - valueKey: role
+      title: Role
+      titleKey: app.capabilities.roles-columns.role
+    - valueKey: capabilities
+      title: Capabilities
+      titleKey: app.capabilities.roles-columns.capabilities
+    - valueKey: grants
+      title: Grants
+      titleKey: app.capabilities.roles-columns.granted-to
+    dataSource: []
+  widgetDataTemplate:
+  - forPath: dataSource
+    expression: >
+      ${ def cell(k; v): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: v };
+         [ (.customRoles // [])[] | [
+            cell("role"; .role),
+            cell("capabilities"; .capabilities),
+            cell("grants"; .grants)
+         ] ] }
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: {{ $r }}-catalog-card
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  widgetData:
+    title: Capabilities
+    titleKey: app.capabilities.cards.capabilities
+    titleVariant: eyebrow
+    variant: outlined
+    extra: from service charts
+    extraKey: app.capabilities.cards.capabilities-extra
+    allowedResources:
+    - tables
+    items:
+    - resourceRefId: catalog
+  resourcesRefs:
+    items:
+    - {id: catalog, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ $r }}-capability-catalog-table, namespace: {{ $ns }}}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Card
+metadata:
+  name: {{ $r }}-by-role-card
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  widgetData:
+    title: Capabilities by role
+    titleKey: app.capabilities.cards.by-role
+    titleVariant: eyebrow
+    variant: outlined
+    allowedResources:
+    - listies
+    - paragraphs
+    items:
+    - resourceRefId: by-role
+    - resourceRefId: by-role-note
+  resourcesRefs:
+    items:
+    - {id: by-role, apiVersion: widgets.templates.krateo.io/v1beta1, resource: listies, verb: GET, name: {{ $r }}-by-role, namespace: {{ $ns }}}
+    - {id: by-role-note, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $r }}-by-role-note, namespace: {{ $ns }}}
+---
+{{- /* The predefined roles, most capabilities first, each a bar against the largest with its count. */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Listy
+metadata:
+  name: {{ $r }}-by-role
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [projects, kind, view]
+  apiRef:
+    name: {{ $r }}-capability-overview
+    namespace: {{ $ns }}
+  widgetData:
+    size: small
+    split: false
+    itemTemplate:
+      primaryText: '{name}'
+      ellipsis: true
+      bar:
+        percent: '{percent}'
+        label: '{count}'
+    dataSource: []
+  widgetDataTemplate:
+  - forPath: dataSource
+    expression: '${ .byRole // [] }'
+  resourcesRefs:
+    items: []
+{{- end }}

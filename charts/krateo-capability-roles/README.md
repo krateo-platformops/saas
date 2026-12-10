@@ -15,18 +15,32 @@ Mechanism chart for the capability catalog + role model. CRD-free, native RBAC o
    apiserver aggregates the rules automatically, no CMP-core change.
 3. **snowplow composer** (`composer.enabled`):
    - `RESTAction` capability catalog — lists labeled ClusterRoles with their metadata
-   - `Table` — catalog view (title / enforcement / required ACR / aggregation targets)
-   - `Form` custom-role composer — emits a ClusterRole whose `aggregationRule` selects the
-     chosen `krateo.io/capability-id` labels (compose from capabilities, never raw verbs)
+   - `Table` — catalog view (title / capability / required ACR / aggregation targets)
    - `Form` role grant — emits a `RoleBinding` binding a User/Group/ServiceAccount to a
-     predefined role, custom role, or single capability in a target namespace
-   - Admin page (`composer.page.enabled`, on by default): a `Flex` + `PageHeader` laying
-     out the catalog, the role-grant form and the custom-role composer, listed in the
-     sidebar at `/settings/capabilities` under **Administration** through the portal's
-     `krateo.io/nav-*` annotations. The sidebar is resolved as the signed-in user, so the
-     page shows only for identities that can read Flexes in the release namespace:
-     platform admins, never tenants. `tests/test_page.py` (CI) checks that every ref
-     resolves to a widget the chart renders.
+     predefined role, an existing custom role, or single capability in a target namespace
+   - Admin page (`composer.page.enabled`, on by default), built like the portal's Dashboard and
+     Compositions pages and listed in the sidebar at `/settings/capabilities` under
+     **Administration** through the portal's `krateo.io/nav-*` annotations:
+     - header actions: Ask Agentiko, **Grant a role**;
+     - four tiles (capabilities, predefined roles, custom roles, grants);
+     - a **Grants** card (the RoleBindings the grant form made, label
+       `krateo.io/capability-grant=true`) with subject-kind chips, a Summary / Full list
+       switch and **Revoke** on each row;
+     - a **Custom roles** card (ClusterRoles labelled `krateo.io/custom-role=true`), read-only;
+     - the **Capabilities** table and **Capabilities by role** bars, then a one-line summary at
+       the foot.
+
+     The grant form is a page of its own, route-only (it carries `krateo.io/nav-path` and
+     nothing else, so it gets no sidebar entry): `/settings/capabilities/grants/new`. Cancel and a
+     successful submit return to `/settings/capabilities`. The sidebar is resolved as the
+     signed-in user, so the page shows only for identities that can read Flexes in the
+     release namespace: platform admins, never tenants. `tests/test_page.py` (CI) checks that
+     every ref resolves to a widget the chart renders.
+
+     Every on-screen text carries a catalog key (`app.capabilities.*`, frontend
+     `ui/src/i18n/en.json` and `it.json`), pinned by `tests/test_keys.py`. The success toast
+     is built from the response (the role, the namespace) and stay English until the frontend
+     ships parameterised keys (TODO in the grant form).
 
 ## snowplow ref-resolution rules (verified)
 
@@ -48,14 +62,6 @@ The composer widgets follow rules verified in the snowplow and frontend codebase
    (`internal/handlers/call.go`, `validateRequest`). A namespaced resource without a
    namespace is still rejected.
 
-### Known limitation
-
-The custom-role composer emits a `ClusterRole` (cluster-scoped). Rule 3 covers it
-on the snowplow side. The portal must also leave `namespace` out instead of
-sending `namespace=undefined`, which frontend#528 fixes (frontend#529). Until a
-frontend with that fix is deployed, the custom-role composer submit fails with a
-404. The role-grant form (namespaced `RoleBinding`) works either way.
-
 ## Catalog admin grants (`catalog`)
 
 The catalog RESTAction and the role-grant form run as the signed-in user, so a platform
@@ -70,13 +76,51 @@ admin needs two grants the chart now renders by default, both bound to `catalog.
   Kubernetes' escalation check for anyone who does not hold every permission in the role.
   `escalate` is never granted, and `bind` is never granted on an arbitrary ClusterRole.
 
-Custom roles made by the custom-role composer are named `<aggregationRoles.namePrefix><name>`
-and are not known to the chart: list the ones admins may grant in `catalog.extraBindableRoles`.
+Custom roles (ClusterRoles labelled `krateo.io/custom-role=true`, created outside this chart) are not
+known to it: list the ones admins may grant in `catalog.extraBindableRoles`.
 
 The groups are cluster-scoped grants, so list platform administrators only, never a tenant
 group. `system:*`, `*` and empty names are refused at render time. `catalog.enabled=false`
 renders neither grant. `tests/test_catalog_admin.py` checks the rendered rules and refusals;
 step 12 of `tests/e2e-kind.sh` proves them on a live cluster with the grants off as the control.
+
+## Manage grants (`catalog.manage`)
+
+The Grants list and **Revoke** need more than the catalog grants above, which stay exactly as they are.
+With `catalog.manage.enabled` (off by default) the chart renders two ClusterRoles bound to
+`catalog.adminGroups` (same validation):
+
+| Object | Rules |
+|---|---|
+| `<release>-grants-read` | `get`, `list`, `watch` on `rolebindings`, cluster-wide |
+| `<release>-grants-revoke` | `delete` on `rolebindings`, cluster-wide |
+
+Never granted: `update`, `patch`, `deletecollection`, `escalate`, a wildcard, a new `bind`, or any
+ClusterRole write.
+
+**What RBAC cannot do.** Kubernetes RBAC scopes a verb by resource, namespace and exact `resourceNames`,
+never by label. `grants-read` shows an admin every RoleBinding (read-only, as `catalog-read` does for
+ClusterRoles) and `grants-revoke` can delete any RoleBinding. The page lists and revokes only the ones
+labelled `krateo.io/capability-grant=true`, but that is display, not enforcement. No admission policy
+narrows it: the platform already grants its admin group delete on RoleBindings, so a guard would add no
+security and only remove a capability.
+
+**Custom roles are not created here.** The apiserver refuses any ClusterRole create or update that sets
+`aggregationRule` unless the caller may `escalate` (and refuses explicit `rules` the caller does not
+already hold), and this chart never grants `escalate`. So the page shows existing custom roles read-only
+and offers no create or delete.
+
+**Granting a custom role.** `catalog-bind` names only the roles this chart renders plus
+`catalog.extraBindableRoles`. A custom role is not among them, so granting it works only for an admin who
+already holds every permission in it (Kubernetes' escalation check), or once its name is listed in
+`catalog.extraBindableRoles`.
+
+The chart does not itself grant `create` on RoleBindings (the role-grant form's write); the platform
+assembly does, as before.
+
+`tests/test_catalog_manage.py` checks the rendered rules, subjects and refusals. Step 13 of
+`tests/e2e-kind.sh` proves them against a live apiserver with controls: manage off (nothing allowed) and a
+tenants group (nothing allowed on any verb).
 
 ## Tenant reader (`tenantReader`)
 

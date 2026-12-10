@@ -1,0 +1,55 @@
+{{- /*
+Admin grants for the Grants list and Revoke on the Capabilities & roles page. They are SEPARATE from rbac.catalog-admin.yaml (catalog-read and catalog-bind, unchanged):
+that file is what lets the role-grant form list roles and bind them; this one is what lets the page
+list the grants it made and revoke them.
+
+Off by default (catalog.manage.enabled). Turning it on gives catalog.adminGroups two ClusterRoles:
+
+  <release>-grants-read    get, list, watch  rolebindings (cluster-wide)
+  <release>-grants-revoke  delete            rolebindings (cluster-wide)
+
+WHAT RBAC CAN AND CANNOT ENFORCE. It can enforce the verb, the resource and the scope (a ClusterRole
+bound cluster-wide here, because grants live in every namespace). It cannot enforce a label: grants-read
+exposes EVERY RoleBinding read-only (as catalog-read already does for ClusterRoles) and grants-revoke can
+delete ANY RoleBinding. The page lists and revokes only the labelled grants; the platform's admin group
+already holds delete on RoleBindings, so no guard narrows it. Never rendered here: update, patch,
+deletecollection, escalate, a wildcard, a new `bind`, or any ClusterRole write (the apiserver refuses an
+aggregationRule ClusterRole to a caller without escalate, so custom roles are not created from this page).
+
+The subjects are catalog.adminGroups, validated as in rbac.catalog-admin.yaml.
+*/}}
+{{- if .Values.catalog.manage.enabled }}
+{{- range .Values.catalog.adminGroups }}
+{{- if or (eq . "") (eq . "*") (hasPrefix "system:" .) }}
+{{- fail (printf "catalog.adminGroups: %q is not a platform administrator group; these grants are cluster-scoped" .) }}
+{{- end }}
+{{- end }}
+{{- $rules := dict
+  "grants-read" (list (dict "apiGroups" (list "rbac.authorization.k8s.io") "resources" (list "rolebindings") "verbs" (list "get" "list" "watch")))
+  "grants-revoke" (list (dict "apiGroups" (list "rbac.authorization.k8s.io") "resources" (list "rolebindings") "verbs" (list "delete")))
+}}
+{{- range $name := (keys $rules | sortAlpha) }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+rules:
+{{- toYaml (get $rules $name) | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $.Release.Name }}-{{ $name }}
+subjects:
+{{- range $.Values.catalog.adminGroups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end }}

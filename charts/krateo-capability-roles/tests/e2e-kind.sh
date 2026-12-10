@@ -13,7 +13,8 @@
 # uninstalling the chart, leaves the generated RoleBindings (same UIDs); a control with the
 # setting off shows the bindings go without it. Step 12 proves the catalog admin grants: a user
 # in group admins lists the capability ClusterRoles and binds them, with the grants off as the
-# control and cluster-admin staying unbindable.
+# control and cluster-admin staying unbindable. Step 13 proves the manage grants: a user in group admins
+# lists and revokes the grants the Capabilities page made, with manage off and a tenants group as controls.
 #
 # Step 4b onboards a tenant the way the platform does: a <user>-clientconfig Secret in
 # krateo-system, and the tenant onboarding GeneratingPolicy (policies/kyverno/tenant-onboarding.yaml)
@@ -331,6 +332,69 @@ expect "$(canI bind clusterroles/krateo-role-tenant-admin --as probe --as-group 
 helm uninstall cr --wait >/dev/null 2>&1
 k delete ns e2e-catalog --ignore-not-found --wait=false >/dev/null 2>&1
 k delete clusterrole e2e-admins-write-rolebindings --ignore-not-found >/dev/null 2>&1
+
+step "13. Manage grants: a user in group admins lists the grants the page made and revokes them"
+# catalog.manage.enabled renders two ClusterRoles for group admins (get/list/watch and delete on rolebindings,
+# cluster-wide). RBAC cannot scope by label, so the page lists by the label and Revoke is a plain delete; the
+# SubjectAccessReviews prove the verbs, the tenants group gets nothing, and manage off is the control. No ClusterRole
+# write is granted: the apiserver refuses an aggregationRule role to a caller without escalate.
+k delete ns e2e-manage --ignore-not-found --wait=true >/dev/null 2>&1
+k create ns e2e-manage >/dev/null
+k apply -f - >/dev/null <<'EOF2'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: e2e-admins-create-rolebindings}
+rules:
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [create, get]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: e2e-admins-create-rolebindings, namespace: e2e-manage}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: e2e-admins-create-rolebindings}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]
+EOF2
+asadmin() { k --as probe --as-group admins "$@"; }
+mkbinding() { # mkbinding <name> [labelled] : a RoleBinding to a bindable capability role, as a user in admins
+  asadmin create -f - 2>&1 <<EOF2
+{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"RoleBinding","metadata":{"name":"$1","namespace":"e2e-manage"$( [ "${2:-}" = "labelled" ] && echo ',"labels":{"krateo.io/capability-grant":"true"}')},"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"krateo-capability-e2e-services-read"},"subjects":[{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"someone"}]}
+EOF2
+}
+
+# Control: manage off. The admin can neither list nor delete RoleBindings.
+helm install cr "$CHART" -f "$S/values.catalog.yaml" --wait > "$S/manage-off.log" 2>&1 \
+  && pass "chart installed with catalog.manage.enabled off" || { fail "manage-off install"; cat "$S/manage-off.log"; }
+expect "$(k get clusterrole cr-grants-read cr-grants-revoke -o name 2>/dev/null | wc -l | tr -d ' ')" "0" "control: no manage ClusterRole rendered"
+expect "$(canI list rolebindings -A --as probe --as-group admins)" "no" "control: admins cannot list RoleBindings"
+expect "$(canI delete rolebindings -n e2e-manage --as probe --as-group admins)" "no" "control: admins cannot delete RoleBindings"
+
+# On.
+helm upgrade cr "$CHART" -f "$S/values.catalog.yaml" --set catalog.manage.enabled=true --wait > "$S/manage-on.log" 2>&1 \
+  && pass "chart upgraded with catalog.manage.enabled" || { fail "manage-on upgrade"; cat "$S/manage-on.log"; }
+expect "$(k get clusterrole cr-catalog-read cr-catalog-bind -o name 2>/dev/null | wc -l | tr -d ' ')" "2" "the catalog read and bind grants are still there"
+expect "$(k get clusterrole cr-custom-roles -o name 2>/dev/null)" "" "no ClusterRole write grant is rendered"
+admin() { canI "$@" --as probe --as-group admins; }
+waitFor 30 sh -c "kubectl auth can-i list rolebindings -A --as probe --as-group admins | grep -qx yes"
+expect "$(admin list rolebindings -A)" "yes" "admins list RoleBindings across namespaces"
+expect "$(admin delete rolebindings -n e2e-manage)" "yes" "admins delete RoleBindings"
+for v in update patch deletecollection; do expect "$(admin $v rolebindings -n e2e-manage)" "no" "admins cannot $v RoleBindings"; done
+for v in create delete update patch escalate; do expect "$(admin $v clusterroles)" "no" "admins cannot $v ClusterRoles"; done
+for what in "list rolebindings -A" "delete rolebindings -n e2e-manage" "create clusterroles" "delete clusterroles" "escalate clusterroles"; do
+  expect "$(canI $what --as probe --as-group tenants)" "no" "a tenant group cannot: $what"
+done
+expect "$(k get validatingadmissionpolicy -o name 2>/dev/null | grep -c cr-)" "0" "no admission policy is rendered"
+
+# Real requests.
+out=$(mkbinding e2e-grant labelled); echo "$out" | grep -q created && pass "admins create a labelled grant (bind on the capability role, no escalation)" || fail "labelled grant not created :: $out"
+mkbinding e2e-plain >/dev/null 2>&1
+out=$(asadmin -n e2e-manage get rolebindings -l krateo.io/capability-grant=true -o name 2>&1)
+expect "$(echo "$out" | grep -c e2e-grant)|$(echo "$out" | grep -c e2e-plain)" "1|0" "the label selector the page lists by returns the grant and not the unlabelled binding"
+out=$(asadmin -n e2e-manage delete rolebinding e2e-grant 2>&1); echo "$out" | grep -q deleted \
+  && pass "a labelled grant is deleted by admins (Revoke)" || fail "labelled grant not deleted :: $out"
+expect "$(asadmin -n e2e-manage get rolebinding e2e-grant -o name 2>/dev/null)" "" "...and it is gone"
+asadmin -n e2e-manage delete rolebinding e2e-plain >/dev/null 2>&1
+helm uninstall cr --wait >/dev/null 2>&1
+k delete ns e2e-manage --ignore-not-found --wait=false >/dev/null 2>&1
+k delete clusterrole e2e-admins-create-rolebindings --ignore-not-found >/dev/null 2>&1
 
 # Leave no cluster-scoped test object behind: the stray e2e-configmaps-read would keep
 # feeding configmaps into any later tenant reader on this cluster.

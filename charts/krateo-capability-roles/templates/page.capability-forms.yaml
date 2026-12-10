@@ -1,0 +1,76 @@
+{{- if and .Values.composer.enabled .Values.composer.page.enabled }}
+{{- /*
+The create page of the grant form: Grant a role (<navPath>/grants/new). It is a route-only page root: it carries krateo.io/nav-path and NOTHING ELSE
+(no nav-label, nav-group, nav-order or nav-icon), so it routes without earning a sidebar entry, the
+convention of /alerts/new and /settings/users/new. The page's header buttons link to them, and each
+form's Cancel and its successful submit return to <navPath>.
+
+They live in the page's own namespace, so the same platform admins who can read the page can read
+them: one audience, no second namespace to reach.
+*/}}
+{{- $r := .Release.Name }}
+{{- $ns := .Release.Namespace }}
+{{- $nav := .Values.composer.page.navPath }}
+{{- range $p := list (dict "slug" "grant" "path" "grants" "form" "role-grant" "prompt" "I am on the Grant a role page. Help me choose the role and the namespace for this grant, and tell me what the grant will let the subject do.") }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: PageHeader
+metadata:
+  name: {{ $r }}-{{ $p.slug }}-create-header
+  namespace: {{ $ns }}
+spec:
+  widgetData:
+    title: Grant a role
+    titleKey: app.capabilities.grant-page.title
+    subtitle: "Gives a user, group or service account a role, or a single capability, in one namespace. Creates a RoleBinding there."
+    subtitleKey: app.capabilities.grant-page.subtitle
+    allowedResources:
+    - buttons
+    items:
+    - resourceRefId: ask-agentiko
+  resourcesRefs:
+    items:
+    - {id: ask-agentiko, apiVersion: widgets.templates.krateo.io/v1beta1, resource: buttons, verb: GET, name: {{ $r }}-{{ $p.slug }}-create-ask-agentiko, namespace: {{ $ns }}}
+---
+{{- /* "Ask Agentiko →" on a create page: a literal navigate to this page with a fixed ?ask seed (there is no list to describe here). */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Button
+metadata:
+  name: {{ $r }}-{{ $p.slug }}-create-ask-agentiko
+  namespace: {{ $ns }}
+spec:
+  widgetData:
+    label: Ask Agentiko →
+    labelKey: app.capabilities.header.ask-agentiko
+    intent: agentiko
+    size: middle
+    clickActionId: ask
+    actions:
+      navigate:
+        - id: ask
+          type: navigate
+          path: {{ printf "%s/%s/new?ask=%s" $nav $p.path ($p.prompt | urlquery | replace "+" "%20") }}
+  resourcesRefs:
+    items: []
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: page-{{ $r }}-{{ $p.slug }}-create
+  namespace: {{ $ns }}
+  annotations:
+    krateo.io/nav-path: {{ printf "%s/%s/new" $nav $p.path | quote }}
+spec:
+  resourcesRefs:
+    items:
+      - {id: page-header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: {{ $r }}-{{ $p.slug }}-create-header, namespace: {{ $ns }}}
+      - {id: form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: {{ $r }}-{{ $p.form }}, namespace: {{ $ns }}}
+  widgetData:
+    allowedResources: [pageheaders, forms]
+    vertical: true
+    gap: middle
+    items:
+      - resourceRefId: page-header
+      - resourceRefId: form
+---
+{{- end }}
+{{- end }}

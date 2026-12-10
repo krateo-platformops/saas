@@ -98,6 +98,20 @@
           },
           "title": "extraBindableRoles",
           "type": "array"
+        },
+        "manage": {
+          "additionalProperties": false,
+          "description": "Grants for the Capabilities & roles page's Grants list and Revoke, separate from the catalog read and bind grants above (which are unchanged). Renders two ClusterRoles bound to adminGroups: get/list/watch and delete on rolebindings, cluster-wide. Never update, patch, deletecollection, escalate, a wildcard or a new bind. Kubernetes RBAC cannot scope a delete by label, so grants-revoke can delete any RoleBinding; the page lists and revokes only the ones labelled krateo.io/capability-grant=true, and the platform admin group already holds that delete.",
+          "properties": {
+            "enabled": {
+              "default": false,
+              "description": "Render the grants-read and grants-revoke ClusterRoles for catalog.adminGroups. Off by default.",
+              "title": "enabled",
+              "type": "boolean"
+            }
+          },
+          "title": "manage",
+          "type": "object"
         }
       },
       "title": "catalog",

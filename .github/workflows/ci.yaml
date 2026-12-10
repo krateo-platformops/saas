@@ -99,6 +99,15 @@ jobs:
       - name: krateo-capability-roles composer admin page (refs resolve, nav annotations)
         run: python charts/krateo-capability-roles/tests/test_page.py
 
+      - name: krateo-capability-roles page text is keyed and the keys are pinned
+        run: python charts/krateo-capability-roles/tests/test_keys.py
+
+      - name: krateo-capability-roles page read (the RESTAction filter over recorded apiserver answers)
+        run: python charts/krateo-capability-roles/tests/test_overview_filter.py
+
+      - name: krateo-capability-roles manage grants (exact rules, subjects, refusals)
+        run: python charts/krateo-capability-roles/tests/test_catalog_manage.py
+
       - name: krateo-capability-roles tenant reader (kyverno test over the rendered policies)
         run: charts/krateo-capability-roles/tests/test_tenant_reader.sh
 
