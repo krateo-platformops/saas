@@ -3,7 +3,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Table
 metadata:
   name: {{ .Release.Name }}-capability-catalog-table
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
 spec:
   keyExtras: [projects, kind, view]
   widgetData:
@@ -41,5 +41,5 @@ spec:
         }
   apiRef:
     name: {{ .Release.Name }}-capability-catalog
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Values.portal.namespace }}
 {{- end }}

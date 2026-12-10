@@ -7,14 +7,14 @@ the sidebar under the Administration group.
 
 The portal's sidebar-nav RESTAction lists every Flex carrying krateo.io/nav-path and runs as the
 signed-in user, so this page is visible only to identities that can read Flexes in
-{{ .Release.Namespace }}: platform admins, never tenants. No extra gating is needed.
+{{ .Values.portal.namespace }}: platform admins, never tenants. No extra gating is needed.
 
 Every widget on the page receives the page's URL params (krateo.io/filter-keys below), so every one
 declares them in keyExtras: snowplow declines to cache a widget that receives an extra it does not
 declare. The two forms live on pages of their own (page.capability-forms.yaml).
 */}}
 {{- $r := .Release.Name }}
-{{- $ns := .Release.Namespace }}
+{{- $ns := .Values.portal.namespace }}
 {{- $nav := .Values.composer.page.navPath }}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: PageHeader

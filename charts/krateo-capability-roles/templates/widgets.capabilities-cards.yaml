@@ -15,7 +15,7 @@ krateo.io/capability-grant=true), but that is display: Revoke is a plain RoleBin
 platform already grants its admin group (rbac.catalog-manage.yaml adds the read the list needs).
 */}}
 {{- $r := .Release.Name }}
-{{- $ns := .Release.Namespace }}
+{{- $ns := .Values.portal.namespace }}
 {{- $nav := .Values.composer.page.navPath }}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Card
