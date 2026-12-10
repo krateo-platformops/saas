@@ -1,0 +1,83 @@
+{{- /*
+Admin grants for the capability catalog page and its role-grant form.
+
+snowplow runs the catalog RESTAction and the role-grant form AS THE SIGNED-IN USER, so
+that user needs two things the platform admin group does not otherwise hold:
+
+  - read   : get/list/watch clusterroles. RBAC cannot filter by label, so this is every
+             ClusterRole, read-only. Accepted for platform administrators, never bound to
+             tenants. Without it the catalog table and the Role dropdown are empty.
+  - bind   : creating a RoleBinding to a ClusterRole passes Kubernetes' escalation check
+             only for a user who holds every permission in that role or holds `bind` on it.
+             `bind` is granted on EXACTLY the ClusterRoles this chart renders (resourceNames,
+             computed from the same values that create them), plus catalog.extraBindableRoles.
+             Never `escalate`, never `bind` on an arbitrary ClusterRole (that would let an
+             admin bind cluster-admin).
+
+The same groups are bound to both. Tenants are never listed: the groups are validated.
+*/}}
+{{- if .Values.catalog.enabled }}
+{{- range .Values.catalog.adminGroups }}
+{{- if or (eq . "") (eq . "*") (hasPrefix "system:" .) }}
+{{- fail (printf "catalog.adminGroups: %q is not a platform administrator group; these grants are cluster-scoped" .) }}
+{{- end }}
+{{- end }}
+{{- $bindable := list }}
+{{- range .Values.capabilities }}
+{{- $bindable = append $bindable (printf "%s%s" $.Values.capabilityRoles.namePrefix .id) }}
+{{- end }}
+{{- if .Values.aggregationRoles.enabled }}
+{{- range .Values.aggregationRoles.roles }}
+{{- $bindable = append $bindable (printf "%s%s" $.Values.aggregationRoles.namePrefix .name) }}
+{{- end }}
+{{- end }}
+{{- range .Values.catalog.extraBindableRoles }}
+{{- if or (eq . "") (contains "*" .) (eq . "cluster-admin") (hasPrefix "system:" .) }}
+{{- fail (printf "catalog.extraBindableRoles: %q is refused (no wildcard, cluster-admin or system: role)" .) }}
+{{- end }}
+{{- $bindable = append $bindable . }}
+{{- end }}
+{{- $bindable = $bindable | uniq | sortAlpha }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-catalog-read
+rules:
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    verbs: ["get", "list", "watch"]
+{{- if $bindable }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-catalog-bind
+rules:
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    verbs: ["bind"]
+    resourceNames:
+{{- range $bindable }}
+      - {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- range $r := (list "catalog-read" (ternary "catalog-bind" "" (not (empty $bindable)))) }}
+{{- if $r }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $.Release.Name }}-{{ $r }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $.Release.Name }}-{{ $r }}
+subjects:
+{{- range $.Values.catalog.adminGroups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}

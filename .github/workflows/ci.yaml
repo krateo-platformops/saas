@@ -111,6 +111,9 @@ jobs:
       - name: krateo-secret-stores render checks (defaults render nothing, schema refusals with controls)
         run: python charts/krateo-secret-stores/tests/test_render.py
 
+      - name: krateo-capability-roles catalog admin grants (exact rules and resourceNames, admins only, refusals)
+        run: python charts/krateo-capability-roles/tests/test_catalog_admin.py
+
       - name: krateo-capability-roles aggregated roles carry no rules (the aggregation controller owns them)
         run: python charts/krateo-capability-roles/tests/test_aggregated_roles.py
 

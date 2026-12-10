@@ -120,6 +120,34 @@ composer:
     navIcon: fa-user-shield
 
 # @schema
+# description: Admin grants for the capability catalog page and the role-grant form, which run as the signed-in user. Renders a read ClusterRole (get/list/watch on ALL clusterroles, since RBAC cannot filter by label) and a bind ClusterRole (bind on exactly the ClusterRoles this chart renders, by resourceNames, plus extraBindableRoles), each bound to adminGroups. Never grants escalate. Cluster-scoped, so list platform administrators only, never a tenant group.
+# type: object
+# @schema
+catalog:
+  # @schema
+  # description: Render the read and bind grants
+  # type: boolean
+  # default: true
+  # @schema
+  enabled: true
+  # @schema
+  # description: Groups granted the read and bind ClusterRoles. system:* groups, "*" and empty names are refused at render time.
+  # type: array
+  # items:
+  #   type: string
+  # minItems: 1
+  # @schema
+  adminGroups:
+    - admins
+  # @schema
+  # description: Extra ClusterRole names admins may bind, for roles this chart does not render (for example custom roles created by the custom-role composer, named <aggregationRoles.namePrefix><name>). Exact names only: wildcards, cluster-admin and system:* names are refused.
+  # type: array
+  # items:
+  #   type: string
+  # @schema
+  extraBindableRoles: []
+
+# @schema
 # description: Tenant read access to the resources a tenant's compositions manage. Renders the aggregating ClusterRole <aggregationRoles.namePrefix><roleName>, a Kyverno GeneratingPolicy that binds it with a namespaced RoleBinding in every tenant namespace, and a Kyverno ValidatingPolicy that keeps it read-only and Secret-free (policies.kyverno.io/v1). Requires Kyverno 3.9.2 (v1.19) installed with policies/kyverno/kyverno-values.yaml (the controller permissions these policies need).
 # type: object
 # @schema

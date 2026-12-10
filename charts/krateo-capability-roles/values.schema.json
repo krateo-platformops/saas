@@ -68,6 +68,41 @@
       "title": "capabilityRoles",
       "type": "object"
     },
+    "catalog": {
+      "additionalProperties": false,
+      "description": "Admin grants for the capability catalog page and the role-grant form, which run as the signed-in user. Renders a read ClusterRole (get/list/watch on ALL clusterroles, since RBAC cannot filter by label) and a bind ClusterRole (bind on exactly the ClusterRoles this chart renders, by resourceNames, plus extraBindableRoles), each bound to adminGroups. Never grants escalate. Cluster-scoped, so list platform administrators only, never a tenant group.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "Render the read and bind grants",
+          "title": "enabled",
+          "type": "boolean"
+        },
+        "adminGroups": {
+          "default": [
+            "admins"
+          ],
+          "description": "Groups granted the read and bind ClusterRoles. system:* groups, \"*\" and empty names are refused at render time.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "adminGroups",
+          "type": "array"
+        },
+        "extraBindableRoles": {
+          "default": [],
+          "description": "Extra ClusterRole names admins may bind, for roles this chart does not render (for example custom roles created by the custom-role composer, named <aggregationRoles.namePrefix><name>). Exact names only: wildcards, cluster-admin and system:* names are refused.",
+          "items": {
+            "type": "string"
+          },
+          "title": "extraBindableRoles",
+          "type": "array"
+        }
+      },
+      "title": "catalog",
+      "type": "object"
+    },
     "aggregationRoles": {
       "additionalProperties": false,
       "description": "Predefined aggregating ClusterRoles (aggregationRule mechanism). Role names/titles are overridable reference examples.",

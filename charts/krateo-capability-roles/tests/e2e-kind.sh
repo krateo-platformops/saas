@@ -11,7 +11,9 @@
 # real RBAC. Run it after any change to the tenant policies, and before any Kyverno upgrade.
 # Steps 9-11 prove orphanDownstreamOnPolicyDelete: deleting the GeneratingPolicies, or
 # uninstalling the chart, leaves the generated RoleBindings (same UIDs); a control with the
-# setting off shows the bindings go without it.
+# setting off shows the bindings go without it. Step 12 proves the catalog admin grants: a user
+# in group admins lists the capability ClusterRoles and binds them, with the grants off as the
+# control and cluster-admin staying unbindable.
 #
 # Step 4b onboards a tenant the way the platform does: a <user>-clientconfig Secret in
 # krateo-system, and the tenant onboarding GeneratingPolicy (policies/kyverno/tenant-onboarding.yaml)
@@ -257,6 +259,78 @@ else
 fi
 expect "$(uid tenant-acme krateo-tenant-admin)" "$A2" "control: admin binding (orphan on) survives, same UID"
 helm uninstall cr --wait >/dev/null 2>&1
+
+step "12. Catalog admin grants: a user in group admins lists the capability roles and binds them"
+# The catalog RESTAction and the role-grant form run as the signed-in user. The fixture gives
+# group admins only what the platform's portal grants give them (write RoleBindings in a
+# namespace), so the escalation check is the only thing between them and the role.
+cat > "$S/values.catalog.yaml" <<'EOF2'
+composer:
+  enabled: false
+tenantReader:
+  enabled: false
+tenantAdmin:
+  enabled: false
+capabilities:
+  - id: e2e-services-read
+    title: Read services
+    aggregateTo: [tenant-admin]
+    rules:
+      - apiGroups: [""]
+        resources: [services]
+        verbs: [get, list, watch]
+EOF2
+k create ns e2e-catalog >/dev/null
+k apply -f - >/dev/null <<'EOF2'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: e2e-admins-write-rolebindings}
+rules:
+  - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [create, get, list, delete]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: e2e-admins-write-rolebindings, namespace: e2e-catalog}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: e2e-admins-write-rolebindings}
+subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]
+EOF2
+asadmin() { k --as probe --as-group admins "$@"; }
+bindrole() { # bindrole <clusterrole> : the role-grant form's write, as a user in admins
+  asadmin -n e2e-catalog create rolebinding "e2e-$1" --clusterrole "$1" --user someone 2>&1; }
+caplist() { asadmin get clusterroles -l krateo.io/capability=true -o name 2>&1; }
+
+# Control: grants off. The user can neither list the roles nor bind them.
+helm install cr "$CHART" -f "$S/values.catalog.yaml" --set catalog.enabled=false --wait > "$S/catalog-off.log" 2>&1 \
+  && pass "chart installed with catalog.enabled=false" || { fail "catalog-off install"; cat "$S/catalog-off.log"; }
+expect "$(k get clusterrole cr-catalog-read cr-catalog-bind -o name 2>/dev/null | wc -l | tr -d ' ')" "0" "control: no catalog grant rendered"
+out=$(caplist); echo "$out" | grep -q "forbidden" && pass "control: group admins cannot list clusterroles ($(echo "$out" | head -c 90))" \
+  || fail "control: list was not forbidden :: $out"
+out=$(bindrole krateo-role-tenant-admin); echo "$out" | grep -q "escalation\|attempting to grant RBAC permissions not currently held" \
+  && pass "control: binding krateo-role-tenant-admin fails the escalation check" || fail "control: bind was not refused for escalation :: $out"
+
+# Grants on.
+helm upgrade cr "$CHART" -f "$S/values.catalog.yaml" --wait > "$S/catalog-on.log" 2>&1 \
+  && pass "chart upgraded with the catalog grants" || { fail "catalog-on upgrade"; cat "$S/catalog-on.log"; }
+waitFor 30 sh -c "kubectl --as probe --as-group admins get clusterroles -l krateo.io/capability=true -o name | grep -q e2e-services-read"
+out=$(caplist)
+expect "$out" "clusterrole.rbac.authorization.k8s.io/krateo-capability-e2e-services-read" "group admins lists the capability ClusterRoles by label"
+expect "$(asadmin get clusterroles -l krateo.io/aggregated-role=true -o name 2>/dev/null | wc -l | tr -d ' ')" "5" "...and the five aggregating roles"
+waitFor 30 sh -c "kubectl --as probe --as-group admins -n e2e-catalog create rolebinding e2e-probe --clusterrole krateo-role-tenant-admin --user someone"
+expect "$(asadmin -n e2e-catalog get rolebinding e2e-probe -o name 2>/dev/null)" "rolebinding.rbac.authorization.k8s.io/e2e-probe" \
+  "group admins creates a RoleBinding to krateo-role-tenant-admin (bind, no escalation)"
+asadmin -n e2e-catalog delete rolebinding e2e-probe >/dev/null 2>&1
+out=$(bindrole krateo-capability-e2e-services-read); expect "$(echo "$out" | grep -c 'created')" "1" "group admins binds a single capability ClusterRole"
+out=$(bindrole cluster-admin)
+echo "$out" | grep -q "forbidden" && pass "binding cluster-admin stays forbidden with the grants on" \
+  || fail "cluster-admin bind was NOT refused :: $out"
+expect "$(asadmin -n e2e-catalog get rolebinding e2e-cluster-admin -o name 2>/dev/null)" "" "...no RoleBinding to cluster-admin exists"
+expect "$(canI escalate clusterroles --as probe --as-group admins)" "no" "group admins holds no escalate"
+expect "$(canI create clusterroles --as probe --as-group admins)" "no" "group admins cannot create or edit ClusterRoles"
+expect "$(canI list clusterroles --as probe --as-group tenants)" "no" "a tenant group gets no read"
+expect "$(canI bind clusterroles/krateo-role-tenant-admin --as probe --as-group tenants)" "no" "a tenant group gets no bind"
+helm uninstall cr --wait >/dev/null 2>&1
+k delete ns e2e-catalog --ignore-not-found --wait=false >/dev/null 2>&1
+k delete clusterrole e2e-admins-write-rolebindings --ignore-not-found >/dev/null 2>&1
 
 # Leave no cluster-scoped test object behind: the stray e2e-configmaps-read would keep
 # feeding configmaps into any later tenant reader on this cluster.

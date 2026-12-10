@@ -56,6 +56,28 @@ sending `namespace=undefined`, which frontend#528 fixes (frontend#529). Until a
 frontend with that fix is deployed, the custom-role composer submit fails with a
 404. The role-grant form (namespaced `RoleBinding`) works either way.
 
+## Catalog admin grants (`catalog`)
+
+The catalog RESTAction and the role-grant form run as the signed-in user, so a platform
+admin needs two grants the chart now renders by default, both bound to `catalog.adminGroups`
+(default `admins`):
+
+- **read**: `get, list, watch` on `clusterroles`. RBAC cannot filter by label, so this is every
+  ClusterRole, read-only. Without it the catalog table and the Role dropdown are empty.
+- **bind**: `bind` on exactly the ClusterRoles this chart renders (`resourceNames`, computed
+  from `capabilities`, `capabilityRoles.namePrefix` and `aggregationRoles`), plus
+  `catalog.extraBindableRoles`. Creating a RoleBinding to a ClusterRole otherwise fails
+  Kubernetes' escalation check for anyone who does not hold every permission in the role.
+  `escalate` is never granted, and `bind` is never granted on an arbitrary ClusterRole.
+
+Custom roles made by the custom-role composer are named `<aggregationRoles.namePrefix><name>`
+and are not known to the chart: list the ones admins may grant in `catalog.extraBindableRoles`.
+
+The groups are cluster-scoped grants, so list platform administrators only, never a tenant
+group. `system:*`, `*` and empty names are refused at render time. `catalog.enabled=false`
+renders neither grant. `tests/test_catalog_admin.py` checks the rendered rules and refusals;
+step 12 of `tests/e2e-kind.sh` proves them on a live cluster with the grants off as the control.
+
 ## Tenant reader (`tenantReader`)
 
 Tenants need to read the resources their compositions manage. The portal's
