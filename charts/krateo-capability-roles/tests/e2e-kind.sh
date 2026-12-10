@@ -496,7 +496,7 @@ out=$(crrequest e2e-lead '["e2e-services-read"]' "Services lead" | asadmin creat
   && pass "admins create a request ConfigMap" || fail "request not created :: $out"
 R1=""; waitFor 40 sh -c "kubectl -n $CRNS get cm e2e-lead -o name" ; R1=$(roleof e2e-lead)
 waitFor 40 k get clusterrole "$R1" && pass "Kyverno generated $R1" || fail "no role generated for the request"
-expect "$(k get clusterrole "$R1" -o jsonpath='{.metadata.labels.krateo\.io/custom-role}|{.metadata.labels.krateo\.io/aggregated-role}|{.metadata.annotations.krateo\.io/title}' 2>/dev/null)" "true|true|Services lead" "the role is labelled custom-role and aggregated-role, and carries the title"
+expect "$(k get clusterrole "$R1" -o jsonpath='{.metadata.labels.krateo\.io/custom-role}|{.metadata.labels.krateo\.io/aggregated-role}|{.metadata.annotations.krateo\.io/title}|{.metadata.annotations.krateo\.io/custom-role-request}' 2>/dev/null)" "true|true|Services lead|e2e-lead" "the role is labelled custom-role and aggregated-role, and carries the title and the name of its request (the page deletes by it)"
 waitFor 20 sh -c "kubectl get clusterrole $R1 -o json | jq -e '.rules|length > 0'"
 expect "$(k get clusterrole "$R1" -o json | jq -c '[.rules[].resources[]]')" '["services"]' "the role aggregates live from the capability ClusterRole"
 rv1=$(k get clusterrole "$R1" -o jsonpath='{.metadata.resourceVersion}'); sleep 6; rv2=$(k get clusterrole "$R1" -o jsonpath='{.metadata.resourceVersion}')
@@ -634,7 +634,7 @@ for n in krateo-role-tenant-admin krateo-role-tenant-reader krateo-custom-role-e
 done
 expect "$(k get clusterrole krateo-custom-role-e2e-orphan-deadbeef -o name 2>/dev/null)" "" "a labelled krateo-custom-role-* with no request IS deleted by the GC (the cycle ran)"
 k delete clusterrole krateo-custom-role-e2e-x-abc krateo-role-e2e-labelled-orphan --ignore-not-found >/dev/null 2>&1
-k -n $CRNS delete cm e2e-lead >/dev/null
+out=$(asadmin -n $CRNS delete configmap e2e-lead 2>&1); echo "$out" | grep -q deleted && pass "group admins delete a request ConfigMap (the page's Delete)" || fail "admins cannot delete the request :: $out"
 waitFor 120 sh -c "! kubectl get clusterrole $R1" && pass "deleting the request deletes its role (within one GC period)" || fail "role $R1 still there"
 expect "$(k -n e2e-custom get rolebinding e2e-use -o jsonpath='{.roleRef.name}')" "$R1" "the RoleBinding is left, pointing at the deleted role"
 expect "$(canI list services -n e2e-custom --as alice | cut -d' ' -f1)" "no" "...and is inert"

@@ -173,17 +173,50 @@ has no `.rules`) every time the aggregation controller fills `.rules`, and the t
 help (the revert is a full update), and no supported option excludes `.rules`. So nothing in Kyverno deletes a
 role when its request goes; the `DeletingPolicy` does, within one period.
 
-**What this chart does not grant.** The Kyverno controllers' own grants come from the installer's Kyverno
-values, not from here:
+**What this chart does not grant.** The Kyverno controllers' own grants come from the installer's Kyverno values,
+not from here. They are the controllers' aggregated ClusterRoles, extended through the upstream chart's
+`rbac.clusterRole.extraResources`. For the installer (the `componentValues.kyverno.kyverno` node is open, so no
+schema change is needed there):
 
-| ServiceAccount | Needs on `clusterroles` |
-|---|---|
-| `kyverno-background-controller` | `get`, `list`, `watch`, `create`, `update`, `delete`, `escalate` |
-| `kyverno-cleanup-controller` | `get`, `list`, `watch`, `delete` (it already lists ConfigMaps cluster-wide in the 3.9.2 chart) |
+```yaml
+componentValues:
+  kyverno:
+    kyverno:
+      backgroundController:
+        rbac:
+          clusterRole:
+            extraResources:
+              - apiGroups: [rbac.authorization.k8s.io]
+                resources: [clusterroles]
+                verbs: [get, list, watch, create, update, delete, escalate]
+      cleanupController:
+        rbac:
+          clusterRole:
+            extraResources:
+              - apiGroups: [rbac.authorization.k8s.io]
+                resources: [clusterroles]
+                verbs: [get, list, watch, delete]
+```
+
+**Helm replaces a list, it does not merge it.** `backgroundController.rbac.clusterRole.extraResources` already
+carries entries in `policies/kyverno/kyverno-values.yaml` (the tenant reader's namespaces, rolebindings and `bind`).
+If the installer's value for that list is set, the new entry must be ADDED to that list, not written beside it, or
+the tenant reader loses its grants. `cleanupController` has no `extraResources` today, and the 3.9.2 chart's
+cleanup role already lists ConfigMaps cluster-wide (checked), so it needs only the one entry. Kyverno rejects a
+policy whose controller grant is missing at creation, so these must be in place before this chart's policies.
 
 Never `bind`, `patch`, a wildcard. The admission policy narrows both to the prefix and the label. It applies to
 every ClusterRole write by those two ServiceAccounts, so no other Kyverno policy may generate or delete a
 ClusterRole while it is on (none does today).
+
+**On the page.** With `customRoles.enabled` (and the composer page), Capabilities & roles shows a **Create custom
+role** button (the page header and the Custom roles card) that opens `<navPath>/roles/new`. Its form picks a
+name, capabilities from the catalog and an optional title, and writes the request ConfigMap above (one
+namespace, labelled, `data.capabilities` and `data.title` only). The Custom roles card lists the roles named
+`<namePrefix>*` with the label, and offers **Delete** on a role with no grants made here: it deletes the request
+ConfigMap, and the confirmation says Kyverno removes the role within about a minute (`customRoles.gcSchedule`).
+With it off, the card is read-only and neither button is rendered. Both write paths are plain namespaced
+ConfigMap calls, covered by the Role above and nothing else.
 
 **The premise.** This is safe only while group admins cannot create Kyverno policies: a GeneratingPolicy of their
 own would run with the same grant. `tests/test_custom_roles.py` asserts that no role bound to
@@ -192,7 +225,7 @@ write, and step 14 of `tests/e2e-kind.sh` asserts it with SubjectAccessReviews a
 `GeneratingPolicy`, `MutatingPolicy`, `ValidatingPolicy`, `DeletingPolicy`, `ClusterPolicy` and `Policy`. If a
 platform grants admins policy creation, leave `customRoles.enabled` off.
 
-**Granting a custom role.** Open: `catalog-bind` names exact roles, and a custom role's name carries a uid, so
+**Granting a custom role.** Open (the page's Grant a role form cannot grant a generated role yet): `catalog-bind` names exact roles, and a custom role's name carries a uid, so
 an admin cannot bind it (Kubernetes' escalation check refuses a RoleBinding to a role the caller does not
 hold; asserted in step 14) until its exact name is listed in `catalog.extraBindableRoles`.
 

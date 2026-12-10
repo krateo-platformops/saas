@@ -97,7 +97,9 @@ jobs:
         run: python charts/krateo-capability-roles/tests/test_widget_crds.py
 
       - name: krateo-capability-roles composer admin page (refs resolve, nav annotations)
-        run: python charts/krateo-capability-roles/tests/test_page.py
+        run: |
+          python charts/krateo-capability-roles/tests/test_page.py
+          CUSTOM_ROLES=1 python charts/krateo-capability-roles/tests/test_page.py
 
       - name: krateo-capability-roles page text is keyed and the keys are pinned
         run: python charts/krateo-capability-roles/tests/test_keys.py

@@ -1,0 +1,103 @@
+{{- if and .Values.composer.enabled .Values.customRoles.enabled }}
+{{- /*
+Custom-role composer: admins pick catalog capabilities, never raw verbs x resources. The form does NOT write a
+ClusterRole (the apiserver refuses an aggregationRule role without `escalate`); it writes a REQUEST ConfigMap
+in customRoles.namespace, and Kyverno generates the role (see custom-roles.yaml). Its submit is a plain
+namespaced ConfigMap POST, which catalog.adminGroups may do in that one namespace.
+
+The ConfigMap's data are exactly the two keys the request ValidatingPolicy allows: capabilities (a JSON
+list of ids) and title. The role is named <customRoles.namePrefix><name>-<uid8> by Kyverno, so the person sees
+the role in the Custom roles card within a few seconds.
+*/}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: {{ .Release.Name }}-custom-role-composer
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  widgetData:
+    layout: vertical
+    schema:
+      type: object
+      required:
+        - name
+        - capabilities
+      properties:
+        name:
+          type: string
+          title: Name
+          titleKey: app.capabilities.role-fields.name-title
+          description: Lower-case letters, digits and dashes, at most 40 characters. The role is created with an id added to this name.
+          descriptionKey: app.capabilities.role-fields.name-description
+          pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+          maxLength: 40
+        capabilities:
+          type: array
+          title: Capabilities
+          titleKey: app.capabilities.role-fields.capabilities-title
+          description: Pick from the capabilities installed on this Platform. The role can do what they allow, together.
+          descriptionKey: app.capabilities.role-fields.capabilities-description
+          items:
+            type: string
+            enum: []
+        title:
+          type: string
+          title: Title
+          titleKey: app.capabilities.role-fields.title-title
+          description: Optional. A readable name shown in lists, at most 80 characters. Defaults to the name.
+          descriptionKey: app.capabilities.role-fields.title-description
+          maxLength: 80
+    buttonConfig:
+      primary:
+        label: Create role
+        labelKey: app.capabilities.role-form.submit
+      secondary:
+        label: Cancel
+        labelKey: app.capabilities.role-form.cancel
+        navigateTo: {{ .Values.composer.page.navPath | quote }}
+    submitActionId: create-custom-role
+    actions:
+      rest:
+        - id: create-custom-role
+          resourceRefId: request-to-post
+          type: rest
+          payload:
+            apiVersion: v1
+            kind: ConfigMap
+          # TODO(i18n): built from the request's name; see form.role-grant.yaml.
+          successMessage: '${ "Custom role " + .response.metadata.name + " requested" }'
+          onSuccessNavigateTo: {{ .Values.composer.page.navPath | quote }}
+          payloadToOverride:
+          - name: metadata
+            value: >
+              ${
+                {
+                  name: .json.name,
+                  namespace: {{ .Values.customRoles.namespace | quote }},
+                  labels: { "krateo.io/custom-role-request": "true" }
+                }
+              }
+          - name: data
+            value: >
+              ${
+                { capabilities: (.json.capabilities | tojson) }
+                + (if ((.json.title // "") | length) > 0 then { title: .json.title } else {} end)
+              }
+          headers:
+          - "Content-Type: application/json"
+  widgetDataTemplate:
+    - forPath: schema.properties.capabilities.items.enum
+      expression: ${ [ (.capabilities // [])[] | .id ] }
+  resourcesRefs:
+    items:
+      - id: request-to-post
+        apiVersion: v1
+        namespace: {{ .Values.customRoles.namespace }}
+        resource: configmaps
+        verb: POST
+  apiRef:
+    name: {{ .Release.Name }}-capability-catalog
+    namespace: {{ .Release.Namespace }}
+{{- end }}

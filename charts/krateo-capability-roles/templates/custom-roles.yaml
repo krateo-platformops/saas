@@ -9,7 +9,8 @@ controller, which holds the extra grant, generates the role.
   request    ConfigMap <customRoles.namespace>/<name>, label krateo.io/custom-role-request=true,
              data.capabilities = a JSON list of capability ids, optional data.title
   role       ClusterRole <namePrefix><name>-<uid8>, labels krateo.io/custom-role=true and
-             krateo.io/aggregated-role=true, an aggregationRule with one selector per id on the
+             krateo.io/aggregated-role=true, the annotation krateo.io/custom-role-request=<name> (the page deletes by it),
+             an aggregationRule with one selector per id on the
              krateo.io/capability-id label. Live aggregation is kept: a capability added later extends it.
              uid8 is the first 8 characters of the request's uid: an edit keeps the role, a deleted and
              re-created request of the same name is a NEW role, so the old role's RoleBindings stay inert.
@@ -147,7 +148,7 @@ spec:
           "metadata": dyn({
             "name": dyn({{ $prefix | quote }} + string(object.metadata.name) + "-" + string(object.metadata.uid).substring(0, 8)),
             "labels": dyn({"krateo.io/custom-role": dyn("true"), "krateo.io/aggregated-role": dyn("true")}),
-            "annotations": dyn(variables.title == "" ? {} : {"krateo.io/title": variables.title})
+            "annotations": dyn(variables.title == "" ? {"krateo.io/custom-role-request": string(object.metadata.name)} : {"krateo.io/custom-role-request": string(object.metadata.name), "krateo.io/title": variables.title})
           }),
           "aggregationRule": dyn({
             "clusterRoleSelectors": dyn(variables.ids.map(i, {"matchLabels": {"krateo.io/capability-id": i}}))

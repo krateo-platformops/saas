@@ -18,11 +18,20 @@
     "Button/cr-ask-agentiko": {
       "labelKey": "app.capabilities.header.ask-agentiko"
     },
+    "Button/cr-create-role": {
+      "labelKey": "app.capabilities.header.create-role"
+    },
+    "Button/cr-create-role-small": {
+      "labelKey": "app.capabilities.header.create-role"
+    },
     "Button/cr-grant-create-ask-agentiko": {
       "labelKey": "app.capabilities.header.ask-agentiko"
     },
     "Button/cr-grant-role": {
       "labelKey": "app.capabilities.header.grant-role"
+    },
+    "Button/cr-role-create-ask-agentiko": {
+      "labelKey": "app.capabilities.header.ask-agentiko"
     },
     "Card/cr-by-role-card": {
       "titleKey": "app.capabilities.cards.by-role"
@@ -36,6 +45,16 @@
     },
     "Card/cr-roles-card": {
       "titleKey": "app.capabilities.cards.custom-roles"
+    },
+    "Form/cr-custom-role-composer": {
+      "buttonConfig.primary.labelKey": "app.capabilities.role-form.submit",
+      "buttonConfig.secondary.labelKey": "app.capabilities.role-form.cancel",
+      "schema.properties.capabilities.descriptionKey": "app.capabilities.role-fields.capabilities-description",
+      "schema.properties.capabilities.titleKey": "app.capabilities.role-fields.capabilities-title",
+      "schema.properties.name.descriptionKey": "app.capabilities.role-fields.name-description",
+      "schema.properties.name.titleKey": "app.capabilities.role-fields.name-title",
+      "schema.properties.title.descriptionKey": "app.capabilities.role-fields.title-description",
+      "schema.properties.title.titleKey": "app.capabilities.role-fields.title-title"
     },
     "Form/cr-role-grant": {
       "buttonConfig.primary.labelKey": "app.capabilities.grant-form.submit",
@@ -58,6 +77,10 @@
     "PageHeader/cr-page-header": {
       "subtitleKey": "app.capabilities.header.subtitle",
       "titleKey": "app.capabilities.header.title"
+    },
+    "PageHeader/cr-role-create-header": {
+      "subtitleKey": "app.capabilities.role-page.subtitle",
+      "titleKey": "app.capabilities.role-page.title"
     },
     "Paragraph/cr-by-role-note": {
       "textKey": "app.capabilities.notes.by-role"
@@ -115,9 +138,14 @@
       "rowActions[0].labelKey": "app.capabilities.revoke.label"
     },
     "Table/cr-roles-table": {
+      "actions.rest[0].confirmation.messageKey": "app.capabilities.delete-role.confirm-message",
+      "actions.rest[0].confirmation.okLabelKey": "app.capabilities.delete-role.label",
+      "actions.rest[0].confirmation.titleKey": "app.capabilities.delete-role.confirm-title",
+      "actions.rest[0].successMessageKey": "app.capabilities.delete-role.success",
       "columns[0].titleKey": "app.capabilities.roles-columns.role",
       "columns[1].titleKey": "app.capabilities.roles-columns.capabilities",
-      "columns[2].titleKey": "app.capabilities.roles-columns.granted-to"
+      "columns[2].titleKey": "app.capabilities.roles-columns.granted-to",
+      "rowActions[0].labelKey": "app.capabilities.delete-role.label"
     }
   }
 }
