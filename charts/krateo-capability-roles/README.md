@@ -49,8 +49,8 @@ Mechanism chart for the capability catalog + role model. CRD-free, native RBAC o
      **Recent role changes** reads the portal's audit RESTAction named by
      `composer.page.recentChanges.apiRef` (the audit-page chart's `audit-recent-role-changes`
      in its `namespace`, default `krateo-audit`), which owns the ClickHouse query and the
-     access rule, so no audit SQL is copied here. It needs a portal that ships it
-     (`krateo.io/requires-portal`); `composer.page.recentChanges.enabled=false` leaves the card out.
+     access rule, so no audit SQL is copied here. It is OFF by default (`composer.page.recentChanges.enabled`) until the audit RESTAction
+     and the snowplow per-ref extras it needs are released; a follow-up wires and enables it.
 
 ## snowplow ref-resolution rules (verified)
 

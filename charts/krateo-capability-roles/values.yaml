@@ -124,11 +124,11 @@ composer:
     # @schema
     recentChanges:
       # @schema
-      # description: Render the Recent role changes card
+      # description: Render the Recent role changes card. Off until the follow-up that reads the portal's generic audit RESTAction (needs per-ref extras in snowplow) lands; the card in this release is not wired to a released contract
       # type: boolean
-      # default: true
+      # default: false
       # @schema
-      enabled: true
+      enabled: false
       # @schema
       # description: The portal RESTAction the card reads
       # type: object

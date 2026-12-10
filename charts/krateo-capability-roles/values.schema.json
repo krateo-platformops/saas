@@ -214,8 +214,8 @@
               "description": "The Recent role changes card, which reads RoleBinding and ClusterRole writes of the last 7 days from a portal RESTAction (the audit-page chart), so no audit query is copied into this chart. Needs a portal that ships it (Chart.yaml krateo.io/requires-portal).",
               "properties": {
                 "enabled": {
-                  "default": true,
-                  "description": "Render the Recent role changes card",
+                  "default": false,
+                  "description": "Render the Recent role changes card. Off until the follow-up that reads the portal's generic audit RESTAction (needs per-ref extras in snowplow) lands; the card in this release is not wired to a released contract",
                   "title": "enabled",
                   "type": "boolean"
                 },
