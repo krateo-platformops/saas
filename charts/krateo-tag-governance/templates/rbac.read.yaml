@@ -1,0 +1,31 @@
+{{- if and .Values.portal.enabled .Values.rbac.enabled }}
+{{- /* Read grant for the Tag governance page: the page reads as the signed-in person. Bound to
+rbac.groups (platform administrators) only, never a tenant group. The groups are validated in
+rbac.admin.yaml with the other grants. */}}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-tag-governance-reader
+rules:
+  - apiGroups: ["wgpolicyk8s.io"]
+    resources: ["policyreports", "clusterpolicyreports"]
+    verbs: ["get", "list"]
+  - apiGroups: ["policies.kyverno.io"]
+    resources: ["validatingpolicies"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-tag-governance-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-tag-governance-reader
+subjects:
+{{- range .Values.rbac.groups }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
+{{- end }}
+{{- end }}

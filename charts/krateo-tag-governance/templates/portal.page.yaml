@@ -1,0 +1,57 @@
+{{- if .Values.portal.enabled }}
+{{- /*
+The page root. The portal's sidebar lists every Flex carrying krateo.io/nav-path and runs as
+the signed-in person, so the entry shows only to people who can read these widgets. There is
+no separate Route object: the nav-path annotation is the route.
+
+Which blocks show depends on the data: no policy yet shows the empty state and the new-policy
+form only; no violation swaps the violations table for a success Result; a policy that cannot
+be evaluated adds a warning Alert. The items list is computed from the page's own RESTAction.
+*/}}
+{{- $ns := .Release.Namespace }}
+{{- $rel := .Release.Name }}
+{{- $n := .Values.portal.nav }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Flex
+metadata:
+  name: page-tag-governance
+  namespace: {{ $ns }}
+  annotations:
+    krateo.io/nav-path: {{ $n.path | quote }}
+    krateo.io/nav-label: {{ $n.label | quote }}
+    krateo.io/nav-group: {{ $n.group | quote }}
+    krateo.io/nav-icon: {{ $n.icon | quote }}
+    krateo.io/nav-order: {{ $n.order | quote }}
+spec:
+  apiRef:
+    name: {{ $rel }}-tag-policies
+    namespace: {{ $ns }}
+  resourcesRefs:
+    items:
+    - {id: header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: {{ $rel }}-tag-governance-header, namespace: {{ $ns }}}
+    - {id: not-ready, apiVersion: widgets.templates.krateo.io/v1beta1, resource: alerts, verb: GET, name: {{ $rel }}-tag-governance-not-ready, namespace: {{ $ns }}}
+    - {id: no-policies, apiVersion: widgets.templates.krateo.io/v1beta1, resource: results, verb: GET, name: {{ $rel }}-tag-governance-no-policies, namespace: {{ $ns }}}
+    - {id: new-policy, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $rel }}-tag-governance-new-policy, namespace: {{ $ns }}}
+    - {id: h-summary, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $rel }}-tag-governance-heading-summary, namespace: {{ $ns }}}
+    - {id: h-policies, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $rel }}-tag-governance-heading-policies, namespace: {{ $ns }}}
+    - {id: h-violations, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $rel }}-tag-governance-heading-violations, namespace: {{ $ns }}}
+    - {id: summary, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rows, verb: GET, name: {{ $rel }}-tag-governance-summary, namespace: {{ $ns }}}
+    - {id: policy-row, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rows, verb: GET, name: {{ $rel }}-tag-governance-policy-row, namespace: {{ $ns }}}
+    - {id: violations, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ $rel }}-tag-governance-violations-table, namespace: {{ $ns }}}
+    - {id: no-violations, apiVersion: widgets.templates.krateo.io/v1beta1, resource: results, verb: GET, name: {{ $rel }}-tag-governance-no-violations, namespace: {{ $ns }}}
+  widgetData:
+    allowedResources: [pageheaders, alerts, results, cards, rows, tables, paragraphs]
+    vertical: true
+    gap: middle
+    items:
+    - resourceRefId: header
+  widgetDataTemplate:
+    - forPath: items
+      expression: >-
+        ${ [ { resourceRefId: "header" } ]
+        + (if (.policyCount // 0) == 0
+           then [ { resourceRefId: "no-policies" }, { resourceRefId: "new-policy" } ]
+           else ((if (.notReadyCount // 0) > 0 then [ { resourceRefId: "not-ready" } ] else [] end)
+               + [ { resourceRefId: "h-summary" }, { resourceRefId: "summary" }, { resourceRefId: "h-policies" }, { resourceRefId: "policy-row" }, { resourceRefId: "h-violations" } ]
+               + (if (.violationCount // 0) == 0 then [ { resourceRefId: "no-violations" } ] else [ { resourceRefId: "violations" } ] end)) end) }
+{{- end }}

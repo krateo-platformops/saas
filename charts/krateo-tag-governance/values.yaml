@@ -108,3 +108,45 @@ rbac:
   # @schema
   groups:
     - admins
+
+# @schema
+# description: The Tag governance portal page (a sidebar entry under Administration). Needs the frontend widget CRDs, so it is off by default. The page reads policies and reports as the signed-in person, so it appears only for people whose RBAC allows listing the page widgets.
+# type: object
+# @schema
+portal:
+  # @schema
+  # description: Render the page and its widgets, and the read grant for the admin groups
+  # type: boolean
+  # default: false
+  # @schema
+  enabled: false
+  # @schema
+  # description: Sidebar entry, carried as krateo.io/nav-* annotations on the page root Flex
+  # type: object
+  # @schema
+  nav:
+    # @schema
+    # description: Route of the page
+    # type: string
+    # @schema
+    path: /tag-governance
+    # @schema
+    # description: Sidebar label
+    # type: string
+    # @schema
+    label: Tag governance
+    # @schema
+    # description: Sidebar group
+    # type: string
+    # @schema
+    group: Administration
+    # @schema
+    # description: Sidebar icon (Font Awesome name)
+    # type: string
+    # @schema
+    icon: fa-tags
+    # @schema
+    # description: Sidebar order
+    # type: string
+    # @schema
+    order: "36"

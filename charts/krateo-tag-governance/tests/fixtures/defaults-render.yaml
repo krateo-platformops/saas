@@ -1,0 +1,470 @@
+---
+# Source: krateo-tag-governance/templates/rbac.admin.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tg-tag-policy-author
+rules:
+  - apiGroups: ["policies.kyverno.io"]
+    resources: ["validatingpolicies"]
+    verbs: ["create"]
+---
+# Source: krateo-tag-governance/templates/rbac.admin.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tg-tag-delegator
+rules:
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["create"]
+---
+# Source: krateo-tag-governance/templates/rbac.admin.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tg-tag-remediator
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["patch"]
+---
+# Source: krateo-tag-governance/templates/rbac.admin.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tg-tag-policy-author
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tg-tag-policy-author
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: "admins"
+---
+# Source: krateo-tag-governance/templates/rbac.admin.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tg-tag-delegator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tg-tag-delegator
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: "admins"
+---
+# Source: krateo-tag-governance/templates/rbac.admin.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tg-tag-remediator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: tg-tag-remediator
+subjects:
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: "admins"
+---
+# Source: krateo-tag-governance/templates/alert.tag-remediation-delegated.yaml
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: tg-krateo-system-tag-remediation-delegated
+  namespace: krateo-system
+  labels:
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/instance: tg
+spec:
+  displayName: Tag remediation delegated
+  interval: "5m"
+  # thresholdType `above` means value >= threshold, and the value of a log alert is a row
+  # COUNT. So `1` means "at least one delegation in the window"; `0` would fire on every
+  # evaluation, including an empty one (the alert provider rejects it). Matches the platform's
+  # own "at least one Event" alerts.
+  threshold: 1
+  thresholdType: above
+  message: >-
+    A tag-policy remediation was delegated from the tag governance page. The Kubernetes
+    Event on the resource names the target and the assignee.
+  where: >-
+    ResourceAttributes['telemetry.source'] = 'k8s-events'
+    AND JSONExtractString(Body, 'type') != 'DELETED'
+    AND JSONExtractString(Body, 'object', 'reason') = 'TagRemediationDelegated'
+---
+# Source: krateo-tag-governance/templates/form.tag-delegation.yaml
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: tg-tag-delegation-form
+  namespace: krateo-system
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  widgetData:
+    schema:
+      type: object
+      required:
+        - target
+        - assignee
+      properties:
+        target:
+          type: string
+          description: Non-compliant resource to delegate (namespace/Kind/name)
+          enum: []
+        assignee:
+          type: string
+          description: User or group the remediation is delegated to
+        note:
+          type: string
+          description: Optional note for the assignee
+    submitActionId: delegate-remediation
+    actions:
+      rest:
+        - id: delegate-remediation
+          resourceRefId: event-to-post
+          type: rest
+          successMessage: '${ "Remediation delegated: " + .response.message }'
+          payloadToOverride:
+          - name: metadata
+            value: >-
+              ${
+                {
+                  generateName: "tag-remediation-",
+                  namespace: ((.json.target | split("/") | .[0]) as $ns | if $ns == "" then "default" else $ns end)
+                }
+              }
+          - name: involvedObject
+            value: >-
+              ${
+                (.json.target | split("/")) as $t
+                | { kind: $t[1], name: $t[2], namespace: $t[0] }
+              }
+          - name: reason
+            value: "TagRemediationDelegated"
+          - name: type
+            value: "Warning"
+          - name: message
+            value: >-
+              ${
+                "Tag remediation for " + .json.target
+                + " delegated to " + .json.assignee
+                + (if (.json.note // "") != "" then " - " + .json.note else "" end)
+              }
+          - name: source
+            value: '${ { component: "krateo-tag-governance" } }'
+          headers:
+          - "Content-Type: application/json"
+  widgetDataTemplate:
+    - forPath: schema.properties.target.enum
+      expression: ${ .targets // [] }
+  resourcesRefs:
+    items:
+      - id: event-to-post
+        apiVersion: v1
+        namespace: krateo-system
+        resource: events
+        verb: POST
+  apiRef:
+    name: tg-tag-compliance
+    namespace: krateo-system
+---
+# Source: krateo-tag-governance/templates/form.tag-policy.yaml
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: tg-tag-policy-form
+  namespace: krateo-system
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  widgetData:
+    schema:
+      type: object
+      required:
+        - name
+        - ruleType
+        - action
+        - matchKinds
+      properties:
+        name:
+          type: string
+          description: Policy name (suffix appended to tag-policy-)
+        title:
+          type: string
+          description: Human-readable policy title
+        ruleType:
+          type: string
+          description: Governance rule type
+          enum:
+            - required-tags
+            - allowed-values
+            - naming-pattern
+        action:
+          type: string
+          description: Audit (report only) or Enforce (block at admission)
+          default: Audit
+          enum:
+            - Audit
+            - Enforce
+        matchKinds:
+          type: array
+          description: Resource kinds the policy applies to
+          items:
+            type: string
+            enum:
+              - "Namespace"
+              - "Deployment"
+        tags:
+          type: array
+          description: Mandatory tag keys (required-tags)
+          items:
+            type: string
+        tagKey:
+          type: string
+          description: Tag key to constrain (allowed-values)
+        allowedValues:
+          type: array
+          description: Allowed values for the tag key (allowed-values)
+          items:
+            type: string
+        pattern:
+          type: string
+          description: Regular expression resource names must match (naming-pattern)
+        message:
+          type: string
+          description: Violation message shown in reports
+    submitActionId: create-tag-policy
+    actions:
+      rest:
+        - id: create-tag-policy
+          resourceRefId: validatingpolicy-to-post
+          type: rest
+          successMessage: '${ "Tag policy " + .response.metadata.name + " created (" + (.response.spec.validationActions | join(",")) + ")" }'
+          payloadToOverride:
+          - name: metadata
+            value: >-
+              ${
+                {
+                  name: ("tag-policy-" + .json.name),
+                  labels: { "krateo.io/tag-policy": "true" },
+                  annotations: { "krateo.io/title": (.json.title // .json.name), "krateo.io/rule-type": .json.ruleType }
+                }
+              }
+          - name: spec
+            value: >-
+              ${
+                ([{"apiVersion":"v1","kind":"Namespace","resource":"namespaces"},{"apiVersion":"apps/v1","kind":"Deployment","resource":"deployments"}]) as $kinds
+                | .json.ruleType as $type
+                | {
+                    validationActions: (if .json.action == "Enforce" then ["Deny"] else ["Audit"] end),
+                    evaluation: { background: { enabled: true } },
+                    matchConstraints: {
+                      resourceRules: [
+                        (.json.matchKinds // [])[] as $m
+                        | $kinds[] | select(.kind == $m)
+                        | {
+                            apiGroups: [ (if (.apiVersion | contains("/")) then (.apiVersion | split("/")[0]) else "" end) ],
+                            apiVersions: [ (.apiVersion | split("/") | last) ],
+                            operations: [ "CREATE", "UPDATE" ],
+                            resources: [ .resource ]
+                          }
+                      ]
+                    },
+                    validations: [
+                      if $type == "required-tags" then
+                        {
+                          expression: (((.json.tags // []) | tojson) + ".all(t, object.metadata.?labels[t].orValue('') != '')"),
+                          message: (.json.message // "Required tags are missing.")
+                        }
+                      elif $type == "allowed-values" then
+                        {
+                          expression: ("object.metadata.?labels[" + (.json.tagKey | tojson) + "].orValue('') in " + ((.json.allowedValues // []) | tojson)),
+                          message: (.json.message // "Tag value is not allowed.")
+                        }
+                      else
+                        {
+                          expression: ("object.metadata.name.matches(" + (.json.pattern | tojson) + ")"),
+                          message: (.json.message // "Resource name violates the naming policy.")
+                        }
+                      end
+                    ]
+                  }
+              }
+          headers:
+          - "Content-Type: application/json"
+  resourcesRefs:
+    items:
+      - id: validatingpolicy-to-post
+        apiVersion: policies.kyverno.io/v1
+        resource: validatingpolicies
+        verb: POST
+---
+# Source: krateo-tag-governance/templates/form.tag-remediation.yaml
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Form
+metadata:
+  name: tg-tag-remediation-form-deployments
+  namespace: krateo-system
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  widgetData:
+    schema:
+      type: object
+      required:
+        - target
+        - tagKey
+        - tagValue
+      properties:
+        target:
+          type: string
+          description: Non-compliant Deployment to remediate (namespace/Kind/name)
+          enum: []
+        tagKey:
+          type: string
+          description: Tag key to set
+        tagValue:
+          type: string
+          description: Tag value to set
+    submitActionId: remediate-tags
+    actions:
+      rest:
+        - id: remediate-tags
+          resourceRefId: resource-to-patch
+          type: rest
+          successMessage: '${ "Tags remediated on " + .response.metadata.name }'
+          payloadToOverride:
+          - name: metadata.name
+            value: ${ .json.target | split("/") | .[2] }
+          - name: metadata.namespace
+            value: ${ .json.target | split("/") | .[0] }
+          - name: metadata.labels
+            value: '${ { (.json.tagKey): .json.tagValue } }'
+          headers:
+          - "Content-Type: application/merge-patch+json"
+  widgetDataTemplate:
+    - forPath: schema.properties.target.enum
+      expression: >-
+        ${ [ (.violations // [])[]
+             | select(.resourceKind == "Deployment" and .resourceNamespace != "")
+             | (.resourceNamespace + "/" + .resourceKind + "/" + .resourceName) ] | unique }
+  resourcesRefsTemplate:
+    - iterator: >-
+        ${ [ (.violations // [])[]
+             | select(.resourceKind == "Deployment" and .resourceNamespace != "") ] | .[:1] }
+      template:
+        id: resource-to-patch
+        apiVersion: apps/v1
+        namespace: ${ .resourceNamespace }
+        resource: deployments
+        name: ${ .resourceName }
+        verb: PATCH
+  apiRef:
+    name: tg-tag-compliance
+    namespace: krateo-system
+---
+# Source: krateo-tag-governance/templates/restaction.tag-compliance.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: tg-tag-compliance
+  namespace: krateo-system
+spec:
+  api:
+  - name: policyReports
+    path: "/apis/wgpolicyk8s.io/v1alpha2/policyreports"
+    verb: GET
+    continueOnError: true
+    errorKey: policyReportsError
+  - name: clusterPolicyReports
+    path: "/apis/wgpolicyk8s.io/v1alpha2/clusterpolicyreports"
+    verb: GET
+    continueOnError: true
+    errorKey: clusterPolicyReportsError
+  # The offending resource is read from the result's own `resources` (aggregated
+  # reports) or, failing that, from the report's `scope`. Kyverno's current
+  # per-resource reports carry the identity ONLY in `scope` and omit
+  # results[].resources; reading `resources` alone yielded rows with an empty
+  # kind/name, which also left every remediation form's target list empty.
+  filter: >
+    (
+      [
+        ((.policyReports.items // []) + (.clusterPolicyReports.items // []))[]
+        | (.metadata.namespace // "") as $reportNs
+        | (.scope // {}) as $scope
+        | (.results // [])[]
+        | select(.result == "fail")
+        | select(.policy | startswith("tag-policy-"))
+        | ((.resources // [])[0] // $scope) as $res
+        | {
+            policy: .policy,
+            rule: (.rule // ""),
+            severity: (.severity // ""),
+            message: (.message // ""),
+            resourceKind: ($res.kind // ""),
+            resourceName: ($res.name // ""),
+            resourceNamespace: ($res.namespace // $reportNs),
+            resourceApiVersion: ($res.apiVersion // "v1")
+          }
+      ]
+    ) as $violations
+    | {
+        violations: $violations,
+        targets: [ $violations[] | (.resourceNamespace + "/" + .resourceKind + "/" + .resourceName) ] | unique
+      }
+---
+# Source: krateo-tag-governance/templates/table.tag-compliance.yaml
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: tg-tag-compliance-table
+  namespace: krateo-system
+spec:
+  widgetData:
+    allowedResources: []
+    columns:
+    - title: Policy
+      valueKey: policy
+    - title: Rule
+      valueKey: rule
+    - title: Kind
+      valueKey: resourceKind
+    - title: Name
+      valueKey: resourceName
+    - title: Namespace
+      valueKey: resourceNamespace
+    - title: Severity
+      valueKey: severity
+    - title: Message
+      valueKey: message
+    # Rows are bound through `dataSource` (with `pagination`), the current Table
+    # widget schema. The older `data`/`pageSize` fields are no longer in the Table
+    # CRD: the apiserver prunes them, and a template writing to `data` left the
+    # compliance table empty.
+    dataSource: []
+    pagination:
+      defaultPageSize: 10
+  widgetDataTemplate:
+    - forPath: dataSource
+      expression: >-
+        ${
+          (.violations // [])
+          | map([
+              { valueKey:"policy",            kind:"jsonSchemaType", type:"string", stringValue:(.policy // "") },
+              { valueKey:"rule",              kind:"jsonSchemaType", type:"string", stringValue:(.rule // "") },
+              { valueKey:"resourceKind",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceKind // "") },
+              { valueKey:"resourceName",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceName // "") },
+              { valueKey:"resourceNamespace", kind:"jsonSchemaType", type:"string", stringValue:(.resourceNamespace // "") },
+              { valueKey:"severity",          kind:"jsonSchemaType", type:"string", stringValue:(.severity // "") },
+              { valueKey:"message",           kind:"jsonSchemaType", type:"string", stringValue:(.message // "") }
+          ])
+        }
+  apiRef:
+    name: tg-tag-compliance
+    namespace: krateo-system
