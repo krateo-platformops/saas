@@ -46,7 +46,7 @@ def by_kind(docs, kind):
 
 
 RBAC = "rbac.authorization.k8s.io"
-MANAGE = ("cr-grants-read", "cr-grants-revoke", "cr-custom-roles")
+MANAGE = ("cr-grants-read", "cr-grants-revoke")
 ADMINS = [{"apiGroup": RBAC, "kind": "Group", "name": "admins"}]
 
 # Off by default: nothing of it renders.
@@ -68,8 +68,8 @@ check(roles["cr-grants-read"]["rules"] == [{"apiGroups": [RBAC], "resources": ["
       "grants-read: get/list/watch on rolebindings, nothing else")
 check(roles["cr-grants-revoke"]["rules"] == [{"apiGroups": [RBAC], "resources": ["rolebindings"], "verbs": ["delete"]}],
       "grants-revoke: delete on rolebindings, nothing else")
-check(roles["cr-custom-roles"]["rules"] == [{"apiGroups": [RBAC], "resources": ["clusterroles"], "verbs": ["create", "delete"]}],
-      "custom-roles: create and delete on clusterroles, nothing else")
+check("cr-custom-roles" not in roles and "cr-custom-roles" not in binds, "no ClusterRole write is granted (the apiserver refuses an aggregationRule role without escalate)")
+check(not [r for n in MANAGE for r in roles[n]["rules"] if "clusterroles" in r["resources"]], "the manage roles touch no clusterroles")
 for n in MANAGE:
     check(binds[n]["subjects"] == ADMINS, f"{n} is bound to the admins group and nothing else")
     check(binds[n]["roleRef"] == {"apiGroup": RBAC, "kind": "ClusterRole", "name": n}, f"{n} references its own ClusterRole")
@@ -79,32 +79,13 @@ for n in MANAGE:
 on_catalog = catalog_grants(docs)
 check(on_catalog == off_catalog and len(on_catalog) == 4, "catalog-read and catalog-bind (and their bindings) are identical with manage on")
 
-# The guard.
-pol = by_kind(docs, "ValidatingAdmissionPolicy")["cr-manage-guard"]
-bnd = by_kind(docs, "ValidatingAdmissionPolicyBinding")["cr-manage-guard"]
-check(pol["apiVersion"] == "admissionregistration.k8s.io/v1", "the policy is admissionregistration.k8s.io/v1 (GA in 1.30)")
-check(bnd["spec"]["policyName"] == "cr-manage-guard" and bnd["spec"]["validationActions"] == ["Deny"], "the binding denies")
-check(pol["spec"]["failurePolicy"] == "Fail", "failurePolicy Fail")
-rules = {(tuple(r["resources"]), tuple(r["operations"])) for r in pol["spec"]["matchConstraints"]["resourceRules"]}
-check(rules == {(("clusterroles",), ("CREATE", "DELETE"))},
-      "matches CREATE/DELETE of clusterroles only: RoleBinding deletes are not guarded (admins already hold them)")
-cond = pol["spec"]["matchConditions"][0]["expression"]
-check('["admins"]' in cond and "request.userInfo.groups" in cond, "applies only to the catalog admin groups")
-exprs = " ".join(v["expression"] for v in pol["spec"]["validations"])
-check("rolebindings" not in exprs and "capability-grant" not in exprs, "no expression touches RoleBindings")
-check("oldObject.metadata.name.startsWith(\"krateo-role-\")" in exprs and "oldObject.metadata.labels['krateo.io/custom-role'] == 'true'" in exprs,
-      "a ClusterRole may be deleted only with the prefix AND the custom-role label")
-check("object.metadata.name.startsWith(\"krateo-role-\")" in exprs and "has(object.aggregationRule)" in exprs and "size(object.rules) == 0" in exprs,
-      "a ClusterRole may be created only as an aggregation role with the prefix, the label and no raw rules")
-check(all(v.get("reason") == "Forbidden" and v.get("message") for v in pol["spec"]["validations"]), "every validation names its refusal")
+check(not by_kind(docs, "ValidatingAdmissionPolicy") and not by_kind(docs, "ValidatingAdmissionPolicyBinding"),
+      "no admission policy renders: nothing is narrowed by one (admins already hold delete on RoleBindings)")
 
 # Follows configuration.
 docs = render("catalog.manage.enabled=true", "catalog.adminGroups={platform-ops,sre}", "aggregationRoles.namePrefix=r-")
 binds = by_kind(docs, "ClusterRoleBinding")
 check([s["name"] for s in binds["cr-grants-revoke"]["subjects"]] == ["platform-ops", "sre"], "groups are configurable")
-pol = by_kind(docs, "ValidatingAdmissionPolicy")["cr-manage-guard"]
-check('["platform-ops","sre"]' in pol["spec"]["matchConditions"][0]["expression"], "the guard follows the groups")
-check('startsWith("r-")' in " ".join(v["expression"] for v in pol["spec"]["validations"]), "the guard follows the role prefix")
 
 # Refusals, with the render above as the control.
 for g in ("system:authenticated", "system:masters", "*", ""):

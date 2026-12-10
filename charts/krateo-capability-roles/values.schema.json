@@ -101,11 +101,11 @@
         },
         "manage": {
           "additionalProperties": false,
-          "description": "Grants for the Capabilities & roles page's Grants list, Revoke, custom-role form and Delete, separate from the catalog read and bind grants above (which are unchanged). Renders three ClusterRoles bound to adminGroups (get/list/watch on rolebindings, delete on rolebindings, create/delete on clusterroles) and a ValidatingAdmissionPolicy that narrows them: Kubernetes RBAC cannot scope a delete by label or name prefix, so the policy lets those groups delete only RoleBindings labelled krateo.io/capability-grant=true and only custom roles (name prefix plus krateo.io/custom-role=true), and create only a custom role. The policy cannot tell the portal from kubectl, so it limits those groups' deletes and creates everywhere, and it is a seatbelt rather than a boundary against cluster-admin. Needs Kubernetes 1.30 or later (admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy).",
+          "description": "Grants for the Capabilities & roles page's Grants list and Revoke, separate from the catalog read and bind grants above (which are unchanged). Renders two ClusterRoles bound to adminGroups: get/list/watch and delete on rolebindings, cluster-wide. Never update, patch, deletecollection, escalate, a wildcard or a new bind. Kubernetes RBAC cannot scope a delete by label, so grants-revoke can delete any RoleBinding; the page lists and revokes only the ones labelled krateo.io/capability-grant=true, and the platform admin group already holds that delete.",
           "properties": {
             "enabled": {
               "default": false,
-              "description": "Render the manage grants and the guard. Off by default: it gives the admin groups delete on every RoleBinding and create/delete on ClusterRoles (narrowed by the guard).",
+              "description": "Render the grants-read and grants-revoke ClusterRoles for catalog.adminGroups. Off by default.",
               "title": "enabled",
               "type": "boolean"
             }
@@ -208,40 +208,6 @@
               "description": "Portal route of the page (krateo.io/nav-path)",
               "title": "navPath",
               "type": "string"
-            },
-            "recentChanges": {
-              "additionalProperties": false,
-              "description": "The Recent role changes card, which reads RoleBinding and ClusterRole writes of the last 7 days from a portal RESTAction (the audit-page chart), so no audit query is copied into this chart. Needs a portal that ships it (Chart.yaml krateo.io/requires-portal).",
-              "properties": {
-                "enabled": {
-                  "default": false,
-                  "description": "Render the Recent role changes card. Off until the follow-up that reads the portal's generic audit RESTAction (needs per-ref extras in snowplow) lands; the card in this release is not wired to a released contract",
-                  "title": "enabled",
-                  "type": "boolean"
-                },
-                "apiRef": {
-                  "additionalProperties": false,
-                  "description": "The portal RESTAction the card reads",
-                  "properties": {
-                    "name": {
-                      "default": "audit-recent-role-changes",
-                      "description": "Name of the RESTAction",
-                      "title": "name",
-                      "type": "string"
-                    },
-                    "namespace": {
-                      "default": "krateo-audit",
-                      "description": "Namespace of the RESTAction: the audit-page chart's `namespace` value",
-                      "title": "namespace",
-                      "type": "string"
-                    }
-                  },
-                  "title": "apiRef",
-                  "type": "object"
-                }
-              },
-              "title": "recentChanges",
-              "type": "object"
             }
           },
           "title": "page",

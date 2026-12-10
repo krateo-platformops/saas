@@ -91,7 +91,7 @@ spec:
         stats: [
           tile("Capabilities"; "app.capabilities.tiles.capabilities"; $capsOk; ($caps | length); "installed by service charts"; "app.capabilities.tiles.capabilities-detail"),
           tile("Predefined roles"; "app.capabilities.tiles.predefined"; $rolesOk; ($predefined | length); ($predefined | map(.short) | sort | join(", ")); ""),
-          tile("Custom roles"; "app.capabilities.tiles.custom"; $rolesOk; ($custom | length); "built here from capabilities"; "app.capabilities.tiles.custom-detail"),
+          tile("Custom roles"; "app.capabilities.tiles.custom"; $rolesOk; ($custom | length); "bundles of capabilities"; "app.capabilities.tiles.custom-detail"),
           tile("Grants"; "app.capabilities.tiles.grants"; $bindOk; ($allGrants | length); "made here, across namespaces"; "app.capabilities.tiles.grants-detail")
         ],
         chips: (if $bindOk | not then [] else

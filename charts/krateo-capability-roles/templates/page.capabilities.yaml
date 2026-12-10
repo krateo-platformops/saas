@@ -32,12 +32,10 @@ spec:
     - buttons
     items:
     - resourceRefId: ask-agentiko
-    - resourceRefId: create-role
     - resourceRefId: grant-role
   resourcesRefs:
     items:
     - {id: ask-agentiko, apiVersion: widgets.templates.krateo.io/v1beta1, resource: buttons, verb: GET, name: {{ $r }}-ask-agentiko, namespace: {{ $ns }}}
-    - {id: create-role, apiVersion: widgets.templates.krateo.io/v1beta1, resource: buttons, verb: GET, name: {{ $r }}-create-role, namespace: {{ $ns }}}
     - {id: grant-role, apiVersion: widgets.templates.krateo.io/v1beta1, resource: buttons, verb: GET, name: {{ $r }}-grant-role, namespace: {{ $ns }}}
 ---
 {{- /* "Ask Agentiko →": navigates to THIS page with an ?ask seed the rail consumes on mount. The href is built by the RESTAction from what is on screen, so a failed read is asked about and never described as nothing. */}}
@@ -65,28 +63,6 @@ spec:
   widgetDataTemplate:
     - forPath: actions
       expression: '${ { navigate: [ { id: "ask", type: "navigate", path: (if (.askHref // "") != "" then .askHref else {{ $nav | quote }} end) } ] } }'
-  resourcesRefs:
-    items: []
----
-apiVersion: widgets.templates.krateo.io/v1beta1
-kind: Button
-metadata:
-  name: {{ $r }}-create-role
-  namespace: {{ $ns }}
-spec:
-  keyExtras: [projects, kind, view]
-  widgetData:
-    label: Create custom role
-    labelKey: app.capabilities.header.create-role
-    icon: fa-plus
-    type: default
-    size: middle
-    clickActionId: create-role
-    actions:
-      navigate:
-        - id: create-role
-          type: navigate
-          path: {{ $nav }}/roles/new
   resourcesRefs:
     items: []
 ---
@@ -225,15 +201,9 @@ spec:
     gap: middle
     items:
     - resourceRefId: by-role-card
-{{- if .Values.composer.page.recentChanges.enabled }}
-    - resourceRefId: recent-card
-{{- end }}
   resourcesRefs:
     items:
     - {id: by-role-card, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $r }}-by-role-card, namespace: {{ $ns }}}
-{{- if .Values.composer.page.recentChanges.enabled }}
-    - {id: recent-card, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $r }}-recent-card, namespace: {{ $ns }}}
-{{- end }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex

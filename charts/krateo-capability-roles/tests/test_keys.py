@@ -48,7 +48,7 @@ def render():
     cf = os.path.join(tmp, "c", "Chart.yaml")
     text = open(cf).read()
     open(cf, "w").write(text.replace("CHART_VERSION", "0.0.0"))
-    r = subprocess.run(["helm", "template", "cr", os.path.join(tmp, "c"), "-n", "krateo-system", "--set", "composer.page.recentChanges.enabled=true"], capture_output=True, text=True)
+    r = subprocess.run(["helm", "template", "cr", os.path.join(tmp, "c"), "-n", "krateo-system"], capture_output=True, text=True)
     shutil.rmtree(tmp)
     if r.returncode != 0:
         print(r.stderr)

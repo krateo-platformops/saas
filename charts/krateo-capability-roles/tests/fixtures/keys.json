@@ -1,13 +1,5 @@
 {
-  "computed": {
-    "Card/cr-recent-card": {
-      "extraKey": [
-        "app.capabilities.recent.extra-failed",
-        "app.capabilities.recent.extra-not-shared",
-        "app.capabilities.recent.extra-window"
-      ]
-    }
-  },
+  "computed": {},
   "restactionItems": [
     "app.capabilities.chips.all",
     "app.capabilities.chips.groups",
@@ -26,20 +18,11 @@
     "Button/cr-ask-agentiko": {
       "labelKey": "app.capabilities.header.ask-agentiko"
     },
-    "Button/cr-create-role": {
-      "labelKey": "app.capabilities.header.create-role"
-    },
-    "Button/cr-create-role-small": {
-      "labelKey": "app.capabilities.header.create-role"
-    },
     "Button/cr-grant-create-ask-agentiko": {
       "labelKey": "app.capabilities.header.ask-agentiko"
     },
     "Button/cr-grant-role": {
       "labelKey": "app.capabilities.header.grant-role"
-    },
-    "Button/cr-role-create-ask-agentiko": {
-      "labelKey": "app.capabilities.header.ask-agentiko"
     },
     "Card/cr-by-role-card": {
       "titleKey": "app.capabilities.cards.by-role"
@@ -51,22 +34,8 @@
     "Card/cr-grants-card": {
       "titleKey": "app.capabilities.cards.grants"
     },
-    "Card/cr-recent-card": {
-      "extraKey": "app.capabilities.recent.extra-window",
-      "titleKey": "app.capabilities.cards.recent"
-    },
     "Card/cr-roles-card": {
       "titleKey": "app.capabilities.cards.custom-roles"
-    },
-    "Form/cr-custom-role-composer": {
-      "buttonConfig.primary.labelKey": "app.capabilities.role-form.submit",
-      "buttonConfig.secondary.labelKey": "app.capabilities.role-form.cancel",
-      "schema.properties.capabilities.descriptionKey": "app.capabilities.role-fields.capabilities-description",
-      "schema.properties.capabilities.titleKey": "app.capabilities.role-fields.capabilities-title",
-      "schema.properties.name.descriptionKey": "app.capabilities.role-fields.name-description",
-      "schema.properties.name.titleKey": "app.capabilities.role-fields.name-title",
-      "schema.properties.title.descriptionKey": "app.capabilities.role-fields.title-description",
-      "schema.properties.title.titleKey": "app.capabilities.role-fields.title-title"
     },
     "Form/cr-role-grant": {
       "buttonConfig.primary.labelKey": "app.capabilities.grant-form.submit",
@@ -82,9 +51,6 @@
       "schema.properties.subjectName.descriptionKey": "app.capabilities.grant-fields.subject-name-description",
       "schema.properties.subjectName.titleKey": "app.capabilities.grant-fields.subject-name-title"
     },
-    "Listy/cr-recent-list": {
-      "footerKey": "app.capabilities.recent.see-all"
-    },
     "PageHeader/cr-grant-create-header": {
       "subtitleKey": "app.capabilities.grant-page.subtitle",
       "titleKey": "app.capabilities.grant-page.title"
@@ -92,10 +58,6 @@
     "PageHeader/cr-page-header": {
       "subtitleKey": "app.capabilities.header.subtitle",
       "titleKey": "app.capabilities.header.title"
-    },
-    "PageHeader/cr-role-create-header": {
-      "subtitleKey": "app.capabilities.role-page.subtitle",
-      "titleKey": "app.capabilities.role-page.title"
     },
     "Paragraph/cr-by-role-note": {
       "textKey": "app.capabilities.notes.by-role"
@@ -123,18 +85,6 @@
     },
     "Paragraph/cr-grants-note": {
       "textKey": "app.capabilities.notes.grants"
-    },
-    "Paragraph/cr-recent-empty": {
-      "textKey": "app.capabilities.recent.note-empty"
-    },
-    "Paragraph/cr-recent-failed": {
-      "textKey": "app.capabilities.recent.note-failed"
-    },
-    "Paragraph/cr-recent-not-shared": {
-      "textKey": "app.capabilities.recent.note-not-shared"
-    },
-    "Paragraph/cr-recent-note": {
-      "textKey": "app.capabilities.recent.note"
     },
     "Paragraph/cr-roles-empty": {
       "textKey": "app.capabilities.empty.roles"
@@ -165,14 +115,9 @@
       "rowActions[0].labelKey": "app.capabilities.revoke.label"
     },
     "Table/cr-roles-table": {
-      "actions.rest[0].confirmation.messageKey": "app.capabilities.delete-role.confirm-message",
-      "actions.rest[0].confirmation.okLabelKey": "app.capabilities.delete-role.label",
-      "actions.rest[0].confirmation.titleKey": "app.capabilities.delete-role.confirm-title",
-      "actions.rest[0].successMessageKey": "app.capabilities.delete-role.success",
       "columns[0].titleKey": "app.capabilities.roles-columns.role",
       "columns[1].titleKey": "app.capabilities.roles-columns.capabilities",
-      "columns[2].titleKey": "app.capabilities.roles-columns.granted-to",
-      "rowActions[0].labelKey": "app.capabilities.delete-role.label"
+      "columns[2].titleKey": "app.capabilities.roles-columns.granted-to"
     }
   }
 }

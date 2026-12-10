@@ -13,10 +13,8 @@
 # uninstalling the chart, leaves the generated RoleBindings (same UIDs); a control with the
 # setting off shows the bindings go without it. Step 12 proves the catalog admin grants: a user
 # in group admins lists the capability ClusterRoles and binds them, with the grants off as the
-# control and cluster-admin staying unbindable. Step 13 proves the manage grants and their guard:
-# a user in group admins lists, revokes and creates what the Capabilities page offers, and the
-# ValidatingAdmissionPolicy narrows ClusterRole deletes to krateo-role-* custom roles; step 13 also proves
-# that admins cannot create aggregationRule ClusterRoles without escalate.
+# control and cluster-admin staying unbindable. Step 13 proves the manage grants: a user in group admins
+# lists and revokes the grants the Capabilities page made, with manage off and a tenants group as controls.
 #
 # Step 4b onboards a tenant the way the platform does: a <user>-clientconfig Secret in
 # krateo-system, and the tenant onboarding GeneratingPolicy (policies/kyverno/tenant-onboarding.yaml)
@@ -335,15 +333,11 @@ helm uninstall cr --wait >/dev/null 2>&1
 k delete ns e2e-catalog --ignore-not-found --wait=false >/dev/null 2>&1
 k delete clusterrole e2e-admins-write-rolebindings --ignore-not-found >/dev/null 2>&1
 
-step "13. Manage grants: list and revoke the grants the page made, create and delete custom roles, narrowed by the guard"
-# catalog.manage.enabled renders three ClusterRoles for group admins (get/list/watch and delete on
-# rolebindings, create and delete on clusterroles) and a ValidatingAdmissionPolicy. Kubernetes RBAC cannot
-# scope a delete by label or name prefix, so the SubjectAccessReviews below prove the verbs and the real
-# requests prove the narrowing, each with a control: manage off (nothing allowed), and the policy binding
-# removed (the narrowing is the policy's).
-minor=$(k version -o json 2>/dev/null | jq -r '.serverVersion.minor' | tr -d '+')
-[ "${minor:-0}" -ge 30 ] && pass "the apiserver serves ValidatingAdmissionPolicy v1 (server minor $minor, GA in 1.30)" \
-  || fail "apiserver minor '$minor' is older than 1.30: ValidatingAdmissionPolicy is not GA"
+step "13. Manage grants: a user in group admins lists the grants the page made and revokes them"
+# catalog.manage.enabled renders two ClusterRoles for group admins (get/list/watch and delete on rolebindings,
+# cluster-wide). RBAC cannot scope by label, so the page lists by the label and Revoke is a plain delete; the
+# SubjectAccessReviews prove the verbs, the tenants group gets nothing, and manage off is the control. No ClusterRole
+# write is granted: the apiserver refuses an aggregationRule role to a caller without escalate.
 k delete ns e2e-manage --ignore-not-found --wait=true >/dev/null 2>&1
 k create ns e2e-manage >/dev/null
 k apply -f - >/dev/null <<'EOF2'
@@ -361,94 +355,46 @@ subjects: [{apiGroup: rbac.authorization.k8s.io, kind: Group, name: admins}]
 EOF2
 asadmin() { k --as probe --as-group admins "$@"; }
 mkbinding() { # mkbinding <name> [labelled] : a RoleBinding to a bindable capability role, as a user in admins
-  local lbl=""; [ "${2:-}" = "labelled" ] && lbl=', labels: {krateo.io/capability-grant: "true"}'
   asadmin create -f - 2>&1 <<EOF2
-{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"RoleBinding","metadata":{"name":"$1","namespace":"e2e-manage"$( [ -n "$lbl" ] && echo ',"labels":{"krateo.io/capability-grant":"true"}')},"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"krateo-capability-e2e-services-read"},"subjects":[{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"someone"}]}
+{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"RoleBinding","metadata":{"name":"$1","namespace":"e2e-manage"$( [ "${2:-}" = "labelled" ] && echo ',"labels":{"krateo.io/capability-grant":"true"}')},"roleRef":{"apiGroup":"rbac.authorization.k8s.io","kind":"ClusterRole","name":"krateo-capability-e2e-services-read"},"subjects":[{"apiGroup":"rbac.authorization.k8s.io","kind":"User","name":"someone"}]}
 EOF2
 }
-mkrole() { # mkrole <name> <labels-json> <aggregationRule-json|none> : a ClusterRole, as a user in admins
-  local agg=""; [ "$3" != "none" ] && agg=",\"aggregationRule\":$3"
-  asadmin create -f - 2>&1 <<EOF2
-{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"$1","labels":$2}$agg,"rules":[]}
-EOF2
-}
-AGG='{"clusterRoleSelectors":[{"matchLabels":{"krateo.io/capability-id":"e2e-services-read"}}]}'
-CUSTOM='{"krateo.io/aggregated-role":"true","krateo.io/custom-role":"true"}'
 
-# Control: manage off. The admin can neither list the grants nor delete them, nor create a ClusterRole.
+# Control: manage off. The admin can neither list nor delete RoleBindings.
 helm install cr "$CHART" -f "$S/values.catalog.yaml" --wait > "$S/manage-off.log" 2>&1 \
   && pass "chart installed with catalog.manage.enabled off" || { fail "manage-off install"; cat "$S/manage-off.log"; }
-expect "$(k get clusterrole cr-grants-read cr-grants-revoke cr-custom-roles -o name 2>/dev/null | wc -l | tr -d ' ')" "0" "control: no manage ClusterRole rendered"
-expect "$(k get validatingadmissionpolicy cr-manage-guard -o name 2>/dev/null)" "" "control: no guard rendered"
+expect "$(k get clusterrole cr-grants-read cr-grants-revoke -o name 2>/dev/null | wc -l | tr -d ' ')" "0" "control: no manage ClusterRole rendered"
 expect "$(canI list rolebindings -A --as probe --as-group admins)" "no" "control: admins cannot list RoleBindings"
 expect "$(canI delete rolebindings -n e2e-manage --as probe --as-group admins)" "no" "control: admins cannot delete RoleBindings"
-expect "$(canI create clusterroles --as probe --as-group admins)" "no" "control: admins cannot create ClusterRoles"
-expect "$(canI delete clusterroles --as probe --as-group admins)" "no" "control: admins cannot delete ClusterRoles"
 
 # On.
 helm upgrade cr "$CHART" -f "$S/values.catalog.yaml" --set catalog.manage.enabled=true --wait > "$S/manage-on.log" 2>&1 \
   && pass "chart upgraded with catalog.manage.enabled" || { fail "manage-on upgrade"; cat "$S/manage-on.log"; }
 expect "$(k get clusterrole cr-catalog-read cr-catalog-bind -o name 2>/dev/null | wc -l | tr -d ' ')" "2" "the catalog read and bind grants are still there"
+expect "$(k get clusterrole cr-custom-roles -o name 2>/dev/null)" "" "no ClusterRole write grant is rendered"
 admin() { canI "$@" --as probe --as-group admins; }
 waitFor 30 sh -c "kubectl auth can-i list rolebindings -A --as probe --as-group admins | grep -qx yes"
 expect "$(admin list rolebindings -A)" "yes" "admins list RoleBindings across namespaces"
 expect "$(admin delete rolebindings -n e2e-manage)" "yes" "admins delete RoleBindings"
-expect "$(admin create clusterroles)" "yes" "admins create ClusterRoles"
-expect "$(admin delete clusterroles)" "yes" "admins delete ClusterRoles"
-for v in update patch escalate; do expect "$(admin $v clusterroles)" "no" "admins cannot $v ClusterRoles"; done
-for v in update patch; do expect "$(admin $v rolebindings -n e2e-manage)" "no" "admins cannot $v RoleBindings"; done
-expect "$(admin deletecollection rolebindings -n e2e-manage)" "no" "admins cannot deletecollection RoleBindings"
-expect "$(admin deletecollection clusterroles)" "no" "admins cannot deletecollection ClusterRoles"
-for what in "list rolebindings -A" "delete rolebindings -n e2e-manage" "create clusterroles" "delete clusterroles"; do
+for v in update patch deletecollection; do expect "$(admin $v rolebindings -n e2e-manage)" "no" "admins cannot $v RoleBindings"; done
+for v in create delete update patch escalate; do expect "$(admin $v clusterroles)" "no" "admins cannot $v ClusterRoles"; done
+for what in "list rolebindings -A" "delete rolebindings -n e2e-manage" "create clusterroles" "delete clusterroles" "escalate clusterroles"; do
   expect "$(canI $what --as probe --as-group tenants)" "no" "a tenant group cannot: $what"
 done
+expect "$(k get validatingadmissionpolicy -o name 2>/dev/null | grep -c cr-)" "0" "no admission policy is rendered"
 
-# RoleBindings: no guard. Admins already hold delete on RoleBindings where the platform grants it, so a guard
-# would add nothing; Revoke is a plain delete of a grant the page listed by its label.
+# Real requests.
 out=$(mkbinding e2e-grant labelled); echo "$out" | grep -q created && pass "admins create a labelled grant (bind on the capability role, no escalation)" || fail "labelled grant not created :: $out"
-out=$(mkbinding e2e-plain 2>&1)
+mkbinding e2e-plain >/dev/null 2>&1
 out=$(asadmin -n e2e-manage get rolebindings -l krateo.io/capability-grant=true -o name 2>&1)
 expect "$(echo "$out" | grep -c e2e-grant)|$(echo "$out" | grep -c e2e-plain)" "1|0" "the label selector the page lists by returns the grant and not the unlabelled binding"
 out=$(asadmin -n e2e-manage delete rolebinding e2e-grant 2>&1); echo "$out" | grep -q deleted \
   && pass "a labelled grant is deleted by admins (Revoke)" || fail "labelled grant not deleted :: $out"
 expect "$(asadmin -n e2e-manage get rolebinding e2e-grant -o name 2>/dev/null)" "" "...and it is gone"
 asadmin -n e2e-manage delete rolebinding e2e-plain >/dev/null 2>&1
-
-# ClusterRoles. Blocker proof: without escalate the apiserver refuses any create that sets an aggregationRule,
-# and any create of rules the caller does not hold, whatever this chart grants (create on clusterroles).
-out=$(mkrole krateo-role-e2e-custom "$CUSTOM" "$AGG"); echo "$out" | grep -q "must have cluster-admin privileges to use the aggregationRule" \
-  && pass "admins cannot create an aggregationRule ClusterRole without escalate (the apiserver's own refusal)" || fail "aggregationRule create was not refused as expected :: $out"
-out=$(asadmin create -f - 2>&1 <<'EOF2'
-{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"krateo-role-e2e-rules","labels":{"krateo.io/custom-role":"true"}},"rules":[{"apiGroups":[""],"resources":["services"],"verbs":["get"]}]}
-EOF2
-); echo "$out" | grep -q "attempting to grant RBAC permissions not currently held" \
-  && pass "admins cannot create a ClusterRole with rules they do not hold (escalation check)" || fail "rules create was not refused as expected :: $out"
-# Deleting: the guard narrows it to custom roles. The role is made as cluster-admin (kind's default identity).
-k apply -f - >/dev/null <<EOF2
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata: {name: krateo-role-e2e-custom, labels: {krateo.io/custom-role: "true"}}
-rules: []
-EOF2
-for r in krateo-role-tenant-admin krateo-capability-e2e-services-read cluster-admin; do
-  waitFor 60 sh -c "kubectl --as probe --as-group admins delete clusterrole $r --dry-run=server 2>&1 | grep -q 'krateo: only a custom role'"
-  out=$(asadmin delete clusterrole "$r" 2>&1); echo "$out" | grep -q "krateo: only a custom role" \
-    && pass "deleting $r is refused by the guard" || fail "$r delete was not refused by the guard :: $out"
-done
-expect "$(k get clusterrole krateo-role-tenant-admin cluster-admin -o name 2>/dev/null | wc -l | tr -d ' ')" "2" "...and both still exist"
-out=$(asadmin delete clusterrole krateo-role-e2e-custom 2>&1); echo "$out" | grep -q deleted \
-  && pass "a custom role (prefix and label) is deleted" || fail "custom role not deleted :: $out"
-# Control: with the policy binding removed, a non-custom role goes. The refusals above were the policy's.
-k create -f - >/dev/null <<EOF2
-{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"e2e-not-custom"},"rules":[]}
-EOF2
-k delete validatingadmissionpolicybinding cr-manage-guard >/dev/null
-unguarded() { asadmin delete clusterrole e2e-not-custom 2>&1 | grep -q deleted; }
-waitFor 60 unguarded && pass "control: without the policy binding admins delete a ClusterRole that is not a custom role (the narrowing was the policy's)" \
-  || fail "control: the delete was still refused without the policy binding"
 helm uninstall cr --wait >/dev/null 2>&1
 k delete ns e2e-manage --ignore-not-found --wait=false >/dev/null 2>&1
-k delete clusterrole e2e-admins-create-rolebindings krateo-role-e2e-custom --ignore-not-found >/dev/null 2>&1
+k delete clusterrole e2e-admins-create-rolebindings --ignore-not-found >/dev/null 2>&1
 
 # Leave no cluster-scoped test object behind: the stray e2e-configmaps-read would keep
 # feeding configmaps into any later tenant reader on this cluster.

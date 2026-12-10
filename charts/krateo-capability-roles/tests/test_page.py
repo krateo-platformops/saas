@@ -53,10 +53,10 @@ check(a["krateo.io/nav-path"] == "/settings/capabilities" and a["krateo.io/nav-g
 check(page["metadata"]["name"].startswith("page-"), "Flex name has the page- prefix sidebar-nav derives the slug from")
 check(a.get("krateo.io/filter-keys") == "projects,kind,view", "page declares the URL params its widgets receive (filter-keys)")
 
-# The two create routes: nav-path ONLY, so they route without a sidebar entry.
+# The create route: nav-path ONLY, so they route without a sidebar entry.
 check(sorted(d["metadata"]["annotations"]["krateo.io/nav-path"] for d in routes)
-      == ["/settings/capabilities/grants/new", "/settings/capabilities/roles/new"],
-      "exactly two route-only pages, at /settings/capabilities/grants/new and /settings/capabilities/roles/new")
+      == ["/settings/capabilities/grants/new"],
+      "exactly one route-only page, at /settings/capabilities/grants/new")
 for d in routes:
     check(set(d["metadata"]["annotations"]) == {"krateo.io/nav-path"},
           f"{d['metadata']['name']} carries krateo.io/nav-path and nothing else (no sidebar entry)")
@@ -111,9 +111,9 @@ for kind, name in sorted(reachable(page)):
     extras = set(by_key[(kind, name)]["spec"].get("keyExtras") or [])
     check({"projects", "kind", "view"} <= extras, f"{kind}/{name} (on the page) declares keyExtras projects, kind, view")
 
-# Revoke and Delete target a sentinel name the row replaces; nothing is hard-wired to a real object.
+# Revoke targets a sentinel name the row replaces; nothing is hard-wired to a real object.
 tables = {d["metadata"]["name"]: d for d in wds if d["kind"] == "Table"}
-for tname, rid, res in (("cr-grants-table", "revoke-grant", "rolebindings"), ("cr-roles-table", "delete-custom-role", "clusterroles")):
+for tname, rid, res in (("cr-grants-table", "revoke-grant", "rolebindings"),):
     t = tables[tname]
     ref = next(r for r in t["spec"]["resourcesRefs"]["items"] if r["id"] == rid)
     check(ref["verb"] == "DELETE" and ref["resource"] == res and ref["name"].startswith("select-a-"),
@@ -123,16 +123,14 @@ for tname, rid, res in (("cr-grants-table", "revoke-grant", "rolebindings"), ("c
     check(act["resourceRefId"] == rid and any(o["name"] == "metadata.name" for o in act["payloadToOverride"]),
           f"{tname}: the action takes the target name from the row")
     check(bool(act.get("confirmation")), f"{tname}: the action has its own confirmation words")
-check(tables["cr-roles-table"]["spec"]["widgetData"]["rowActions"][0].get("visibleWhenKey") == "deletable",
-      "Delete is shown only where the deletable cell says so (a role with no grants)")
+check("rowActions" not in tables["cr-roles-table"]["spec"]["widgetData"] and "actions" not in tables["cr-roles-table"]["spec"]["widgetData"],
+      "the Custom roles table is read-only: no row action, no write ref")
+check(not [r for d in wds for r in (d["spec"].get("resourcesRefs") or {}).get("items", []) if r.get("resource") == "clusterroles"],
+      "no widget writes a ClusterRole")
+check(not [d for d in wds if "create-role" in d["metadata"]["name"] or "custom-role" in d["metadata"]["name"]], "no Create custom role button or form")
 
-check(not [d for d in render("composer.page.enabled=false") if d["kind"] == "Flex"], "composer.page.enabled=false removes the page and both create pages")
+check(not [d for d in render("composer.page.enabled=false") if d["kind"] == "Flex"], "composer.page.enabled=false removes the page and the create page")
 check(not [d for d in render("composer.enabled=false") if d["kind"] in ("Flex", "PageHeader")], "composer.enabled=false removes the page too")
-no_recent = widgets_of(render("composer.page.recentChanges.enabled=false"))
-check(not [d for d in no_recent if "recent" in d["metadata"]["name"]], "recentChanges.enabled=false removes the Recent role changes card")
-no_recent_page = [d for d in no_recent if d["kind"] == "Flex" and d["metadata"]["name"].endswith("main-side")]
-check(no_recent_page and all("recent-card" not in str(d["spec"]) for d in no_recent_page), "...and the column no longer refs it")
-
 print()
 if fails:
     print(f"{len(fails)} check(s) failed")

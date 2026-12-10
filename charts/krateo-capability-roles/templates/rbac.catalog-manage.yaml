@@ -1,24 +1,20 @@
 {{- /*
-Admin grants for the Grants list, Revoke, and the custom-role form and Delete on the Capabilities &
-roles page. They are SEPARATE from rbac.catalog-admin.yaml (catalog-read and catalog-bind, unchanged):
+Admin grants for the Grants list and Revoke on the Capabilities & roles page. They are SEPARATE from rbac.catalog-admin.yaml (catalog-read and catalog-bind, unchanged):
 that file is what lets the role-grant form list roles and bind them; this one is what lets the page
-list the grants it made, revoke them, and create and delete custom roles.
+list the grants it made and revoke them.
 
-Off by default (catalog.manage.enabled). Turning it on gives catalog.adminGroups three ClusterRoles:
+Off by default (catalog.manage.enabled). Turning it on gives catalog.adminGroups two ClusterRoles:
 
   <release>-grants-read    get, list, watch  rolebindings (cluster-wide)
   <release>-grants-revoke  delete            rolebindings (cluster-wide)
-  <release>-custom-roles   create, delete    clusterroles
 
 WHAT RBAC CAN AND CANNOT ENFORCE. It can enforce the verb, the resource and the scope (a ClusterRole
-bound cluster-wide here, because grants live in every namespace). It cannot enforce a label or a name
-prefix: `resourceNames` is exact names only, and the names of the custom roles do not exist yet. So
-these grants are wider than the page uses: grants-read exposes EVERY RoleBinding read-only (as
-catalog-read already does for ClusterRoles), grants-revoke can delete ANY RoleBinding and custom-roles
-can create or delete ANY ClusterRole. The narrowing to "only the labelled grants" and "only
-krateo-role-* custom roles" is the ValidatingAdmissionPolicy in guard.catalog-manage.yaml, rendered
-under the same condition. Never rendered here: update, patch, deletecollection, escalate, a wildcard or
-a new `bind`.
+bound cluster-wide here, because grants live in every namespace). It cannot enforce a label: grants-read
+exposes EVERY RoleBinding read-only (as catalog-read already does for ClusterRoles) and grants-revoke can
+delete ANY RoleBinding. The page lists and revokes only the labelled grants; the platform's admin group
+already holds delete on RoleBindings, so no guard narrows it. Never rendered here: update, patch,
+deletecollection, escalate, a wildcard, a new `bind`, or any ClusterRole write (the apiserver refuses an
+aggregationRule ClusterRole to a caller without escalate, so custom roles are not created from this page).
 
 The subjects are catalog.adminGroups, validated as in rbac.catalog-admin.yaml.
 */}}
@@ -31,7 +27,6 @@ The subjects are catalog.adminGroups, validated as in rbac.catalog-admin.yaml.
 {{- $rules := dict
   "grants-read" (list (dict "apiGroups" (list "rbac.authorization.k8s.io") "resources" (list "rolebindings") "verbs" (list "get" "list" "watch")))
   "grants-revoke" (list (dict "apiGroups" (list "rbac.authorization.k8s.io") "resources" (list "rolebindings") "verbs" (list "delete")))
-  "custom-roles" (list (dict "apiGroups" (list "rbac.authorization.k8s.io") "resources" (list "clusterroles") "verbs" (list "create" "delete")))
 }}
 {{- range $name := (keys $rules | sortAlpha) }}
 ---
