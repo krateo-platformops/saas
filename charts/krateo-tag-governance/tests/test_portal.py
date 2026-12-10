@@ -56,8 +56,8 @@ check(render("portal.enabled=false") == baseline, "portal.enabled=false set expl
 on = docs_of(render("portal.enabled=true"))
 base_docs = docs_of(baseline)
 key = lambda d: (d["kind"], d["metadata"]["name"])
-check(all(d in on for d in base_docs), "portal on: every existing object (three forms, compliance, grants) is unchanged")
-new = [d for d in on if d not in base_docs]
+check(all(d in on for d in base_docs if d["kind"] != "Role"), "portal on: every existing object (three forms, compliance, grants) is unchanged (the page read Role widens to the page kinds)")
+new = [d for d in on if d not in base_docs and d["kind"] != "Role"]
 kinds = sorted(d["kind"] for d in new)
 check(kinds.count("Flex") == 3, "portal on: the page root Flex and the two drawer Flexes")
 check({"PageHeader", "Descriptions", "Statistic", "Alert", "Result", "Table", "Row", "RESTAction", "ClusterRole",
@@ -115,10 +115,18 @@ for label, docs in (("portal off", docs_of(default_text)), ("portal on", on)):
     ns_doc = [d for d in docs if d["kind"] == "Namespace"]
     check([d["metadata"]["name"] for d in ns_doc] == [PAGE_NS], f"{label}: the page namespace is created")
     role = next(d for d in docs if d["kind"] == "Role")
+    # Least privilege: exactly the widget kinds rendered into the page namespace (no `*`), both ways, and every
+    # resource a ref names is covered.
+    kinds = {plural(d["kind"]) for d in docs if d["apiVersion"].startswith(GROUP)}
+    refres = {r["resource"] for d in docs for r in ((d.get("spec") or {}).get("resourcesRefs") or {}).get("items", [])
+              if r.get("apiVersion", "").startswith(GROUP)}
+    wr = role["rules"][0]["resources"] if role["rules"] else []
     check(role["metadata"]["namespace"] == PAGE_NS and role["rules"] == [
-        {"apiGroups": ["widgets.templates.krateo.io"], "resources": ["*"], "verbs": ["get", "list"]},
+        {"apiGroups": ["widgets.templates.krateo.io"], "resources": wr, "verbs": ["get", "list"]},
         {"apiGroups": ["templates.krateo.io"], "resources": ["restactions"], "verbs": ["get"]}],
         f"{label}: page Role grants widgets get/list and restactions get in the page namespace, nothing else")
+    check("*" not in wr and set(wr) == kinds, f"{label}: the Role's widget resources equal the kinds rendered, both ways (role-only {sorted(set(wr) - kinds)}, rendered-only {sorted(kinds - set(wr))})")
+    check(refres <= set(wr), f"{label}: every resource a ref names is granted ({sorted(refres - set(wr))} missing)")
     rb = next(d for d in docs if d["kind"] == "RoleBinding")
     check([s["name"] for s in rb["subjects"]] == ["admins"], f"{label}: page RoleBinding binds admins only")
 

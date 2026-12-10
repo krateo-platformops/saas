@@ -89,7 +89,8 @@ rules:
 - apiGroups:
   - widgets.templates.krateo.io
   resources:
-  - '*'
+  - forms
+  - tables
   verbs:
   - get
   - list
