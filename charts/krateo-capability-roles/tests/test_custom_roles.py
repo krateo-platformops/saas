@@ -92,12 +92,18 @@ check(gp["matchConstraints"]["namespaceSelector"]["matchLabels"] == {"kubernetes
 vars_ = {v["name"]: v["expression"] for v in gp["variables"]}
 check("krateo.io/capability" in vars_["catalog"] and "i in variables.catalog" in vars_["ok"] and ".matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')" in vars_["ok"],
       "the GeneratingPolicy re-checks that every id is a plain id the catalog installs")
-check('"krateo-custom-role-" + string(object.metadata.name) + "-" + string(object.metadata.uid).substring(0, 8)' in vars_["role"],
+check('"krateo-custom-role-" + string(object.metadata.name) + "-" + string(object.metadata.uid).substring(0, 8)' in vars_["roleName"],
       "the role is named <prefix><name>-<first 8 of the request uid>")
 check('"krateo.io/custom-role": dyn("true")' in vars_["role"] and 'krateo.io/aggregated-role' in vars_["role"]
       and "aggregationRule" in vars_["role"] and "krateo.io/capability-id" in vars_["role"],
       "labelled custom-role and aggregated-role, aggregating on the capability-id label")
 check("!variables.ok ? []" in vars_["role"], "a request that fails the re-check generates nothing")
+check('"name": dyn(variables.roleName + "-bind")' in vars_["role"] and '"krateo.io/custom-role-bind": dyn("true")' in vars_["role"]
+      and '"verbs": dyn(["bind"])' in vars_["role"] and '"resourceNames": dyn([variables.roleName])' in vars_["role"]
+      and '"resources": dyn(["clusterroles"])' in vars_["role"],
+      "it also generates the role's bind sibling: one bind rule on clusterroles naming ONLY the role, labelled custom-role-bind and nothing else of ours")
+sib = vars_["role"].split('"name": dyn(variables.roleName + "-bind")')[1]
+check("aggregationRule" not in sib and "custom-role\"" not in sib.replace('custom-role-bind', ''), "the sibling has no aggregationRule and no custom-role label")
 check(gp["generate"] == [{"expression": 'generator.Apply("", variables.role)'}], "it generates one cluster-scoped object set")
 
 vp = named(docs, "ValidatingPolicy")["cr-custom-role-requests"]["spec"]
@@ -109,11 +115,11 @@ for needle in ("labelled krateo.io/custom-role-request", "at most 40 characters"
 
 dp = named(docs, "DeletingPolicy")["cr-custom-roles-gc"]["spec"]
 conds = {c["name"]: c["expression"] for c in dp["conditions"]}
-check(dp["matchConstraints"]["objectSelector"]["matchLabels"] == {"krateo.io/custom-role": "true"}, "the GC selects labelled ClusterRoles")
-check("startsWith(\"krateo-custom-role-\")" in conds["is-a-custom-role-by-prefix-and-label"]
-      and 'krateo.io/custom-role"].orValue("") == "true"' in conds["is-a-custom-role-by-prefix-and-label"],
-      "...and the condition requires the prefix AND the label, never the name alone")
-check('"krateo-custom-role-" + c.metadata.name + "-" + string(c.metadata.uid).substring(0, 8) == object.metadata.name' in conds["its-request-is-gone"]
+c1 = conds["is-ours-by-prefix-and-label"]
+check("startsWith(\"krateo-custom-role-\")" in c1 and 'krateo.io/custom-role"].orValue("") == "true"' in c1
+      and 'endsWith("-bind")' in c1 and 'krateo.io/custom-role-bind"].orValue("") == "true"' in c1 and list(conds)[0] == "is-ours-by-prefix-and-label",
+      "the GC's FIRST condition requires the prefix AND a label (custom-role, or the -bind suffix AND custom-role-bind), never the name alone")
+check('"krateo-custom-role-" + c.metadata.name + "-" + string(c.metadata.uid).substring(0, 8) == (object.metadata.name.endsWith("-bind")' in conds["its-request-is-gone"]
       and f'"v1", "configmaps", "{NS}"' in conds["its-request-is-gone"],
       "...and deletes only a role no live request (same name and uid) in the namespace produces")
 check(dp["schedule"] == "*/1 * * * *", "the GC runs every minute by default")
@@ -126,10 +132,24 @@ mc = vap["matchConditions"][0]["expression"]
 check("system:serviceaccount:kyverno:kyverno-background-controller" in mc and "system:serviceaccount:kyverno:kyverno-cleanup-controller" in mc,
       "it applies to the two Kyverno controller ServiceAccounts, matched by username")
 check(vap["variables"][0]["expression"] == "request.operation == 'DELETE' ? oldObject : object", "on DELETE it reads oldObject")
-v0 = vap["validations"][0]["expression"]
-check('startsWith("krateo-custom-role-")' in v0 and "'krateo.io/custom-role'" in v0 and "== 'true'" in v0, "it requires the prefix AND the label")
+vv = {v["name"]: v["expression"] for v in vap["variables"]}
+check('startsWith("krateo-custom-role-")' in vv["isCustom"] and "'krateo.io/custom-role'" in vv["isCustom"] and "== 'true'" in vv["isCustom"] and "!variables.tname.endsWith('-bind')" in vv["isCustom"],
+      "a custom role is the prefix AND the label, and never a -bind name")
+check("endsWith('-bind')" in vv["isBind"] and "'krateo.io/custom-role-bind'" in vv["isBind"] and "!('krateo.io/custom-role' in variables.tlabels)" in vv["isBind"],
+      "a bind sibling is the prefix, the -bind suffix and the bind label, and not the custom-role label")
+check(vap["validations"][0]["expression"] == "variables.isCustom || variables.isBind", "a controller may write only one of those two shapes")
+vx = {n: v["expression"] for n, v in enumerate(vap["validations"])}
+allv = "\n".join(vx.values())
+check("aggregate-to-" in allv and "'krateo.io/capability'" in allv and "'krateo.io/capability-id'" in allv, "a generated role may not carry aggregate-to-*, krateo.io/capability or capability-id")
+check("size(s.matchLabels) == 1" in allv and "!has(s.matchExpressions)" in allv and "'krateo.io/capability-id' in s.matchLabels" in allv,
+      "a custom role aggregates only matchLabels {krateo.io/capability-id: <id>} selectors")
+check("request.operation == 'CREATE' && size(variables.newRules) == 0" in allv and "size(variables.newRules) == 0 || variables.newRules == variables.oldRules" in allv and "object.rules != null" in vv["newRules"],
+      "a custom role has no rules on CREATE, and an UPDATE leaves them as they were or blank, never set")
+check("variables.newRules == [{'apiGroups': ['rbac.authorization.k8s.io'], 'resources': ['clusterroles'], 'verbs': ['bind'], 'resourceNames': [string(variables.siblingOf)]}]" in allv
+      and "!has(object.aggregationRule)" in allv and "siblingOf" in vv,
+      "a bind sibling has EXACTLY one rule, bind on clusterroles naming exactly its own custom role (derived from its name), and no aggregationRule")
 v1 = vap["validations"][1]["expression"]
-check("request.operation != 'UPDATE'" in v1 and 'oldObject.metadata.name.startsWith("krateo-custom-role-")' in v1 and "oldObject.metadata.labels['krateo.io/custom-role'] == 'true'" in v1,
+check("request.operation != 'UPDATE'" in v1 and 'oldObject.metadata.name.startsWith("krateo-custom-role-")' in v1 and "oldObject.metadata.labels['krateo.io/custom-role'] == 'true'" in v1 and "oldObject.metadata.labels['krateo.io/custom-role-bind'] == 'true'" in v1,
       "on UPDATE the label must already be on the OLD object (and on the new one, by the first rule): nobody labels a built-in")
 check(named(docs, "ValidatingAdmissionPolicyBinding")["cr-custom-roles-controllers"]["spec"]["validationActions"] == ["Deny"], "the binding denies")
 
@@ -159,6 +179,15 @@ bad = [(n, r) for n, r in admin_rules if "validatingadmissionpolicies" in r.get(
 check(not bad, f"PREMISE: admins cannot touch the admission policy that narrows the controllers {bad}")
 config_rules = [(n, r) for n, r in admin_rules if "configmaps" in r.get("resources", [])]
 check(config_rules == [("cr-custom-role-requests", role["rules"][0])], "admins hold ConfigMap access only through the namespaced Role")
+
+# --- the admins' bind grant for generated roles --------------------------------------------------------------
+agg = named(docs, "ClusterRole")["cr-catalog-bind-custom"]
+check(agg["aggregationRule"] == {"clusterRoleSelectors": [{"matchLabels": {"krateo.io/custom-role-bind": "true"}}]} and not agg.get("rules"),
+      "the chart owns an aggregated ClusterRole that selects ONLY the bind label, and has no rules of its own")
+crb = named(docs, "ClusterRoleBinding")["cr-catalog-bind-custom"]
+check(crb["roleRef"]["name"] == "cr-catalog-bind-custom" and crb["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io", "kind": "Group", "name": "admins"}],
+      "...bound to catalog.adminGroups")
+check(not [d for d in default if d["metadata"]["name"] == "cr-catalog-bind-custom"], "...and absent when customRoles is off")
 
 # --- the chart gives the Kyverno controllers nothing ----------------------------------------------------
 kyverno_subjects = [d["metadata"]["name"] for d in docs if d["kind"] in ("RoleBinding", "ClusterRoleBinding")
