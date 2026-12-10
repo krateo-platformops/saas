@@ -5,15 +5,14 @@ raw verbs x resources. The emitted ClusterRole carries an aggregationRule with o
 selector per selected capability (krateo.io/capability-id), so the apiserver keeps
 its rules in sync natively - CRD-free.
 
-KNOWN LIMITATION (verified in the snowplow codebase): ClusterRole is
-cluster-scoped, and snowplow's /call endpoint currently only routes NAMESPACED
-writes - it requires a non-empty `namespace` query param
-(internal/handlers/util/nsn.go ParseNamespacedName) and always builds a
-namespaced apiserver path except for the core `namespaces` resource
-(internal/handlers/call.go buildURIPath). Submitting this form therefore needs
-snowplow-side support for cluster-scoped /call writes; until then, composed
-ClusterRoles must be applied by a controller/pipeline instead. The ref
-deliberately omits `namespace` (meaningless for cluster scope).
+The ClusterRole is cluster-scoped, so the submit is a cluster-scoped /call write: snowplow serves
+one when the `namespace` query param is ABSENT (snowplow issue #156), and the frontend omits it for
+a ref without a namespace. The ref deliberately omits `namespace` (meaningless for cluster scope).
+
+Who may create it: catalog.manage.enabled renders a ClusterRole granting `create` and `delete` on
+clusterroles to catalog.adminGroups, and a ValidatingAdmissionPolicy that lets them create only a
+krateo-role-* aggregation role labelled krateo.io/custom-role=true with no raw rules (see
+rbac.catalog-manage.yaml and guard.catalog-manage.yaml).
 */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
@@ -24,6 +23,7 @@ metadata:
     "krateo.io/verbose": "true"
 spec:
   widgetData:
+    layout: vertical
     schema:
       type: object
       required:
@@ -32,23 +32,44 @@ spec:
       properties:
         name:
           type: string
-          description: Custom role name (suffix appended to {{ .Values.aggregationRoles.namePrefix }})
-        title:
-          type: string
-          description: Human-readable title for the custom role
+          title: Name
+          titleKey: app.capabilities.role-fields.name-title
+          description: {{ printf "Lower-case letters, digits and dashes. The role is created as %s<name>." .Values.aggregationRoles.namePrefix | quote }}
+          descriptionKey: app.capabilities.role-fields.name-description
+          pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+          maxLength: 63
         capabilities:
           type: array
-          description: Capabilities to include in the custom role
+          title: Capabilities
+          titleKey: app.capabilities.role-fields.capabilities-title
+          description: Pick from the capabilities installed on this Platform. The role can do what they allow, together.
+          descriptionKey: app.capabilities.role-fields.capabilities-description
           items:
             type: string
             enum: []
+        title:
+          type: string
+          title: Title
+          titleKey: app.capabilities.role-fields.title-title
+          description: Optional. A readable name shown in lists. Defaults to the name.
+          descriptionKey: app.capabilities.role-fields.title-description
+    buttonConfig:
+      primary:
+        label: Create role
+        labelKey: app.capabilities.role-form.submit
+      secondary:
+        label: Cancel
+        labelKey: app.capabilities.role-form.cancel
+        navigateTo: {{ .Values.composer.page.navPath | quote }}
     submitActionId: create-custom-role
     actions:
       rest:
         - id: create-custom-role
           resourceRefId: clusterrole-to-post
           type: rest
+          # TODO(i18n): built from the response (the role's name); see form.role-grant.yaml.
           successMessage: '${ "Custom role " + .response.metadata.name + " created" }'
+          onSuccessNavigateTo: {{ .Values.composer.page.navPath | quote }}
           payloadToOverride:
           - name: metadata
             value: >

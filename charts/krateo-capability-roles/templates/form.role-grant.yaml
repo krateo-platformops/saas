@@ -25,43 +25,73 @@ metadata:
     "krateo.io/verbose": "true"
 spec:
   widgetData:
+    layout: vertical
     schema:
       type: object
       required:
-        - name
-        - namespace
-        - role
         - subjectKind
         - subjectName
+        - role
+        - namespace
+        - name
       properties:
-        name:
-          type: string
-          description: RoleBinding name
-        namespace:
-          type: string
-          description: Target namespace for the grant
-          enum: []
-        role:
-          type: string
-          description: Role (or single capability) to grant
-          enum: []
         subjectKind:
           type: string
-          description: Subject kind
+          title: Subject kind
+          titleKey: app.capabilities.grant-fields.subject-kind-title
+          description: Who receives the role.
+          descriptionKey: app.capabilities.grant-fields.subject-kind-description
           enum:
             - User
             - Group
             - ServiceAccount
         subjectName:
           type: string
-          description: Subject name
+          title: Subject name
+          titleKey: app.capabilities.grant-fields.subject-name-title
+          description: The user or group name as the sign-in provider sends it. For a service account, its name in the namespace below.
+          descriptionKey: app.capabilities.grant-fields.subject-name-description
+        role:
+          type: string
+          title: Role
+          titleKey: app.capabilities.grant-fields.role-title
+          description: A predefined role, a custom role, or a single capability.
+          descriptionKey: app.capabilities.grant-fields.role-description
+          enum: []
+        namespace:
+          type: string
+          title: Namespace
+          titleKey: app.capabilities.grant-fields.namespace-title
+          description: Where the role applies. The grant gives nothing outside it.
+          descriptionKey: app.capabilities.grant-fields.namespace-description
+          enum: []
+        name:
+          type: string
+          title: Grant name
+          titleKey: app.capabilities.grant-fields.name-title
+          description: The RoleBinding's name in that namespace. Lower-case letters, digits and dashes.
+          descriptionKey: app.capabilities.grant-fields.name-description
+          pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+          maxLength: 63
+    buttonConfig:
+      primary:
+        label: Grant role
+        labelKey: app.capabilities.grant-form.submit
+      secondary:
+        label: Cancel
+        labelKey: app.capabilities.grant-form.cancel
+        navigateTo: {{ .Values.composer.page.navPath | quote }}
     submitActionId: create-role-grant
     actions:
       rest:
         - id: create-role-grant
           resourceRefId: rolebinding-to-post
           type: rest
+          # TODO(i18n): this toast is built from the response (the role and the namespace), which a
+          # catalog key cannot carry. Convert it to successMessageKey plus the parameterised-key
+          # fields (<field>Params) once the frontend ships them; until then it stays English.
           successMessage: '${ "Granted " + .response.roleRef.name + " in namespace " + .response.metadata.namespace }'
+          onSuccessNavigateTo: {{ .Values.composer.page.navPath | quote }}
           payloadToOverride:
           - name: metadata
             value: >

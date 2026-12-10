@@ -5,20 +5,21 @@ metadata:
   name: {{ .Release.Name }}-capability-catalog-table
   namespace: {{ .Release.Namespace }}
 spec:
+  keyExtras: [projects, kind, view]
   widgetData:
     allowedResources: []
     columns:
     - title: Title
+      titleKey: app.capabilities.catalog-columns.title
       valueKey: title
     - title: Capability
+      titleKey: app.capabilities.catalog-columns.capability
       valueKey: id
-    - title: ClusterRole
-      valueKey: name
-    - title: Enforcement
-      valueKey: enforcement
     - title: Requires ACR
+      titleKey: app.capabilities.catalog-columns.requires-acr
       valueKey: requiresAcr
     - title: Aggregates to
+      titleKey: app.capabilities.catalog-columns.aggregates-to
       valueKey: aggregateTo
     # Rows are bound through `dataSource` (with `pagination`), the current Table widget
     # schema. The older `data`/`pageSize` are not in the Table CRD: the apiserver prunes
@@ -34,9 +35,7 @@ spec:
           | map([
               { valueKey:"title",       kind:"jsonSchemaType", type:"string", stringValue:(.title // "") },
               { valueKey:"id",          kind:"jsonSchemaType", type:"string", stringValue:(.id // "") },
-              { valueKey:"name",        kind:"jsonSchemaType", type:"string", stringValue:(.name // "") },
-              { valueKey:"enforcement", kind:"jsonSchemaType", type:"string", stringValue:(.enforcement // "") },
-              { valueKey:"requiresAcr", kind:"jsonSchemaType", type:"string", stringValue:(.requiresAcr // "") },
+              { valueKey:"requiresAcr", kind:"jsonSchemaType", type:"string", stringValue:((.requiresAcr // "") | if . == "" then "—" else . end) },
               { valueKey:"aggregateTo", kind:"jsonSchemaType", type:"string", stringValue:(.aggregateTo // "") }
           ])
         }

@@ -20,3 +20,12 @@ annotations:
   krateo.io/maturity: alpha
   krateo.io/display-name: Krateo Capability Roles
   krateoSupportedVersion: "2.7.0"
+  # The page keys its text (app.capabilities.*, frontend ui/src/i18n en.json and it.json).
+  krateo.io/requires-frontend: ">= 1.8.198"
+  krateo.io/requires-frontend-reason: "(c) cosmetic: below 1.8.198 the catalog has no app.capabilities entries, so the page shows its English literals in every language; nothing else changes"
+  # Table rowActions visibleWhenKey (Delete only on a custom role with no grants), first published in frontend-crds 1.8.187. tests/test_widget_crds.py validates every widget against the CRDs at this floor.
+  krateo.io/requires-frontend-crd: ">= 1.8.187"
+  krateo.io/requires-frontend-crd-reason: "(a) silently pruned field: below 1.8.187 the Table CRD does not declare visibleWhenKey on a row action, so the apiserver drops it and every custom role row offers Delete, including one that still has grants"
+  # The Recent role changes card reads the portal's audit RESTAction (composer.page.recentChanges.apiRef).
+  krateo.io/requires-portal: ">= 1.8.294"
+  krateo.io/requires-portal-reason: "(b) loud runtime failure: below 1.8.294 the audit-page chart ships no audit-recent-role-changes RESTAction, so the Recent role changes card reads 'could not be read'; set composer.page.recentChanges.enabled=false to leave the card out"

@@ -118,6 +118,34 @@ composer:
     # type: string
     # @schema
     navIcon: fa-user-shield
+    # @schema
+    # description: The Recent role changes card, which reads RoleBinding and ClusterRole writes of the last 7 days from a portal RESTAction (the audit-page chart), so no audit query is copied into this chart. Needs a portal that ships it (Chart.yaml krateo.io/requires-portal).
+    # type: object
+    # @schema
+    recentChanges:
+      # @schema
+      # description: Render the Recent role changes card
+      # type: boolean
+      # default: true
+      # @schema
+      enabled: true
+      # @schema
+      # description: The portal RESTAction the card reads
+      # type: object
+      # @schema
+      apiRef:
+        # @schema
+        # description: Name of the RESTAction
+        # type: string
+        # default: audit-recent-role-changes
+        # @schema
+        name: audit-recent-role-changes
+        # @schema
+        # description: "Namespace of the RESTAction: the audit-page chart's `namespace` value"
+        # type: string
+        # default: krateo-audit
+        # @schema
+        namespace: krateo-audit
 
 # @schema
 # description: Admin grants for the capability catalog page and the role-grant form, which run as the signed-in user. Renders a read ClusterRole (get/list/watch on ALL clusterroles, since RBAC cannot filter by label) and a bind ClusterRole (bind on exactly the ClusterRoles this chart renders, by resourceNames, plus extraBindableRoles), each bound to adminGroups. Never grants escalate. Cluster-scoped, so list platform administrators only, never a tenant group.
@@ -146,6 +174,17 @@ catalog:
   #   type: string
   # @schema
   extraBindableRoles: []
+  # @schema
+  # description: Grants for the Capabilities & roles page's Grants list, Revoke, custom-role form and Delete, separate from the catalog read and bind grants above (which are unchanged). Renders three ClusterRoles bound to adminGroups (get/list/watch on rolebindings, delete on rolebindings, create/delete on clusterroles) and a ValidatingAdmissionPolicy that narrows them: Kubernetes RBAC cannot scope a delete by label or name prefix, so the policy lets those groups delete only RoleBindings labelled krateo.io/capability-grant=true and only custom roles (name prefix plus krateo.io/custom-role=true), and create only a custom role. The policy cannot tell the portal from kubectl, so it limits those groups' deletes and creates everywhere, and it is a seatbelt rather than a boundary against cluster-admin. Needs Kubernetes 1.30 or later (admissionregistration.k8s.io/v1 ValidatingAdmissionPolicy).
+  # type: object
+  # @schema
+  manage:
+    # @schema
+    # description: Render the manage grants and the guard. Off by default: it gives the admin groups delete on every RoleBinding and create/delete on ClusterRoles (narrowed by the guard).
+    # type: boolean
+    # default: false
+    # @schema
+    enabled: false
 
 # @schema
 # description: Tenant read access to the resources a tenant's compositions manage. Renders the aggregating ClusterRole <aggregationRoles.namePrefix><roleName>, a Kyverno GeneratingPolicy that binds it with a namespaced RoleBinding in every tenant namespace, and a Kyverno ValidatingPolicy that keeps it read-only and Secret-free (policies.kyverno.io/v1). Requires Kyverno 3.9.2 (v1.19) installed with policies/kyverno/kyverno-values.yaml (the controller permissions these policies need).
