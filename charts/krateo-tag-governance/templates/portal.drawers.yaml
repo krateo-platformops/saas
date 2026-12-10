@@ -58,15 +58,15 @@ spec:
     bordered: true
     column: 1
     items:
-    - {label: Namespace, value: ""}
-    - {label: Kind, value: ""}
-    - {label: Name, value: ""}
+    - {label: Namespace, labelKey: app.tag-governance.fix-facts.namespace.label, value: ""}
+    - {label: Kind, labelKey: app.tag-governance.fix-facts.kind.label, value: ""}
+    - {label: Name, labelKey: app.tag-governance.fix-facts.name.label, value: ""}
   widgetDataTemplate:
     - forPath: items
       expression: >-
-        ${ [ { label: "Namespace", value: (.rowNamespace // "") },
-             { label: "Kind", value: (.rowKind // "") },
-             { label: "Name", value: (.rowName // "") } ] }
+        ${ [ { label: "Namespace", labelKey: "app.tag-governance.fix-facts.namespace.label", value: (.rowNamespace // "") },
+             { label: "Kind", labelKey: "app.tag-governance.fix-facts.kind.label", value: (.rowKind // "") },
+             { label: "Name", labelKey: "app.tag-governance.fix-facts.name.label", value: (.rowName // "") } ] }
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
@@ -93,9 +93,11 @@ spec:
         tagKey:
           type: string
           description: Tag key to set
+          descriptionKey: app.tag-governance.fix-form.tag-key-description
         tagValue:
           type: string
           description: Tag value to set
+          descriptionKey: app.tag-governance.fix-form.tag-value-description
     propertiesToHide: [namespace, kind, name]
     fieldLayout:
     - fields: [tagKey, tagValue]
@@ -103,8 +105,10 @@ spec:
     buttonConfig:
       primary:
         label: Apply tag
+        labelKey: app.tag-governance.fix-form.submit
       secondary:
         label: Cancel
+        labelKey: app.common.action.cancel
     submitActionId: remediate-tags
     actions:
       rest:
@@ -173,15 +177,15 @@ spec:
     bordered: true
     column: 1
     items:
-    - {label: Namespace, value: ""}
-    - {label: Kind, value: ""}
-    - {label: Name, value: ""}
+    - {label: Namespace, labelKey: app.tag-governance.delegate-facts.namespace.label, value: ""}
+    - {label: Kind, labelKey: app.tag-governance.delegate-facts.kind.label, value: ""}
+    - {label: Name, labelKey: app.tag-governance.delegate-facts.name.label, value: ""}
   widgetDataTemplate:
     - forPath: items
       expression: >-
-        ${ [ { label: "Namespace", value: (if (.rowNamespace // "") == "" then "— (cluster-scoped)" else .rowNamespace end) },
-             { label: "Kind", value: (.rowKind // "") },
-             { label: "Name", value: (.rowName // "") } ] }
+        ${ [ { label: "Namespace", labelKey: "app.tag-governance.delegate-facts.namespace.label", value: (if (.rowNamespace // "") == "" then "— (cluster-scoped)" else .rowNamespace end) },
+             { label: "Kind", labelKey: "app.tag-governance.delegate-facts.kind.label", value: (.rowKind // "") },
+             { label: "Name", labelKey: "app.tag-governance.delegate-facts.name.label", value: (.rowName // "") } ] }
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
@@ -207,16 +211,20 @@ spec:
         assignee:
           type: string
           description: User or group the remediation is delegated to
+          descriptionKey: app.tag-governance.delegate-form.assignee-description
         note:
           type: string
           description: Optional note for the assignee
+          descriptionKey: app.tag-governance.delegate-form.note-description
     propertiesToHide: [namespace, kind, name]
     initialValues: {}
     buttonConfig:
       primary:
         label: Delegate
+        labelKey: app.tag-governance.delegate-form.submit
       secondary:
         label: Cancel
+        labelKey: app.common.action.cancel
     submitActionId: delegate-remediation
     actions:
       rest:
@@ -224,6 +232,7 @@ spec:
           resourceRefId: event-to-post
           type: rest
           successMessage: Delegation sent to the assignee.
+          successMessageKey: app.tag-governance.delegate-form.success
           # Placeholder: the widgetDataTemplate below replaces this value with the row's target
           # inside the expression (the form carries only assignee and note).
           payloadToOverride:

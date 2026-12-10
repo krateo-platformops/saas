@@ -34,13 +34,16 @@ spec:
         target:
           type: string
           description: Non-compliant resource to delegate (namespace/Kind/name)
+          descriptionKey: app.tag-governance.delegation-form.target-description
           enum: []
         assignee:
           type: string
           description: User or group the remediation is delegated to
+          descriptionKey: app.tag-governance.delegation-form.assignee-description
         note:
           type: string
           description: Optional note for the assignee
+          descriptionKey: app.tag-governance.delegation-form.note-description
     submitActionId: delegate-remediation
     actions:
       rest:
