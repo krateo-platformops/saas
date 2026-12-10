@@ -16,10 +16,19 @@ offers Fix tag only on those kinds, canFix). One row action, one cell and one dr
 many kinds are configured; the plural resource is read from the configured entry, never inferred.
 Only namespaced kinds can be remediated (snowplow routes namespaced writes only): a cluster-scoped row
 shows Delegate alone.
+
+A hidden field never reaches a submit. The Form renders only the schema properties that are not in
+propertiesToHide, and antd's onFinish yields registered (rendered) fields only, so `.json.namespace`,
+`.json.kind` and `.json.name` are null at submit time: the payload overrides see just the VISIBLE fields.
+The Delegate drawer therefore does not read the target from `.json`: the row's target is known when the
+widget resolves, so its widgetDataTemplate writes the Event body that does not depend on the form
+(`actions.rest[0].payload`: namespace, involvedObject, reason, type, source) and the one override that
+does (`message`, which names the assignee and the note) with the target already inside it.
 */}}
 {{- $ns := .Release.Namespace }}
 {{- $rel := .Release.Name }}
 {{- $targets := .Values.governance.remediation.targets | toJson }}
+{{- $kinds := .Values.governance.kinds | toJson }}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
 metadata:
@@ -209,37 +218,46 @@ spec:
           resourceRefId: event-to-post
           type: rest
           successMessage: Delegation sent to the assignee.
+          # Placeholder: the widgetDataTemplate below replaces this value with the row's target
+          # inside the expression (the form carries only assignee and note).
           payloadToOverride:
-          - name: metadata
-            value: >-
-              ${
-                {
-                  generateName: "tag-remediation-",
-                  namespace: (if (.json.namespace // "") == "" then "default" else .json.namespace end)
-                }
-              }
-          - name: involvedObject
-            value: >-
-              ${ { kind: .json.kind, name: .json.name, namespace: (.json.namespace // "") } }
-          - name: reason
-            value: {{ .Values.notifications.eventReason | quote }}
-          - name: type
-            value: "Warning"
           - name: message
-            value: >-
-              ${
-                "Tag remediation for " + (.json.namespace // "") + "/" + .json.kind + "/" + .json.name
-                + " delegated to " + .json.assignee
-                + (if (.json.note // "") != "" then " - " + .json.note else "" end)
-              }
-          - name: source
-            value: '${ { component: "krateo-tag-governance" } }'
+            value: '${ "Tag remediation delegated to " + .json.assignee }'
           headers:
           - "Content-Type: application/json"
   widgetDataTemplate:
     - forPath: initialValues
       expression: >-
         ${ { namespace: (.rowNamespace // ""), kind: (.rowKind // ""), name: (.rowName // "") } }
+    # The Event body that does not depend on the form. Written only for a real row (kind and name set).
+    # involvedObject carries the row's apiVersion when the kind is governed (governance.kinds); a
+    # cluster-scoped row has no namespace, and its Event is created in `default`.
+    - forPath: actions.rest[0].payload
+      expression: >-
+        ${
+          (.rowNamespace // "") as $ns | (.rowKind // "") as $k | (.rowName // "") as $n
+          | select($k != "" and $n != "")
+          | ({{ $kinds }} | map(select(.kind == $k)) | .[0].apiVersion) as $av
+          | {
+              metadata: { generateName: "tag-remediation-", namespace: (if $ns == "" then "default" else $ns end) },
+              involvedObject: ({ kind: $k, name: $n }
+                + (if $ns != "" then { namespace: $ns } else {} end)
+                + (if $av != null then { apiVersion: $av } else {} end)),
+              reason: {{ .Values.notifications.eventReason | quote }},
+              type: "Warning",
+              source: { component: "krateo-tag-governance" }
+            }
+        }
+    # The message names the target (kind/namespace/name), the assignee and the note. The target is
+    # written into the expression as a jq string literal; assignee and note come from the form.
+    - forPath: actions.rest[0].payloadToOverride[0].value
+      expression: >-
+        ${
+          (.rowNamespace // "") as $ns | (.rowKind // "") as $k | (.rowName // "") as $n
+          | select($k != "" and $n != "")
+          | ("Tag remediation for " + $k + " " + (if $ns == "" then "" else $ns + "/" end) + $n + " delegated to ") as $head
+          | "${ " + ($head | @json) + " + .json.assignee + (if (.json.note // \"\") != \"\" then \" - \" + .json.note else \"\" end) }"
+        }
   resourcesRefs:
     items:
       - id: event-to-post

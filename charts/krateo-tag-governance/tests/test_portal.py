@@ -398,6 +398,73 @@ check(set(bad3["extras"]) != all_used, "control: a row action missing an extras 
 bad4 = copy.deepcopy(drawer_widgets[0]); bad4["spec"]["widgetDataTemplate"][0]["expression"] += " | .extras.rowName"
 check(bool(re.search(r"\.extras\b", json.dumps(bad4["spec"]))), "control: a .extras.<key> read is flagged")
 
+# ---- Delegate submit, end to end: row -> drawer widget -> form values -> Event payload ----------------------
+# What the browser does (frontend ui/src/widgets/Form: antd onFinish yields only the fields that are RENDERED,
+# so a schema property in propertiesToHide is absent from the submitted values; hooks/buildPayload.ts:
+# payload (action) < payloadToOverride, each `${ }` override evaluated by snowplow /jq over {json: <values>}).
+def submitted_values(form_widget, typed):
+    """The values onFinish yields: rendered schema properties only, as typed."""
+    hide = set(form_widget["spec"]["widgetData"].get("propertiesToHide") or [])
+    props = form_widget["spec"]["widgetData"]["schema"]["properties"]
+    return {k: v for k, v in typed.items() if k in props and k not in hide}
+
+
+def event_body(form_widget, row, typed):
+    """The body the Delegate form POSTs for a row (extras) and what the person typed."""
+    resolved = applied(form_widget, row)["spec"]["widgetData"]
+    action = next(a for a in resolved["actions"]["rest"] if a["id"] == resolved["submitActionId"])
+    body = copy.deepcopy(action.get("payload") or {})
+    values = {"json": submitted_values(form_widget, typed)}
+    for o in action.get("payloadToOverride") or []:
+        v = o["value"]
+        if isinstance(v, str) and v.strip().startswith("${"):
+            r = run(["jq", "-c", v.strip()[2:-1].strip()], input=json.dumps(values))
+            v = json.loads(r.stdout) if r.returncode == 0 and r.stdout.strip() else None
+        cur = body
+        parts = o["name"].split(".")
+        for part in parts[:-1]:
+            cur = cur.setdefault(part, {})
+        cur[parts[-1]] = v
+    return body
+
+
+dform = next(w for w in widgets if w["kind"] == "Form" and w["metadata"]["name"].endswith("tag-delegate-form"))
+row = {"rowNamespace": "zz-example-ns", "rowKind": "Deployment", "rowName": "zz-example-app"}
+ev = event_body(dform, row, {"assignee": "sre", "note": "please fix", "namespace": "", "kind": "", "name": ""})
+check(ev.get("metadata", {}).get("namespace") == "zz-example-ns", f"Delegate: the Event is created in the target's namespace ({ev.get('metadata')})")
+check(ev.get("metadata", {}).get("generateName") == "tag-remediation-", "Delegate: Event is named by generateName")
+io = ev.get("involvedObject") or {}
+check(io.get("kind") == "Deployment" and io.get("name") == "zz-example-app" and io.get("namespace") == "zz-example-ns",
+      f"Delegate: involvedObject kind/name/namespace are the target's ({io})")
+check(io.get("apiVersion") == "apps/v1", "Delegate: involvedObject.apiVersion comes from governance.kinds")
+check(ev.get("reason") == "TagRemediationDelegated" and ev.get("type") == "Warning"
+      and ev.get("source") == {"component": "krateo-tag-governance"}, "Delegate: reason, type and source are set")
+msg = ev.get("message") or ""
+check("Deployment" in msg and "zz-example-ns/zz-example-app" in msg and "sre" in msg and "please fix" in msg,
+      f"Delegate: the message names kind, namespace/name, assignee and note ({msg!r})")
+# the Alert selects on the Event's reason: the Event must carry the reason the Alert looks for
+alert = next(d for d in docs_of(render("portal.enabled=true")) if d["kind"] == "Alert")
+check(f"= '{ev.get('reason')}'" in alert["spec"]["where"], "Delegate: the Event reason is the one the platform Alert selects on")
+# a note is optional
+ev2 = event_body(dform, row, {"assignee": "sre"})
+check((ev2.get("message") or "").endswith("delegated to sre"), f"Delegate: no note, no dangling separator ({ev2.get('message')!r})")
+# cluster-scoped row: no namespace on the object, Event lands in default
+ev3 = event_body(dform, {"rowNamespace": "", "rowKind": "Namespace", "rowName": "zz-example-cluster"}, {"assignee": "sre"})
+check(ev3["metadata"]["namespace"] == "default" and ev3["involvedObject"] == {"kind": "Namespace", "name": "zz-example-cluster", "apiVersion": "v1"},
+      f"Delegate: a cluster-scoped target is created in default with no namespace on involvedObject ({ev3.get('involvedObject')})")
+# a hostile-looking note stays data
+ev4 = event_body(dform, row, {"assignee": "sre", "note": 'quote " and ${ .x }'})
+check(ev4["message"].endswith('quote " and ${ .x }'), "Delegate: a note with quotes is carried verbatim")
+# control: the simulation really drops hidden fields (what makes a `.json.kind` override read null)
+check(submitted_values(dform, {"assignee": "sre", "kind": "Deployment"}) == {"assignee": "sre"},
+      "control: hidden form fields (propertiesToHide) are absent from the submitted values")
+# control: an override reading the hidden fields yields null, the live defect
+check(event_body(
+    {"spec": {"widgetData": {**dform["spec"]["widgetData"], "actions": {"rest": [{"id": "delegate-remediation", "payloadToOverride": [
+        {"name": "involvedObject", "value": "${ { kind: .json.kind, name: .json.name } }"}]}]}}}}, row,
+    {"assignee": "sre", "kind": "Deployment", "name": "x"})["involvedObject"] == {"kind": None, "name": None},
+      "control: a payload override reading the hidden fields gets null (the defect this guards)")
+
 print()
 if fails:
     print(f"{len(fails)} check(s) failed"); sys.exit(1)
