@@ -2,6 +2,18 @@
 
 Mechanism chart for the capability catalog + role model. CRD-free, native RBAC only.
 
+## Where the page lives
+
+Every portal object (the Capabilities & roles page, the create pages, widgets, forms, tables, RESTActions)
+renders into `portal.namespace` (default `krateo-capabilities`), which the chart creates, and never into the
+portal shell's namespace: the shell's Role there lets every signed-in tenant read widgets and RESTActions. A Role
+and RoleBinding in `portal.namespace` grant `portal.readerGroups` (default `[admins]`) get/list on the widgets and get
+on RESTActions; the sidebar lists only the page roots the caller may list, so a group not listed never sees the
+entry. `tenants`, `system:*`, `*` and `""` are refused. The RoleBinding and custom-role request writes, the
+catalog grants and the policies are unchanged. Changing `portal.namespace` after install orphans the old one.
+`tests/test_page_placement.py` checks the render; `tests/e2e-page-rbac.sh` proves the denial and the allow with
+SubjectAccessReviews on kind.
+
 ## What it renders
 
 1. **Capability ClusterRoles** — one per entry in `capabilities`:

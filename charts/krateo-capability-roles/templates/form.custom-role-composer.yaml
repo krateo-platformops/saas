@@ -13,7 +13,7 @@ apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
 metadata:
   name: {{ .Release.Name }}-custom-role-composer
-  namespace: {{ .Release.Namespace }}
+  namespace: {{ .Values.portal.namespace }}
   annotations:
     "krateo.io/verbose": "true"
 spec:
@@ -99,5 +99,5 @@ spec:
         verb: POST
   apiRef:
     name: {{ .Release.Name }}-capability-catalog
-    namespace: {{ .Release.Namespace }}
+    namespace: {{ .Values.portal.namespace }}
 {{- end }}

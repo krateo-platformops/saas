@@ -9,7 +9,7 @@ They live in the page's own namespace, so the same platform admins who can read 
 them: one audience, no second namespace to reach.
 */}}
 {{- $r := .Release.Name }}
-{{- $ns := .Release.Namespace }}
+{{- $ns := .Values.portal.namespace }}
 {{- $nav := .Values.composer.page.navPath }}
 {{- $pages := list (dict "slug" "grant" "path" "grants" "form" "role-grant" "prompt" "I am on the Grant a role page. Help me choose the role and the namespace for this grant, and tell me what the grant will let the subject do.") }}
 {{- if .Values.customRoles.enabled }}
