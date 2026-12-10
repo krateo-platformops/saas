@@ -1,0 +1,14 @@
+# Values for `helm lint` and `helm template` only. The chart refuses to render with no store,
+# so lint needs one valid entry. Not installed anywhere and not shipped in the package.
+stores:
+  - name: gcp-secret-manager
+    provider: gcpsm
+    gcpsm:
+      projectID: my-project
+      auth:
+        workloadIdentity:
+          serviceAccountRef:
+            name: external-secrets
+            namespace: external-secrets
+          clusterLocation: europe-west1-b
+          clusterName: my-cluster

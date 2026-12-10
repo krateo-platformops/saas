@@ -22,4 +22,6 @@ annotations:
   krateoSupportedVersion: "2.7.0"
   # The page (portal.enabled) needs the row-action drawer extras (rowActions openDrawer `extras`), first published in frontend 1.8.193 and its frontend-crds. tests/test_portal.py validates every widget against the CRDs at this floor.
   krateo.io/requires-frontend: ">= 1.8.193"
+  krateo.io/requires-frontend-reason: "(b) loud runtime failure: below 1.8.193 the UI does not hand the clicked row to the drawer, so the Fix tag form has no resource-to-patch reference and its submit errors"
   krateo.io/requires-frontend-crd: ">= 1.8.193"
+  krateo.io/requires-frontend-crd-reason: "(a) silently pruned field: below 1.8.193 the Table CRD does not declare extras on the openDrawer action, so the apiserver drops it and the table stays Ready but loses the row-to-drawer mapping"

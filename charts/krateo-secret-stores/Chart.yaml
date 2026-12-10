@@ -1,6 +1,6 @@
 apiVersion: v2
 name: krateo-secret-stores
-description: External Secrets Operator ClusterSecretStores rendered from values, so the platform installer can declare secret stores as a pinned component. Renders nothing by default.
+description: External Secrets Operator ClusterSecretStores rendered from values, so the platform installer can declare secret stores as a pinned component. Refuses to render until a store is declared.
 type: application
 
 version: 0.1.0
