@@ -465,6 +465,19 @@ check(event_body(
     {"assignee": "sre", "kind": "Deployment", "name": "x"})["involvedObject"] == {"kind": None, "name": None},
       "control: a payload override reading the hidden fields gets null (the defect this guards)")
 
+# ---- Fix tag submit: the PATCH body and the URL target -------------------------------------------------------
+# Frontend hooks/useHandleActions.ts:269-271 rebuilds the request URL's name/namespace from the BUILT payload's
+# metadata (updateNameNamespace, hooks/actionUrls.ts:75-88), and the body is sent as is: so metadata.name and
+# metadata.namespace must be the target's, never null (a merge patch reads null as "delete the field").
+fform = next(w for w in widgets if w["kind"] == "Form" and w["metadata"]["name"].endswith("tag-fix-form"))
+patch = event_body(fform, row, {"tagKey": "zz-owner", "tagValue": "zz-team", "namespace": "", "kind": "", "name": ""})
+check(patch.get("metadata", {}).get("name") == "zz-example-app" and patch["metadata"].get("namespace") == "zz-example-ns",
+      f"Fix tag: the body's metadata.name/namespace are the target's, so the URL targets it ({patch.get('metadata')})")
+check(patch.get("metadata", {}).get("labels") == {"zz-owner": "zz-team"}, "Fix tag: the tag key/value land under metadata.labels")
+check(None not in (patch.get("metadata") or {}).values(), "Fix tag: no null metadata field in the patch body")
+check(next(a for a in fform["spec"]["widgetData"]["actions"]["rest"])["headers"] == ["Content-Type: application/merge-patch+json"],
+      "Fix tag: sent as a merge patch")
+
 print()
 if fails:
     print(f"{len(fails)} check(s) failed"); sys.exit(1)

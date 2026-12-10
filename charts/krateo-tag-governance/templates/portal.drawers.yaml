@@ -20,7 +20,7 @@ shows Delegate alone.
 A hidden field never reaches a submit. The Form renders only the schema properties that are not in
 propertiesToHide, and antd's onFinish yields registered (rendered) fields only, so `.json.namespace`,
 `.json.kind` and `.json.name` are null at submit time: the payload overrides see just the VISIBLE fields.
-The Delegate drawer therefore does not read the target from `.json`: the row's target is known when the
+Both drawers therefore do not read the target from `.json`: the row's target is known when the
 widget resolves, so its widgetDataTemplate writes the Event body that does not depend on the form
 (`actions.rest[0].payload`: namespace, involvedObject, reason, type, source) and the one override that
 does (`message`, which names the assignee and the note) with the target already inside it.
@@ -112,11 +112,10 @@ spec:
           resourceRefId: resource-to-patch
           type: rest
           successMessage: '${ "Tag applied to " + .response.metadata.name }'
+          # metadata.name / metadata.namespace are the row's, set by the widgetDataTemplate below: the
+          # frontend takes the request URL's name and namespace from the built payload's metadata, so
+          # they must be the target's (the form itself carries only the tag key and value).
           payloadToOverride:
-          - name: metadata.name
-            value: ${ .json.name }
-          - name: metadata.namespace
-            value: ${ .json.namespace }
           - name: metadata.labels
             value: '${ { (.json.tagKey): .json.tagValue } }'
           headers:
@@ -125,6 +124,13 @@ spec:
     - forPath: initialValues
       expression: >-
         ${ { namespace: (.rowNamespace // ""), kind: (.rowKind // ""), name: (.rowName // "") } }
+    - forPath: actions.rest[0].payload
+      expression: >-
+        ${
+          (.rowNamespace // "") as $ns | (.rowName // "") as $n
+          | select($ns != "" and $n != "")
+          | { metadata: { name: $n, namespace: $ns } }
+        }
   resourcesRefsTemplate:
     - iterator: >-
         ${ (.rowKind // "") as $k | (.rowNamespace // "") as $ns | (.rowName // "") as $n
