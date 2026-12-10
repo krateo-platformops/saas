@@ -23,7 +23,9 @@ CHART="$(dirname "$HERE")"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-crbs=$(helm template cr "$CHART" | grep -c '^kind: ClusterRoleBinding' || true)
+# catalog.enabled=false: the catalog admin grants are the only ClusterRoleBindings the chart renders, bound to
+# platform admin groups (tests/test_catalog_admin.py); this check is about tenant grants.
+crbs=$(helm template cr "$CHART" --set catalog.enabled=false | grep -c '^kind: ClusterRoleBinding' || true)
 if [ "$crbs" != "0" ]; then
   echo "FAIL  chart renders $crbs ClusterRoleBinding(s); tenant grants must be namespaced"
   exit 1
