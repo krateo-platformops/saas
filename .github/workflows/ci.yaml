@@ -79,6 +79,9 @@ jobs:
       - name: krateo-tag-governance portal page (defaults unchanged, grants, widgets validate against the frontend CRDs with controls)
         run: python charts/krateo-tag-governance/tests/test_portal.py
 
+      - name: krateo-tag-governance page text is keyed and the keys are pinned
+        run: python charts/krateo-tag-governance/tests/test_keys.py
+
       # Same Kyverno version the platform runs (chart 3.9.2). Checksum-verified.
       - name: Install Kyverno CLI v1.19.2
         env:

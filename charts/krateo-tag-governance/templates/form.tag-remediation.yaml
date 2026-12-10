@@ -64,9 +64,11 @@ spec:
         tagKey:
           type: string
           description: Tag key to set
+          descriptionKey: app.tag-governance.remediation-form.tag-key-description
         tagValue:
           type: string
           description: Tag value to set
+          descriptionKey: app.tag-governance.remediation-form.tag-value-description
     submitActionId: remediate-tags
     actions:
       rest:

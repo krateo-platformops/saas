@@ -1,0 +1,109 @@
+{
+  "Card/tg-tag-governance-new-policy": {
+    "titleKey": "app.tag-governance.new-policy-card.title"
+  },
+  "Descriptions/tg-tag-delegate-facts": {
+    "expr:items": [
+      "app.tag-governance.delegate-facts.kind.label",
+      "app.tag-governance.delegate-facts.name.label",
+      "app.tag-governance.delegate-facts.namespace.label"
+    ],
+    "items[0].labelKey": "app.tag-governance.delegate-facts.namespace.label",
+    "items[1].labelKey": "app.tag-governance.delegate-facts.kind.label",
+    "items[2].labelKey": "app.tag-governance.delegate-facts.name.label"
+  },
+  "Descriptions/tg-tag-fix-facts": {
+    "expr:items": [
+      "app.tag-governance.fix-facts.kind.label",
+      "app.tag-governance.fix-facts.name.label",
+      "app.tag-governance.fix-facts.namespace.label"
+    ],
+    "items[0].labelKey": "app.tag-governance.fix-facts.namespace.label",
+    "items[1].labelKey": "app.tag-governance.fix-facts.kind.label",
+    "items[2].labelKey": "app.tag-governance.fix-facts.name.label"
+  },
+  "Form/tg-tag-delegate-form": {
+    "actions.rest[0].successMessageKey": "app.tag-governance.delegate-form.success",
+    "buttonConfig.primary.labelKey": "app.tag-governance.delegate-form.submit",
+    "buttonConfig.secondary.labelKey": "app.common.action.cancel",
+    "schema.properties.assignee.descriptionKey": "app.tag-governance.delegate-form.assignee-description",
+    "schema.properties.note.descriptionKey": "app.tag-governance.delegate-form.note-description"
+  },
+  "Form/tg-tag-delegation-form": {
+    "schema.properties.assignee.descriptionKey": "app.tag-governance.delegation-form.assignee-description",
+    "schema.properties.note.descriptionKey": "app.tag-governance.delegation-form.note-description",
+    "schema.properties.target.descriptionKey": "app.tag-governance.delegation-form.target-description"
+  },
+  "Form/tg-tag-fix-form": {
+    "buttonConfig.primary.labelKey": "app.tag-governance.fix-form.submit",
+    "buttonConfig.secondary.labelKey": "app.common.action.cancel",
+    "schema.properties.tagKey.descriptionKey": "app.tag-governance.fix-form.tag-key-description",
+    "schema.properties.tagValue.descriptionKey": "app.tag-governance.fix-form.tag-value-description"
+  },
+  "Form/tg-tag-policy-form": {
+    "schema.properties.action.descriptionKey": "app.tag-governance.policy-form.action-description",
+    "schema.properties.allowedValues.descriptionKey": "app.tag-governance.policy-form.allowed-values-description",
+    "schema.properties.matchKinds.descriptionKey": "app.tag-governance.policy-form.match-kinds-description",
+    "schema.properties.message.descriptionKey": "app.tag-governance.policy-form.message-description",
+    "schema.properties.pattern.descriptionKey": "app.tag-governance.policy-form.pattern-description",
+    "schema.properties.ruleType.descriptionKey": "app.tag-governance.policy-form.rule-type-description",
+    "schema.properties.tagKey.descriptionKey": "app.tag-governance.policy-form.tag-key-description",
+    "schema.properties.tags.descriptionKey": "app.tag-governance.policy-form.tags-description",
+    "schema.properties.title.descriptionKey": "app.tag-governance.policy-form.title-description"
+  },
+  "Form/tg-tag-remediation-form-deployments": {
+    "schema.properties.tagKey.descriptionKey": "app.tag-governance.remediation-form.tag-key-description",
+    "schema.properties.tagValue.descriptionKey": "app.tag-governance.remediation-form.tag-value-description"
+  },
+  "PageHeader/tg-tag-governance-header": {
+    "subtitleKey": "app.tag-governance.header.subtitle",
+    "titleKey": "app.tag-governance.header.title"
+  },
+  "Paragraph/tg-tag-governance-heading-policies": {
+    "textKey": "app.tag-governance.heading-policies.text"
+  },
+  "Paragraph/tg-tag-governance-heading-summary": {
+    "textKey": "app.tag-governance.heading-summary.text"
+  },
+  "Paragraph/tg-tag-governance-heading-violations": {
+    "textKey": "app.tag-governance.heading-violations.text"
+  },
+  "Result/tg-tag-governance-no-policies": {
+    "subTitleKey": "app.tag-governance.no-policies.subtitle",
+    "titleKey": "app.tag-governance.no-policies.title"
+  },
+  "Result/tg-tag-governance-no-violations": {
+    "titleKey": "app.tag-governance.no-violations.title"
+  },
+  "Statistic/tg-tag-governance-violations": {
+    "titleKey": "app.tag-governance.violations-stat.title"
+  },
+  "Table/tg-tag-compliance-table": {
+    "columns[0].titleKey": "app.tag-governance.compliance-table.column-policy",
+    "columns[1].titleKey": "app.tag-governance.compliance-table.column-rule",
+    "columns[2].titleKey": "app.tag-governance.compliance-table.column-kind",
+    "columns[3].titleKey": "app.tag-governance.compliance-table.column-name",
+    "columns[4].titleKey": "app.tag-governance.compliance-table.column-namespace",
+    "columns[5].titleKey": "app.tag-governance.compliance-table.column-severity",
+    "columns[6].titleKey": "app.tag-governance.compliance-table.column-message"
+  },
+  "Table/tg-tag-governance-policies-table": {
+    "columns[0].titleKey": "app.tag-governance.policies-table.column-policy",
+    "columns[1].titleKey": "app.tag-governance.policies-table.column-rule-type",
+    "columns[2].titleKey": "app.tag-governance.policies-table.column-action",
+    "columns[3].titleKey": "app.tag-governance.policies-table.column-governed-kinds",
+    "columns[4].titleKey": "app.tag-governance.policies-table.column-status"
+  },
+  "Table/tg-tag-governance-violations-table": {
+    "actions.openDrawer[0].titleKey": "app.tag-governance.violations-table.drawer-fix-tag-title",
+    "actions.openDrawer[1].titleKey": "app.tag-governance.violations-table.drawer-delegate-title",
+    "columns[0].titleKey": "app.tag-governance.violations-table.column-policy",
+    "columns[1].titleKey": "app.tag-governance.violations-table.column-kind",
+    "columns[2].titleKey": "app.tag-governance.violations-table.column-name",
+    "columns[3].titleKey": "app.tag-governance.violations-table.column-namespace",
+    "columns[4].titleKey": "app.tag-governance.violations-table.column-severity",
+    "columns[5].titleKey": "app.tag-governance.violations-table.column-message",
+    "rowActions[0].labelKey": "app.tag-governance.violations-table.action-fix-tag",
+    "rowActions[1].labelKey": "app.tag-governance.violations-table.action-delegate"
+  }
+}

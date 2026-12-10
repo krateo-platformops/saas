@@ -1,10 +1,571 @@
 {
   "description": "The properties Table renders. Where Table wraps an antd component these are antd's own prop names, so antd's documentation for that component describes them.",
   "properties": {
+    "actions": {
+      "description": "the actions of the widget (canonical map; see src/schemas/actions.schema.json). Referenced per-row by rowActions.",
+      "properties": {
+        "navigate": {
+          "description": "client-side navigation actions",
+          "items": {
+            "properties": {
+              "id": {
+                "description": "unique identifier for the action",
+                "type": "string"
+              },
+              "loading": {
+                "description": "Whether this action shows an in-flight indicator while it runs.",
+                "properties": {
+                  "display": {
+                    "description": "Show the in-flight indicator. Set false to run the action without one.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "display"
+                ],
+                "type": "object"
+              },
+              "path": {
+                "description": "the identifier of the route to navigate to",
+                "type": "string"
+              },
+              "requireConfirmation": {
+                "description": "whether user confirmation is required before navigating",
+                "type": "boolean"
+              },
+              "resourceRefId": {
+                "description": "the identifier of the k8s custom resource that should be represented",
+                "type": "string"
+              },
+              "type": {
+                "description": "type of navigation action",
+                "enum": [
+                  "navigate"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "openDrawer": {
+          "description": "actions to open side drawer components",
+          "items": {
+            "properties": {
+              "extras": {
+                "additionalProperties": {
+                  "description": "the name of the row field (a column's valueKey) this extra takes its value from",
+                  "type": "string"
+                },
+                "description": "request extras for every widget inside the drawer or modal this action opens, taken from the row the action was fired for (a row action of a Table or List): an object whose KEYS are the extras names the opened widgets read and whose VALUES name the row field each takes its value from, e.g. `{\"rowName\": \"name\"}`. Only the fields named here are passed, never the whole row. They go into the request (`?extras=`) of EVERY widget inside the drawer or modal, not only the first (a Flex holding a Descriptions and a Form: each is read on its own), and win over the page's own query and route extras there. Snowplow folds them into each widget's template data at the TOP LEVEL, so a widgetDataTemplate or resourcesRefsTemplate reads `.<key>` (not `.extras.<key>`); a key the widget's apiRef result already has WINS over the extra and silently shadows it, so choose distinctive keys (e.g. `rowNamespace`, `rowKind`, `rowName`). In an apiRef RESTAction the extras are read as `.<key>`, and in step filters also as `.extras.<key>`; a key that names a reserved dict key is refused with a 400. REQUIRED on the chart side: every widget in the drawer or modal that reads one of these keys must declare it in its `spec.keyExtras`; otherwise snowplow keys its cache without the row and can serve a cell stored for another row, or one stored with no extras, as an unprefilled answer. Without `extras`, or when fired from no row, the widget opens exactly as before.",
+                "type": "object"
+              },
+              "id": {
+                "description": "unique identifier for the drawer action",
+                "type": "string"
+              },
+              "loading": {
+                "description": "Whether this action shows an in-flight indicator while it runs.",
+                "properties": {
+                  "display": {
+                    "description": "Show the in-flight indicator. Set false to run the action without one.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "display"
+                ],
+                "type": "object"
+              },
+              "requireConfirmation": {
+                "description": "whether user confirmation is required before opening",
+                "type": "boolean"
+              },
+              "resourceRefId": {
+                "description": "the identifier of the k8s custom resource that should be represented",
+                "type": "string"
+              },
+              "size": {
+                "description": "drawer size to be displayed",
+                "enum": [
+                  "default",
+                  "large"
+                ],
+                "type": "string"
+              },
+              "title": {
+                "description": "title shown in the drawer header",
+                "type": "string"
+              },
+              "titleKey": {
+                "description": "the i18n message key for `title`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `title` is shown, so keep writing it.",
+                "type": "string"
+              },
+              "type": {
+                "description": "type of drawer action",
+                "enum": [
+                  "openDrawer"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "resourceRefId",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "openModal": {
+          "description": "actions to open modal dialog components",
+          "items": {
+            "properties": {
+              "customWidth": {
+                "description": "the custom width of the value, which should be used by setting the 'custom' value inside the 'size' property",
+                "type": "string"
+              },
+              "extras": {
+                "additionalProperties": {
+                  "description": "the name of the row field (a column's valueKey) this extra takes its value from",
+                  "type": "string"
+                },
+                "description": "request extras for every widget inside the drawer or modal this action opens, taken from the row the action was fired for (a row action of a Table or List): an object whose KEYS are the extras names the opened widgets read and whose VALUES name the row field each takes its value from, e.g. `{\"rowName\": \"name\"}`. Only the fields named here are passed, never the whole row. They go into the request (`?extras=`) of EVERY widget inside the drawer or modal, not only the first (a Flex holding a Descriptions and a Form: each is read on its own), and win over the page's own query and route extras there. Snowplow folds them into each widget's template data at the TOP LEVEL, so a widgetDataTemplate or resourcesRefsTemplate reads `.<key>` (not `.extras.<key>`); a key the widget's apiRef result already has WINS over the extra and silently shadows it, so choose distinctive keys (e.g. `rowNamespace`, `rowKind`, `rowName`). In an apiRef RESTAction the extras are read as `.<key>`, and in step filters also as `.extras.<key>`; a key that names a reserved dict key is refused with a 400. REQUIRED on the chart side: every widget in the drawer or modal that reads one of these keys must declare it in its `spec.keyExtras`; otherwise snowplow keys its cache without the row and can serve a cell stored for another row, or one stored with no extras, as an unprefilled answer. Without `extras`, or when fired from no row, the widget opens exactly as before.",
+                "type": "object"
+              },
+              "id": {
+                "description": "unique identifier for the modal action",
+                "type": "string"
+              },
+              "loading": {
+                "description": "Whether this action shows an in-flight indicator while it runs.",
+                "properties": {
+                  "display": {
+                    "description": "Show the in-flight indicator. Set false to run the action without one.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "display"
+                ],
+                "type": "object"
+              },
+              "requireConfirmation": {
+                "description": "whether user confirmation is required before opening",
+                "type": "boolean"
+              },
+              "resourceRefId": {
+                "description": "the identifier of the k8s custom resource that should be represented",
+                "type": "string"
+              },
+              "size": {
+                "description": "sets the Modal size, 'default' is 520px, 'large' is 80% of the screen width, 'fullscreen' is 100% of the screen width, 'custom' should be used with the 'customWidth' property",
+                "enum": [
+                  "default",
+                  "large",
+                  "fullscreen",
+                  "custom"
+                ],
+                "type": "string"
+              },
+              "title": {
+                "description": "title shown in the modal header",
+                "type": "string"
+              },
+              "titleKey": {
+                "description": "the i18n message key for `title`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `title` is shown, so keep writing it.",
+                "type": "string"
+              },
+              "type": {
+                "description": "type of modal action",
+                "enum": [
+                  "openModal"
+                ],
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "resourceRefId",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "rest": {
+          "description": "rest api call actions triggered by the widget",
+          "items": {
+            "properties": {
+              "confirmAgentOnly": {
+                "description": "for a write to the person's OWN preferences (their saved layout, say): a click the person makes writes at once, with no write confirmation, because they just chose it on the page. The same action pressed on their behalf by an agent (Agentiko) keeps the standard write confirmation, with the words of `confirmation`. The write is audited either way, and carries no confirmation id when nobody confirmed it. Leave it unset for anything that is not the person's own setting.",
+                "type": "boolean"
+              },
+              "confirmation": {
+                "description": "the words of the confirmation this action opens before it runs, written for the person deciding. It does not add a dialog: it changes the words of the one write confirmation that opens anyway (every POST, PUT, PATCH and DELETE, and a read-only action with requireConfirmation). When set, that dialog shows this title, message, optional alert and OK label, and folds its own technical facts (verb, resource, cluster, namespace and the YAML it will send) under a collapsed \"What will be sent\" disclosure. Without it, the dialog shows those facts as its body. Like any widgetData field it can be filled from widgetDataTemplate (forPath: actions.rest[0].confirmation).",
+                "properties": {
+                  "alert": {
+                    "description": "an antd Alert under the message, for what the person should know before confirming (e.g. the compositions created from a blueprint). Leave it out when there is nothing to say.",
+                    "properties": {
+                      "items": {
+                        "description": "the objects the Alert is about, one line each under its text",
+                        "items": {
+                          "properties": {
+                            "href": {
+                              "description": "where the label links to; it opens in a new tab, so the confirmation stays open",
+                              "type": "string"
+                            },
+                            "label": {
+                              "description": "the object's name",
+                              "type": "string"
+                            },
+                            "tag": {
+                              "description": "a short neutral tag after the label, e.g. the object's own state word (Ready, Paused)",
+                              "type": "string"
+                            },
+                            "tagKey": {
+                              "description": "the i18n message key for `tag`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `tag` is shown, so keep writing it.",
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "label"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "message": {
+                        "description": "the Alert's text, e.g. \"1 composition was created from it.\"",
+                        "type": "string"
+                      },
+                      "messageKey": {
+                        "description": "the i18n message key for `message`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `message` is shown, so keep writing it.",
+                        "type": "string"
+                      },
+                      "type": {
+                        "description": "the Alert's type: warning (amber), info or error",
+                        "enum": [
+                          "warning",
+                          "info",
+                          "error"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "message",
+                      "type"
+                    ],
+                    "type": "object"
+                  },
+                  "changes": {
+                    "description": "the form values this confirmation lists as old to new, one line each, so the person sees what a Save changes. Each entry names a field of the submitting Form and the words the person knows it by. The Form fills `from` (what the form opened with) and `to` (what is being saved) when it submits, and the dialog lists only the entries whose value changed. An action no Form submits has no form values, so lists nothing.",
+                    "items": {
+                      "properties": {
+                        "from": {
+                          "description": "filled in by the Form, not authored: the value the form opened with; empty when the field had none",
+                          "type": "string"
+                        },
+                        "label": {
+                          "description": "what the person calls the field, e.g. \"Primary colour\"",
+                          "type": "string"
+                        },
+                        "labelKey": {
+                          "description": "the i18n message key for `label`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `label` is shown, so keep writing it.",
+                          "type": "string"
+                        },
+                        "name": {
+                          "description": "the Form field's name: the key the Form collects the value under",
+                          "type": "string"
+                        },
+                        "to": {
+                          "description": "filled in by the Form, not authored: the value being saved; empty when the field is now empty",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "label",
+                        "name"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
+                  "message": {
+                    "description": "one or two sentences under the title saying what the action does, e.g. \"This removes the blueprint my-blueprint from the Platform.\"",
+                    "type": "string"
+                  },
+                  "messageKey": {
+                    "description": "the i18n message key for `message`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `message` is shown, so keep writing it.",
+                    "type": "string"
+                  },
+                  "okLabel": {
+                    "description": "the OK button's label: the verb the action performs, e.g. \"Uninstall\". The button is danger-styled when the write deletes, as without a confirmation",
+                    "type": "string"
+                  },
+                  "okLabelKey": {
+                    "description": "the i18n message key for `okLabel`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `okLabel` is shown, so keep writing it.",
+                    "type": "string"
+                  },
+                  "title": {
+                    "description": "the dialog title: a question naming what will happen, e.g. \"Uninstall my-blueprint?\"",
+                    "type": "string"
+                  },
+                  "titleKey": {
+                    "description": "the i18n message key for `title`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `title` is shown, so keep writing it.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "message",
+                  "okLabel",
+                  "title"
+                ],
+                "type": "object"
+              },
+              "errorMessage": {
+                "description": "a message that will be displayed inside a toast in case of error",
+                "type": "string"
+              },
+              "errorMessageKey": {
+                "description": "the i18n message key for `errorMessage`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `errorMessage` is shown, so keep writing it.",
+                "type": "string"
+              },
+              "fanOutPath": {
+                "description": "name of an ARRAY field in the submitted values: the action fans out into ONE ordered write per element (for each write, that field is replaced by the single element before payload/payloadToOverride interpolation). The whole set is gated behind ONE aggregated blast-radius confirm and dispatched sequentially with stop-on-first-error and per-item results (W0-4 applySet semantics); onEventNavigateTo is not supported on a fan-out action",
+                "type": "string"
+              },
+              "headers": {
+                "description": "array of headers as strings, format 'key: value'",
+                "items": {
+                  "description": "key and value as a single, example: 'x-custom-header: value'",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "id": {
+                "description": "unique identifier for the action",
+                "type": "string"
+              },
+              "loading": {
+                "description": "Whether this action shows an in-flight indicator while it runs.",
+                "properties": {
+                  "display": {
+                    "description": "Show the in-flight indicator. Set false to run the action without one.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "display"
+                ],
+                "type": "object"
+              },
+              "onEventNavigateTo": {
+                "description": "conditional navigation triggered by a specific event",
+                "properties": {
+                  "eventReason": {
+                    "description": "identifier of the awaited event reason",
+                    "type": "string"
+                  },
+                  "loadingMessage": {
+                    "description": "message to display while waiting for the event",
+                    "type": "string"
+                  },
+                  "loadingMessageKey": {
+                    "description": "the i18n message key for `loadingMessage`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `loadingMessage` is shown, so keep writing it.",
+                    "type": "string"
+                  },
+                  "reloadRoutes": {
+                    "description": "Re-fetch the route table before navigating. Set it when the action creates its own destination \u2014 publishing a new page, for example \u2014 so the route exists by the time the navigation happens.",
+                    "type": "boolean"
+                  },
+                  "timeout": {
+                    "default": 50,
+                    "description": "the timeout in seconds to wait for the event",
+                    "type": "integer"
+                  },
+                  "url": {
+                    "description": "url to navigate to when the event is received",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "eventReason",
+                  "url"
+                ],
+                "type": "object"
+              },
+              "onSuccessNavigateTo": {
+                "description": "url to navigate to after successful execution",
+                "type": "string"
+              },
+              "ops": {
+                "description": "ordered list of DISTINCT writes applied as ONE gated set (e.g. one Form submit creating a Role AND its RoleBinding): each op resolves its OWN resourceRefId (verb + path + payload base) and builds its OWN payload/payloadToOverride against the SAME submitted values. The whole set is gated behind ONE aggregated blast-radius confirm and dispatched sequentially with stop-on-first-error and per-item results (W0-4 applySet semantics). Mutually exclusive with fanOutPath; onEventNavigateTo is not supported on a multi-op action. The action's own top-level payload/payloadToOverride are IGNORED when ops is present and its top-level resourceRefId is ignored for dispatch (it must still name a valid resource ref \u2014 point it at the first op's)",
+                "items": {
+                  "properties": {
+                    "payload": {
+                      "description": "static payload sent with this op's request",
+                      "type": "object",
+                      "x-kubernetes-preserve-unknown-fields": true
+                    },
+                    "payloadToOverride": {
+                      "description": "list of this op's payload fields to override dynamically (values interpolate against the same submitted values as every other op)",
+                      "items": {
+                        "properties": {
+                          "name": {
+                            "description": "name of the field to override",
+                            "type": "string"
+                          },
+                          "value": {
+                            "description": "value to use for overriding the field",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "value"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "resourceRefId": {
+                      "description": "the identifier of the resource ref this op targets: its verb (must be mutating), path and payload base",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "resourceRefId"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "payload": {
+                "description": "static payload sent with the request",
+                "type": "object",
+                "x-kubernetes-preserve-unknown-fields": true
+              },
+              "payloadToOverride": {
+                "description": "list of payload fields to override dynamically",
+                "items": {
+                  "properties": {
+                    "name": {
+                      "description": "name of the field to override",
+                      "type": "string"
+                    },
+                    "value": {
+                      "description": "value to use for overriding the field",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "value"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              "requireConfirmation": {
+                "description": "whether user confirmation is required before triggering the action",
+                "type": "boolean"
+              },
+              "resourceRefId": {
+                "description": "the identifier of the k8s custom resource that should be represented",
+                "type": "string"
+              },
+              "successMessage": {
+                "description": "a message that will be displayed inside a toast in case of success",
+                "type": "string"
+              },
+              "successMessageKey": {
+                "description": "the i18n message key for `successMessage`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `successMessage` is shown, so keep writing it.",
+                "type": "string"
+              },
+              "type": {
+                "description": "type of action to execute",
+                "enum": [
+                  "rest"
+                ],
+                "type": "string"
+              },
+              "undo": {
+                "description": "makes the success toast carry an Undo button. Pressed, it sends the SAME request again (same target, verb and payload) with the fields of `restore` put back, so it undoes what the action replaced: give it the values as they were, which a widgetDataTemplate fills from the data (forPath: actions.rest[0].undo.restore). The values are literal text, never `${\u2026}`. The toast stays for ten seconds, or until Undo is pressed. Undo is a write like any other: it is audited and, unless the action sets `confirmAgentOnly`, it asks for the standard write confirmation.",
+                "properties": {
+                  "label": {
+                    "description": "the Undo button's text. Absent, \"Undo\".",
+                    "type": "string"
+                  },
+                  "labelKey": {
+                    "description": "the i18n message key for `label`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `label` is shown, so keep writing it.",
+                    "type": "string"
+                  },
+                  "restore": {
+                    "description": "the payload fields the undo puts back, each as it was before the action",
+                    "items": {
+                      "properties": {
+                        "name": {
+                          "description": "path of the field in the request body",
+                          "type": "string"
+                        },
+                        "value": {
+                          "description": "the field's value as it was, as literal text",
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "value"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "restore"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "headers",
+              "id",
+              "resourceRefId",
+              "type"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "allowedResources": {
-      "description": "the resource plurals this container may hold as children. Typed loosely on purpose — the per-widget enums drifted and enforced nothing; containment is checked by the chart lint (design rule X5) against the real widget registry.",
+      "description": "the resource plurals this container may hold as children. The enum is what this KIND can ever hold, by role. WHICH of them this instance accepts is its own declaration, checked against its real children by the X5 lint. Empty means unconstrained.",
       "items": {
-        "type": "string"
+        "type": "string",
+        "enum": [
+          "barcharts",
+          "buttongroups",
+          "buttons",
+          "filters",
+          "flowcharts",
+          "linecharts",
+          "markdowns",
+          "paragraphs",
+          "piecharts",
+          "rangepickers",
+          "yamlviewers"
+        ]
       },
       "type": "array"
     },
@@ -17,25 +578,49 @@
       "items": {
         "properties": {
           "color": {
-            "description": "the color of the value (or the icon) to be represented. These are KRATEO PALETTE names resolved through the shared palette — not antd presets. The same name on a Button takes antd's vocabulary instead and renders a different shade.",
+            "description": "the color of the value (or the icon) to be represented. These are KRATEO PALETTE names resolved through the shared palette \u2014 not antd presets. The same name on a Button takes antd's vocabulary instead and renders a different shade.",
             "enum": [
-              "blue",
-              "darkBlue",
-              "orange",
+              "success",
+              "warning",
+              "error",
+              "info",
+              "primary",
               "gray",
-              "red",
+              "faint",
               "green",
-              "violet"
+              "orange",
+              "red",
+              "blue",
+              "violet",
+              "cyan",
+              "magenta",
+              "olive",
+              "slate",
+              "gold",
+              "amber",
+              "teal",
+              "darkBlue"
             ],
             "type": "string"
           },
           "minWidth": {
             "description": "antd Table column minWidth in px. Mirrors antd ColumnType.minWidth. Usually the better lever under fitContent: a fixed width re-creates the overflow it was meant to fix, while a floor keeps a column readable and lets the others flex.",
-            "format": "int32",
             "type": "integer"
+          },
+          "rulerEnd": {
+            "description": "optional, for a column of `span` cells (a waterfall): the label at the end of the bars' scale, the length that 100% stands for, e.g. \"5.81 s\". See `rulerStart`.",
+            "type": "string"
+          },
+          "rulerStart": {
+            "description": "optional, for a column of `span` cells (a waterfall): the label at the start of the bars' scale, e.g. \"0\". With `rulerEnd`, the header shows the two labels at the ends of the bars' track, as written (not upper-cased), instead of the title; the title stays the column's name for assistive tech. A column with a ruler has no sorter.",
+            "type": "string"
           },
           "title": {
             "description": "column header label",
+            "type": "string"
+          },
+          "titleKey": {
+            "description": "the i18n message key for `title`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `title` is shown, so keep writing it.",
             "type": "string"
           },
           "valueKey": {
@@ -43,7 +628,7 @@
             "type": "string"
           },
           "width": {
-            "description": "antd Table column width — a pixel number, or any CSS length string. Mirrors antd ColumnType.width. Optional: omitted, antd sizes the column as it does today.",
+            "description": "antd Table column width \u2014 a pixel number, or any CSS length string. Mirrors antd ColumnType.width. Optional: omitted, antd sizes the column as it does today.",
             "x-kubernetes-int-or-string": true
           }
         },
@@ -56,8 +641,9 @@
       "type": "array"
     },
     "dataSource": {
-      "description": "antd Table dataSource — the table rows (renamed from `data`; `data` still accepted for back-compat)",
+      "description": "antd Table dataSource \u2014 the table rows (renamed from `data`; `data` still accepted for back-compat)",
       "items": {
+        "description": "Row represented as array of cells",
         "items": {
           "properties": {
             "arrayValue": {
@@ -72,7 +658,7 @@
               "type": "boolean"
             },
             "color": {
-              "description": "per-cell color — for a `tag` cell, an antd Tag color (e.g. green / red / gold / blue); for a jsonSchemaType cell it overrides the column color. Lets each row carry its own color (e.g. status).",
+              "description": "per-cell color \u2014 a KRATEO PALETTE name (gray, red, orange, green, blue, primary\u2026), resolved for the light or dark mode; never a hex, which is one value in both modes. On a jsonSchemaType cell it overrides the column color, and a value that is not a palette name is applied as CSS as written. Lets each row carry its own color (e.g. status).",
               "type": "string"
             },
             "decimalValue": {
@@ -80,37 +666,64 @@
               "type": "string"
             },
             "format": {
-              "description": "optional display format for a string value — `relative` (e.g. \"14d ago\"), `date`, or `datetime`. The raw value stays in the data; only the rendering changes.",
+              "description": "optional time form for a string value that is an ISO (RFC3339) time, written in the viewer's time zone with the full date (\"Wed 4 November 2026, 11:10:27 (UTC+1)\") on hover and focus: `age` how old, for an age column (\"7 weeks\"); `ago` how long ago, in a sentence (\"52 minutes ago\"); `moment` a point in time (\"4 Nov, 11:10\", with the year when it is another year: \"10 Sep 2025, 09:30\"); `date` the day alone (\"4 Nov\"). `relative` is the older name for `age` and `datetime` for `moment`. Send the ISO time, never a pre-formatted one: a value that is not a time is shown as it came. The raw value stays in the data (and sorts as a date); only the rendering changes.",
               "enum": [
+                "age",
+                "ago",
+                "moment",
                 "relative",
                 "date",
                 "datetime"
               ],
               "type": "string"
             },
+            "indent": {
+              "description": "optional, any cell kind: the cell's content starts this many levels in (16px each), e.g. a span's depth under the span that called it in a trace waterfall. Omitted or 0, the cell is laid out exactly as without it.",
+              "minimum": 0,
+              "type": "integer"
+            },
             "kind": {
-              "description": "type of cell value. `tag` renders the stringValue as a colored antd Tag (use the cell `color`). `bar` renders a reconciliation-rail Progress gauge (stringValue = percent 0-100, `color` = bar/state color, amber target-tick at 100%). `conditions` renders `arrayValue` (an array of {type,status}) as small status pills, each coloured cyan (True) / crimson (False).",
+              "description": "type of cell value. `tag` renders the stringValue as a colored antd Tag (use the cell `color`). `bar` renders a reconciliation-rail Progress gauge (stringValue = percent 0-100, `color` = bar/state color, amber target-tick at 100%). `conditions` renders `stringValue` (a JSON array of {type,status,color}) as small pills, one per entry: `type` is the text, `color` is painted as sent (gray when absent) and `status` is never mapped to a colour. Send green (health), red (failure), orange (transitional) or gray (unknown); cyan is for brand and interaction, never a status. `span` renders a waterfall bar, as the trace page draws a trace's spans: it starts `offsetPercent` of the way along the cell and is `widthPercent` long (both 0-100, of the column's whole scale; never thinner than 2px), in the cell `color` (else the column's, else the neutral gray), with `stringValue` (e.g. the duration, \"2.10 s\") written after it and `tooltip` on hover. It sorts by `offsetPercent`. Put the scale in the column title (\"0 \u2026 5.81 s\"). Not `bar`, which is a progress gauge from 0 with a target mark at 100%. `meter` renders a plain thin progress bar beneath a written reading, for a quantity against its limit (CPU used of the quota): `stringValue` is the percent 0-100 the bar is filled to (clamped), `label` is the reading written above it (\"7.5 of 8 cores\") and the bar's accessible name, `color` is the bar's colour as a palette name (the neutral gray when absent), and `tooltip` is shown on hover and focus (the value, e.g. \"94% of the limit\"). It has no hatch and no target mark, so it says nothing about 100% being a goal: colour it only to flag an exception (orange past a threshold the RESTAction decides). It sorts by its percent.",
               "enum": [
                 "jsonSchemaType",
                 "icon",
                 "widget",
                 "tag",
                 "bar",
-                "conditions"
+                "conditions",
+                "span",
+                "meter"
               ],
+              "type": "string"
+            },
+            "label": {
+              "description": "used if kind = meter: the written reading shown above the bar (\"13 of 16 GiB\"), and the accessible name the bar announces with its percent. Omitted, the bar has no written reading and is named by its column's title.",
               "type": "string"
             },
             "numberValue": {
               "description": "value if type = number or integer",
-              "format": "int32",
               "type": "integer"
+            },
+            "offsetPercent": {
+              "description": "used if kind = span: where the bar starts, as a percentage (0-100) of the cell's width, e.g. (span start - trace start) / trace length * 100. A value outside 0-100 is clamped.",
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
             },
             "resourceRefId": {
               "description": "used if kind = widget",
               "type": "string"
             },
+            "secondaryText": {
+              "description": "optional: a muted, small second line under the value, on a `jsonSchemaType` string cell or a `tag` cell (e.g. the service under a span's name in a trace waterfall; the reason under a NotReady tag). It wraps, or ellipsizes in a truncating table, as the value does. Omitted or empty, the cell renders exactly as without it.",
+              "type": "string"
+            },
             "stringValue": {
               "description": "value if type = string",
+              "type": "string"
+            },
+            "tooltip": {
+              "description": "optional antd Tooltip text for this cell, shown on hover and on keyboard focus, for every cell kind (e.g. a span's OTel StatusMessage on its error tag). When set, it replaces the cell's own full-text-on-hover title, so a cell never shows two tooltips. Omitted or empty, the cell renders exactly as without it.",
               "type": "string"
             },
             "type": {
@@ -129,6 +742,12 @@
             "valueKey": {
               "description": "the key of the column this cell belongs to",
               "type": "string"
+            },
+            "widthPercent": {
+              "description": "used if kind = span: how long the bar is, as a percentage (0-100) of the cell's width, e.g. span duration / trace length * 100; cut at the cell's end, and never drawn thinner than 2px.",
+              "maximum": 100,
+              "minimum": 0,
+              "type": "number"
             }
           },
           "required": [
@@ -141,6 +760,10 @@
       },
       "type": "array"
     },
+    "exportable": {
+      "description": "Whether the table offers its download (Export) control. On when omitted; set false to hide the control. Use false on a table that shows personal data, so the page offers no one-click copy of it.",
+      "type": "boolean"
+    },
     "fitContent": {
       "description": "Fit columns to the container instead of horizontal-scrolling: a wide cell ellipsis-truncates (full text on hover) rather than pushing a scrollbar. Ignored for virtualized (very large) tables.",
       "type": "boolean"
@@ -150,12 +773,10 @@
       "properties": {
         "current": {
           "description": "server-side pagination: the 1-based current page (controlled). Usually driven by the request `page` param, not the CR.",
-          "format": "int32",
           "type": "integer"
         },
         "defaultPageSize": {
           "description": "default page size",
-          "format": "int32",
           "type": "integer"
         },
         "hideOnSinglePage": {
@@ -164,7 +785,6 @@
         },
         "pageSize": {
           "description": "number of rows per page",
-          "format": "int32",
           "type": "integer"
         },
         "position": {
@@ -188,7 +808,6 @@
         },
         "total": {
           "description": "server-side pagination: the TOTAL row count across all pages (the widget's `dataSource` holds only the current page/window). Set by the widgetDataTemplate from the full list length so the pager renders the correct number of pages. When present, the Table uses controlled server-side pagination (each page fetched on demand) instead of client-side slicing of dataSource.",
-          "format": "int32",
           "type": "integer"
         }
       },
@@ -198,8 +817,69 @@
       "description": "it's the filters prefix to get right values",
       "type": "string"
     },
+    "resizableColumns": {
+      "description": "Whether the reader can resize the columns by dragging the right edge of a header (or with the arrow keys on its handle). On when omitted; set false to keep the columns at the widths the table lays out. Widths a reader set are remembered per viewer in the browser, and ignored while this is false.",
+      "type": "boolean"
+    },
+    "rowActions": {
+      "description": "per-row action controls, rendered in a trailing column of each row as a kebab (\u22ef) menu or as buttons (see rowActionsDisplay) \u2014 the same field List takes as itemTemplate.rowActions. Each entry references an action id from widgetData.actions and is fired with the row's values as the action payload (customPayload): an object of each cell's valueKey to its value, so a navigate path of /x/${name} goes to that row's `name` cell. A click or key on a control never fires the row's rowNavigateTo, which keeps working everywhere else on the row.",
+      "items": {
+        "properties": {
+          "actionId": {
+            "description": "id of an action defined in widgetData.actions to fire when this menu item is clicked",
+            "type": "string"
+          },
+          "danger": {
+            "description": "render the menu item in a destructive (red) style",
+            "type": "boolean"
+          },
+          "icon": {
+            "description": "optional Font Awesome icon name for the menu item",
+            "type": "string"
+          },
+          "label": {
+            "description": "menu item label",
+            "type": "string"
+          },
+          "labelKey": {
+            "description": "the i18n message key for `label`, as `<area>.<widget>.<field>`. When the catalog has an entry for it the page shows that text in the viewer's language; otherwise `label` is shown, so keep writing it.",
+            "type": "string"
+          },
+          "type": {
+            "description": "the button's emphasis where row actions show as buttons (a List card footer, or rowActionsDisplay: buttons). Unset: the first action is primary and the rest default. Set default on the first to have no primary. Ignored in the kebab menu.",
+            "enum": [
+              "primary",
+              "default"
+            ],
+            "type": "string"
+          },
+          "visibleWhenKey": {
+            "description": "optional: the valueKey of a cell that decides, row by row, whether this action is shown. The action is drawn on a row whose cell at this key has `stringValue` \"true\"; on every other row it is absent (not disabled): a cell that is missing, one with no stringValue, or any other value hides it, so a RESTAction that forgets the cell never offers an action it did not mean to. A row with no visible action has an empty trailing cell (no kebab, no buttons). The cell needs no column. Unset, the action is shown on every row, exactly as without it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "actionId",
+          "label"
+        ],
+        "type": "object"
+      },
+      "type": "array"
+    },
+    "rowActionsDisplay": {
+      "description": "how rowActions are presented: menu (a kebab (\u22ef) in the row's last cell, default) | buttons (antd Buttons in the row's last cell, in declared order: the first primary, the rest default, a danger entry as danger). The whole-row click (rowNavigateTo) is unchanged either way. Same field and values as List's itemTemplate.rowActionsDisplay.",
+      "enum": [
+        "menu",
+        "buttons"
+      ],
+      "type": "string"
+    },
     "rowNavigateTo": {
       "description": "optional route path to navigate to on row click; `{valueKey}` placeholders are filled from that row's cells (e.g. /compositions/{ns}/{name})",
+      "type": "string"
+    },
+    "rowSelectedKey": {
+      "description": "optional: the valueKey of a cell that marks the row as SELECTED. A row whose cell at this key has `stringValue` \"true\" is drawn in the selected background and announced as selected (aria-selected on a plain row, aria-current on a row that navigates, which is a button); every other row is as before. The RESTAction decides which row, from the page's own filter (e.g. the ?projects= a row's click set), so the row stays marked as the page is shared or reloaded. The cell needs no column. Unset, no row is marked and the table is drawn exactly as without it.",
       "type": "string"
     },
     "size": {
