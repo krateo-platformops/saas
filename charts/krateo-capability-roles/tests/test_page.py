@@ -53,6 +53,8 @@ page = sidebar[0]
 a = page["metadata"]["annotations"]
 check(a["krateo.io/nav-path"] == "/settings/capabilities" and a["krateo.io/nav-group"] == "Administration"
       and a["krateo.io/nav-order"] == "33", "page sits under Administration at /settings/capabilities, order 33")
+check(a.get("krateo.io/nav-label-key") == "app.capabilities.header.title"
+      and a.get("krateo.io/nav-group-key") == "app.portal.nav-group.administration", "sidebar entry carries nav-label-key and nav-group-key for translation")
 check(page["metadata"]["name"].startswith("page-"), "Flex name has the page- prefix sidebar-nav derives the slug from")
 check(a.get("krateo.io/filter-keys") == "projects,kind,view", "page declares the URL params its widgets receive (filter-keys)")
 

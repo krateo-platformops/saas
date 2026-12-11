@@ -68,7 +68,9 @@ ann = flex["metadata"]["annotations"]
 check(flex["metadata"]["name"] == "page-tag-governance", "page root is page-tag-governance")
 check(ann == {"krateo.io/nav-path": "/tag-governance", "krateo.io/nav-label": "Tag governance",
               "krateo.io/nav-group": "Administration", "krateo.io/nav-icon": "fa-tags",
-              "krateo.io/nav-order": "36"}, "nav annotations are on the page root Flex")
+              "krateo.io/nav-order": "36",
+              "krateo.io/nav-label-key": "app.tag-governance.header.title",
+              "krateo.io/nav-group-key": "app.portal.nav-group.administration"}, "nav annotations are on the page root Flex")
 check(not any(k.startswith("krateo.io/nav-") for d in new if d is not flex
               for k in (d["metadata"].get("annotations") or {})), "no other object carries a nav annotation")
 

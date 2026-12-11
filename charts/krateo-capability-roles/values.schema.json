@@ -185,6 +185,12 @@
               "title": "navGroup",
               "type": "string"
             },
+            "navGroupKey": {
+              "default": "app.portal.nav-group.administration",
+              "description": "i18n catalog key for the sidebar group (krateo.io/nav-group-key); navGroup is the fallback",
+              "title": "navGroupKey",
+              "type": "string"
+            },
             "navIcon": {
               "default": "fa-user-shield",
               "description": "Font Awesome icon (krateo.io/nav-icon)",
@@ -195,6 +201,12 @@
               "default": "Capabilities & roles",
               "description": "Sidebar label and page title (krateo.io/nav-label)",
               "title": "navLabel",
+              "type": "string"
+            },
+            "navLabelKey": {
+              "default": "app.capabilities.header.title",
+              "description": "i18n catalog key for the sidebar label (krateo.io/nav-label-key); navLabel is the fallback",
+              "title": "navLabelKey",
               "type": "string"
             },
             "navOrder": {

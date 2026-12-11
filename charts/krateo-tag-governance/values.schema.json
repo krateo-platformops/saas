@@ -247,6 +247,14 @@
               "type": "string",
               "description": "Sidebar group"
             },
+            "labelKey": {
+              "type": "string",
+              "description": "i18n catalog key for the sidebar label (krateo.io/nav-label-key); label is the fallback"
+            },
+            "groupKey": {
+              "type": "string",
+              "description": "i18n catalog key for the sidebar group (krateo.io/nav-group-key); group is the fallback"
+            },
             "icon": {
               "type": "string",
               "description": "Sidebar icon (Font Awesome name)"
