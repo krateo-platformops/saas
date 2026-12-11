@@ -20,6 +20,8 @@ metadata:
     krateo.io/nav-path: {{ $n.path | quote }}
     krateo.io/nav-label: {{ $n.label | quote }}
     krateo.io/nav-group: {{ $n.group | quote }}
+    krateo.io/nav-label-key: {{ $n.labelKey | quote }}
+    krateo.io/nav-group-key: {{ $n.groupKey | quote }}
     krateo.io/nav-icon: {{ $n.icon | quote }}
     krateo.io/nav-order: {{ $n.order | quote }}
 spec:

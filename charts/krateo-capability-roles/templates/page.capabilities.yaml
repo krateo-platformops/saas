@@ -244,6 +244,8 @@ metadata:
     krateo.io/nav-path: {{ .Values.composer.page.navPath | quote }}
     krateo.io/nav-label: {{ .Values.composer.page.navLabel | quote }}
     krateo.io/nav-group: {{ .Values.composer.page.navGroup | quote }}
+    krateo.io/nav-label-key: {{ .Values.composer.page.navLabelKey | quote }}
+    krateo.io/nav-group-key: {{ .Values.composer.page.navGroupKey | quote }}
     krateo.io/nav-order: {{ .Values.composer.page.navOrder | quote }}
     krateo.io/nav-icon: {{ .Values.composer.page.navIcon | quote }}
     krateo.io/filter-keys: "projects,kind,view"

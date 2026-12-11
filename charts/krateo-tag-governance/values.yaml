@@ -152,6 +152,16 @@ portal:
     # @schema
     group: Administration
     # @schema
+    # description: i18n catalog key for the sidebar label (krateo.io/nav-label-key); label is the fallback
+    # type: string
+    # @schema
+    labelKey: app.tag-governance.header.title
+    # @schema
+    # description: i18n catalog key for the sidebar group (krateo.io/nav-group-key); group is the fallback
+    # type: string
+    # @schema
+    groupKey: app.portal.nav-group.administration
+    # @schema
     # description: Sidebar icon (Font Awesome name)
     # type: string
     # @schema

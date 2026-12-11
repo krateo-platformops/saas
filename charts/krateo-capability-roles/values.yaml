@@ -109,6 +109,16 @@ composer:
     # @schema
     navGroup: Administration
     # @schema
+    # description: i18n catalog key for the sidebar label (krateo.io/nav-label-key); navLabel is the fallback
+    # type: string
+    # @schema
+    navLabelKey: app.capabilities.header.title
+    # @schema
+    # description: i18n catalog key for the sidebar group (krateo.io/nav-group-key); navGroup is the fallback
+    # type: string
+    # @schema
+    navGroupKey: app.portal.nav-group.administration
+    # @schema
     # description: Sidebar order (krateo.io/nav-order); Administration holds Settings at 31 and Clusters at 32
     # type: integer
     # @schema
