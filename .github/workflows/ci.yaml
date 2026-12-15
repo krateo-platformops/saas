@@ -47,7 +47,7 @@ jobs:
           - krateo-tenant-portal
     permissions:
       contents: read
-    uses: krateo-blueprints/charts/.github/workflows/chart-defaults.yaml@bc8cda33683773a10d41777f640b33da4902f9a9 # 1.15.0
+    uses: krateo-blueprints/charts/.github/workflows/chart-defaults.yaml@b93c2a34f240cbc85e9e3f22e7c8df7d89eba74c # 1.15.2
     with:
       working-directory: charts/${{ matrix.chart }}
       enforce: true
