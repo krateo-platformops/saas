@@ -127,6 +127,8 @@ metadata:
     app.kubernetes.io/instance: tg
 spec:
   displayName: Tag remediation delegated
+  # a tag remediation was handed off and needs a look within a day.
+  severity: Medium
   interval: "5m"
   # thresholdType `above` means value >= threshold, and the value of a log alert is a row
   # COUNT. So `1` means "at least one delegation in the window"; `0` would fire on every

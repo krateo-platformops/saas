@@ -46,6 +46,9 @@ remediate or delegate. Kyverno only (never OPA).
 4. **Delegation Form (delegate + notify)** — emits a Kubernetes Event
    (`reason: TagRemediationDelegated`) against the resource; the alerting pipeline /
    Autopilot picks it up for in-portal + email notification.
+   The Alert that counts these Events carries `spec.severity: Medium` (a delegated
+   remediation needs a look within a day), so the incident it opens has a severity.
+   `tests/test_portal.py` fails if any rendered Alert lacks a valid severity.
 
 ## Admin grants
 

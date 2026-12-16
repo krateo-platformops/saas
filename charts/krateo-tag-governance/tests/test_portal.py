@@ -52,6 +52,14 @@ baseline = open(os.path.join(HERE, "fixtures", "defaults-render.yaml")).read()
 check(default_text == baseline, "portal.enabled=false: the render is byte-identical to the recorded one (fixtures/defaults-render.yaml, page namespace placement)")
 check(render("portal.enabled=false") == baseline, "portal.enabled=false set explicitly: byte-identical")
 
+# ---- every Alert carries a severity the alert provider accepts (alert-provider-crd 0.2.94: optional, case-sensitive, no default) ----
+SEVERITIES = {"Critical", "High", "Medium", "Low"}
+alerts = [d for d in docs_of(default_text) if d["kind"] == "Alert"]
+check(len(alerts) >= 1, "defaults render at least one Alert (the severity check has something to look at)")
+for a in alerts:
+    sev = a["spec"].get("severity")
+    check(sev in SEVERITIES, f"Alert {a['metadata']['name']}: spec.severity is one of {sorted(SEVERITIES)} (got {sev!r})")
+
 # ---- portal on --------------------------------------------------------------------------------
 on = docs_of(render("portal.enabled=true"))
 base_docs = docs_of(baseline)
