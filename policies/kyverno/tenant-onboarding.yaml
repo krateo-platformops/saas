@@ -53,7 +53,9 @@ spec:
   matchConditions:
     - name: is-a-login
       expression: object.metadata.name.endsWith("-clientconfig")
-    # The group a login must hold to be onboarded. Literal "\n": the YAML block scalar
+    # The group a login must hold to be onboarded. To change it, edit the `tenants` literal in the
+    # expression below to the exact group string the identity provider issues ("/tenants" when groups
+    # are full paths); a CEL variable cannot hold it, matchConditions run before variables. Literal "\n": the YAML block scalar
     # keeps the backslash, and CEL reads it as a newline (authn's separator).
     - name: is-a-tenant
       expression: >-

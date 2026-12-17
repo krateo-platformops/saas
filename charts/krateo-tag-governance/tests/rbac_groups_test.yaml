@@ -1,0 +1,27 @@
+suite: admin grants carry full-path groups verbatim as subjects
+templates:
+  - templates/rbac.admin.yaml
+  - templates/rbac.read.yaml
+tests:
+  - it: binds the configured groups, slashes included, and names no object after a group
+    release:
+      name: t
+    set:
+      portal.enabled: true
+      rbac.groups: ["/acme/admins", "admins"]
+    asserts:
+      - equal:
+          path: subjects[0].name
+          value: /acme/admins
+        template: templates/rbac.read.yaml
+        documentIndex: 1
+      - equal:
+          path: subjects[1].name
+          value: admins
+        template: templates/rbac.read.yaml
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: t-tag-governance-reader
+        template: templates/rbac.read.yaml
+        documentIndex: 1
