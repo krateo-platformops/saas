@@ -5,13 +5,11 @@
 # @schema
 # description: Blueprint form properties 
 # type: object
-# required: true
 # @schema
 form:
   # @schema
   # description: Blueprint form keys order 
   # type: boolean
-  # required: true
   # default: false
   # @schema
   alphabeticalOrder: false

@@ -134,6 +134,16 @@ jobs:
       - name: krateo-scheduled-export render checks
         run: python charts/krateo-scheduled-export/tests/test_render.py
 
+      # A schema `required` on a key values.yaml defaults refuses a CR that relies on the default (the CRD
+      # validates the raw CR; helm validates merged values). Render guards own those checks instead.
+      - name: No chart schema requires a key that values.yaml provides
+        run: python tests/guards/no-required-on-defaulted-keys.py
+
+      - name: Schema requires nothing values.yaml defaults; render guards refuse emptied keys (with controls)
+        run: |
+          helm dependency update charts/krateo-tenant
+          python tests/guards/test_required_guards.py
+
       - name: krateo-secret-stores render checks (defaults render nothing, schema refusals with controls)
         run: python charts/krateo-secret-stores/tests/test_render.py
 

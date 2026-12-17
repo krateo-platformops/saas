@@ -85,11 +85,7 @@
     }
   },
   "required": [
-    "tenantName",
-    "plan",
-    "authMethod",
-    "krateoVersion",
-    "features"
+    "tenantName"
   ],
   "type": "object"
 }

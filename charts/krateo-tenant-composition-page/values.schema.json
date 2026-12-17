@@ -13,9 +13,6 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "alphabeticalOrder"
-      ],
       "title": "form",
       "type": "object"
     },
@@ -118,8 +115,5 @@
       "type": "object"
     }
   },
-  "required": [
-    "form"
-  ],
   "type": "object"
 }

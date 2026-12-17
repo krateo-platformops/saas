@@ -1,0 +1,41 @@
+---
+# Source: krateo-tenant/templates/tenant-info.yaml
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: t-info
+  namespace: ns
+  labels:
+    helm.sh/chart: krateo-tenant
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+    krateo.io/tenant-name: t
+    krateo.io/tenant-plan: free
+data:
+  tenantName: "t"
+  plan: "free"
+  authMethod: "basic"
+  krateoVersion: "2.7.0"
+  finops: "false"
+  composableportal: "true"
+  composableoperations: "true"
+---
+# Source: krateo-tenant/templates/resource-quota.yaml
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: t-quota
+  namespace: ns
+  labels:
+    helm.sh/chart: krateo-tenant
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+    krateo.io/tenant-name: t
+    krateo.io/tenant-plan: free
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "2"
+    limits.memory: 4Gi
+    pods: "20"

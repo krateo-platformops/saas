@@ -1,0 +1,306 @@
+---
+# Source: krateo-tenant-portal/templates/button.panel-button-cleanup.yaml
+kind: Button
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: t-panel-button-cleanup
+  namespace: ns
+spec:
+  widgetData:
+    icon: fa-trash
+    type: default
+    shape: circle
+    clickActionId: cleanup
+    actions:
+      rest:
+        - id: cleanup
+          resourceRefId: cleanup
+          type: rest
+          onSuccessNavigateTo: /blueprints
+          successMessage: "Successfully deleted t blueprint in ns"
+          headers:
+          - "Content-Type: application/json"
+  resourcesRefs:
+    items:
+      - id: cleanup
+        apiVersion: composition.krateo.io/v0-2-0
+        resource: portalblueprintpages
+        name:  krateo-tenant
+        namespace: ns
+        verb: DELETE
+---
+# Source: krateo-tenant-portal/templates/compositiondefinition.yaml
+apiVersion: core.krateo.io/v1alpha1
+kind: CompositionDefinition
+metadata:
+  name: t
+  namespace: ns
+spec:
+  chart:
+    repo: krateo-tenant # If empty, the global.compositionName value will be used for backward compatibility to portal-blueprint-page version 1.0.5
+    url: "oci://ghcr.io/krateo-platformops/krateo-saas"
+    version: 0.1.0
+---
+# Source: krateo-tenant-portal/templates/form.form-not-alphabetical-order.yaml
+kind: Form
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: t-form-not-alphabetical-order
+  namespace: ns
+  annotations:
+    "krateo.io/verbose": "true"
+spec:
+  widgetData:
+    schema: {}
+    submitActionId: submit-action-from-string-schema
+    actions:
+      rest:
+        - id: submit-action-from-string-schema
+          onEventNavigateTo:
+            eventReason: "CompositionCreated"
+            url: '${ "/compositions/" + .response.metadata.namespace + "/" + (.response.kind | ascii_downcase) + "/" + .response.metadata.name }'
+            timeout: 50
+          successMessage: '${"Successfully deployed " + .response.metadata.name + " composition in namespace " + .response.metadata.namespace }'
+          resourceRefId: composition-to-post
+          type: rest
+          payloadToOverride:
+          - name: spec
+            value: ${ .json | del(.composition) }
+          - name: metadata.name
+            value: ${ .json.composition.name }
+          - name: metadata.namespace
+            value: ${ .json.composition.namespace }
+          headers:
+          - "Content-Type: application/json"
+  widgetDataTemplate:
+    - forPath: stringSchema
+      expression: >
+        ${ 
+          .getNotOrderedSchema["values.schema.json"] as $schema
+          | .allowedNamespaces[] as $allowedNamespaces
+          | "\"properties\": " | length as $keylen
+          | ($schema | index("\"properties\": ")) as $idx
+          | ($schema[0:$idx + $keylen]) as $prefix
+          | ($schema[$idx + $keylen:]) as $rest
+          | {
+              composition: {
+                type: "object",
+                properties: {
+                  name: {
+                    type: "string"
+                  },
+                  namespace: {
+                    type: "string",
+                    enum: $allowedNamespaces
+                  }
+                },
+                required: ["name", "namespace"]
+              }
+            } | tostring as $injected
+          | $prefix + $injected[:-1] + "," + $rest[1:] 
+        }
+  resourcesRefsTemplate:
+    - iterator: ${ .allowedNamespacesWithResource[] }
+      template:
+        id: composition-to-post
+        apiVersion: composition.krateo.io/v0-1-0
+        namespace: ${ .namespace }
+        resource: ${ .resource }
+        verb: POST
+  apiRef:
+    name: t-restaction-schema-override-allows-ns
+    namespace: ns
+---
+# Source: krateo-tenant-portal/templates/markdown.panel-markdown.yaml
+kind: Markdown
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: t-panel-markdown
+  namespace: ns
+spec:
+  widgetData:
+    markdown: Click here to deploy a **krateo-tenant** composition (_values.schema.json_ order form)
+---
+# Source: krateo-tenant-portal/templates/panel.panel.yaml
+kind: Panel
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: t-panel
+  namespace: ns
+  labels:
+    krateo.io/portal-page: blueprints
+spec:
+  apiRef:
+    name: t-restaction-compositiondefinition-schema-ns
+    namespace: ns
+  widgetData:
+    clickActionId: blueprint-click-action
+    footer:
+      - resourceRefId: blueprint-panel-button
+    tags:
+      - ns
+      - 0.1.0
+    icon:
+      name: fa-cloud
+    items:
+      - resourceRefId: blueprint-panel-markdown
+    title: Deploy Krateo Instance
+    actions:
+      openDrawer:
+        - id: blueprint-click-action
+          resourceRefId: blueprint-form
+          type: openDrawer
+          size: large
+          title: Deploy Krateo Instance
+  widgetDataTemplate:
+    - forPath: icon.color
+      expression: ${ ((.getCompositionDefinition?.status?.conditions // []) | map(select(.type == "Ready") | if .status == "False" then "orange" elif .status == "True" then "green" else "grey" end) | first) // "grey" }
+    - forPath: headerLeft
+      expression: ${ ((.getCompositionDefinition?.status?.conditions // []) | map(select(.type == "Ready") | if .status == "False" then "Ready:False" elif .status == "True" then "Ready:True" else "Ready:Unknown" end) | first) // "Ready:Unknown" }
+    - forPath: headerRight
+      expression: ${ .getCompositionDefinition // {} | .metadata.creationTimestamp // "In the process of being created" }
+  resourcesRefs:
+    items:
+      - id: blueprint-panel-markdown
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: t-panel-markdown
+        namespace: ns
+        resource: markdowns
+        verb: GET
+      - id: blueprint-panel-button
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: t-panel-button-cleanup
+        namespace: ns
+        resource: buttons
+        verb: DELETE
+      - id: blueprint-form
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: t-form-not-alphabetical-order
+        namespace: ns
+        resource: forms
+        verb: GET
+---
+# Source: krateo-tenant-portal/templates/restaction.restaction-compositiondefinition-schema-ns.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: t-restaction-compositiondefinition-schema-ns
+  namespace: ns
+spec:
+  api:
+  - name: getCompositionDefinition
+    path: "/apis/core.krateo.io/v1alpha1/namespaces/ns/compositiondefinitions/t"
+    verb: GET
+    headers:
+    - 'Accept: application/json'
+  - name: getCompositionDefinitionResource
+    path: "/apis/core.krateo.io/v1alpha1/namespaces/ns/compositiondefinitions/t"
+    verb: GET
+    headers:
+    - 'Accept: application/json'
+    filter: ".getCompositionDefinitionResource.status.resource"
+  - name: getOrderedSchema
+    path: ${ "/apis/apiextensions.k8s.io/v1/customresourcedefinitions/" + (.getCompositionDefinitionResource) + ".composition.krateo.io" }
+    verb: GET
+    headers:
+    - 'Accept: application/json'
+    dependsOn: 
+      name: getCompositionDefinitionResource
+    filter: >
+      .getOrderedSchema.spec.versions[] | select(.name == "v0-1-0") | .schema.openAPIV3Schema.properties.spec
+  - name: getNotOrderedSchema
+    path: ${ "/api/v1/namespaces/ns/configmaps/" + (.getCompositionDefinitionResource) + "-v0-1-0-jsonschema-configmap" }
+    verb: GET
+    headers:
+    - 'Accept: application/json'
+    dependsOn: 
+      name: getCompositionDefinitionResource
+    filter: ".getNotOrderedSchema.data"
+  - name: getNamespaces
+    path: "/api/v1/namespaces"
+    filter: "[.getNamespaces.items[] | .metadata.name]"
+  filter: >
+    {
+      getOrderedSchema: .getOrderedSchema,
+      getNotOrderedSchema: .getNotOrderedSchema,
+      getCompositionDefinition: .getCompositionDefinition,
+      getCompositionDefinitionResource: .getCompositionDefinitionResource,
+      possibleNamespacesForComposition:
+      [
+        .getNamespaces[] as $ns |
+        {
+          resource: .getCompositionDefinitionResource,
+          namespace: $ns
+        }
+      ]
+    }
+---
+# Source: krateo-tenant-portal/templates/restaction.restaction-schema-override-allowed-ns.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: t-restaction-schema-override-allows-ns
+  namespace: ns
+spec:
+  api:
+  - name: getCompositionDefinitionSchemaNs
+    path: "/call?apiVersion=templates.krateo.io/v1&resource=restactions&name=t-restaction-compositiondefinition-schema-ns&namespace=ns"
+    verb: GET
+    endpointRef:
+      name: snowplow-endpoint
+      namespace: krateo-system
+    headers:
+    - 'Accept: application/json'
+    continueOnError: true
+    errorKey: getCompositionDefinitionSchemaNs
+    exportJwt: true 
+  - name: allowedNamespaces
+    continueOnError: true
+    dependsOn: 
+      name: getCompositionDefinitionSchemaNs
+      iterator: .getCompositionDefinitionSchemaNs.status.possibleNamespacesForComposition
+    path: /apis/authorization.k8s.io/v1/selfsubjectaccessreviews
+    verb: POST
+    headers:
+      - "Content-Type: application/json"
+    payload: |
+      ${
+        {
+          "kind": "SelfSubjectAccessReview",
+          "apiVersion": "authorization.k8s.io/v1",
+          "spec": {
+            "resourceAttributes": {
+              "namespace": .namespace,
+              "verb": "create",
+              "group": "composition.krateo.io",
+              "version": "v0-1-0",
+              "resource": .resource
+            }
+          }
+        }
+      }    
+  filter: >
+    {
+      getOrderedSchema: .getCompositionDefinitionSchemaNs.status.getOrderedSchema,
+      getNotOrderedSchema: .getCompositionDefinitionSchemaNs.status.getNotOrderedSchema,
+      getCompositionDefinitionResource: .getCompositionDefinitionSchemaNs.status.getCompositionDefinitionResource,
+      allowedNamespaces: [
+        [.allowedNamespaces[] | .status.allowed] as $allowed
+        | [.getCompositionDefinitionSchemaNs.status.possibleNamespacesForComposition[] | .namespace]
+        | to_entries
+        | map(select($allowed[.key] == true) | .value)
+      ],
+      allowedNamespacesWithResource: [
+        [.allowedNamespaces[] | .status.allowed] as $allowed
+        | .getCompositionDefinitionSchemaNs.status.getCompositionDefinitionResource as $resource
+        | [.getCompositionDefinitionSchemaNs.status.possibleNamespacesForComposition[] | .namespace]
+        | to_entries
+        | map(
+            select($allowed[.key] == true)
+            | {
+                namespace: .value,
+                resource: $resource
+              }
+          )
+      ]
+    }

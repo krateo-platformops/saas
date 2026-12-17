@@ -31,10 +31,6 @@
           "type": "string"
         }
       },
-      "required": [
-        "version",
-        "hasPage"
-      ],
       "title": "blueprint",
       "type": "object"
     },
@@ -49,9 +45,6 @@
           "type": "boolean"
         }
       },
-      "required": [
-        "alphabeticalOrder"
-      ],
       "title": "form",
       "type": "object"
     },
@@ -87,9 +80,6 @@
               "type": "string"
             }
           },
-          "required": [
-            "name"
-          ],
           "title": "icon",
           "type": "object"
         },
@@ -100,17 +90,9 @@
           "type": "string"
         }
       },
-      "required": [
-        "title"
-      ],
       "title": "panel",
       "type": "object"
     }
   },
-  "required": [
-    "blueprint",
-    "form",
-    "panel"
-  ],
   "type": "object"
 }
