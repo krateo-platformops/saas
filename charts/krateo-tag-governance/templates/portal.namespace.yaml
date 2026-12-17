@@ -36,7 +36,10 @@ listed but not rendered is a grant for nothing). */}}
 {{- $widgetKinds := list "forms" "tables" }}
 {{- if .Values.portal.enabled }}{{ $widgetKinds = list "alerts" "cards" "descriptions" "flexes" "forms" "pageheaders" "paragraphs" "results" "rows" "statistics" "tables" }}{{ end }}
 {{- range $g := .Values.portal.readerGroups }}
-{{- $name := printf "%s%s" (include "krateo-tag-governance.groupName" (dict "group" $g "reserve" 26)) "-read-tag-governance-pages" }}
+{{- $name := printf "%s%s" (include "krateo-tag-governance.groupName" $g) "-read-tag-governance-pages" }}
+{{- if gt (len $name) 253 }}
+{{- fail (printf "portal.readerGroups: the object name %q derived from %q is longer than the 253 characters a Role name allows" $name $g) }}
+{{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
