@@ -13,7 +13,6 @@ tenantName: ""
 # description: Plan tier
 # type: string
 # enum: [free, starter, professional, enterprise]
-# required: true
 # @schema
 plan: free
 
@@ -21,21 +20,18 @@ plan: free
 # description: Authentication method for child Krateo
 # type: string
 # enum: [basic, oidc, ldap]
-# required: true
 # @schema
 authMethod: basic
 
 # @schema
 # description: Krateo version to install inside the vCluster
 # type: string
-# required: true
 # @schema
 krateoVersion: "2.7.0"
 
 # @schema
 # description: Feature toggles
 # type: object
-# required: true
 # @schema
 features:
   # @schema

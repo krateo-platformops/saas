@@ -5,7 +5,6 @@
 # @schema
 # description: Blueprint properties
 # type: object
-# required: true
 # @schema
 blueprint:
   # @schema
@@ -21,13 +20,11 @@ blueprint:
   # @schema
   # description: Blueprints version
   # type: string
-  # required: true
   # @schema
   version: 0.1.0
   # @schema
   # description: Blueprints dedicated page (Composition)
   # type: boolean
-  # required: true
   # default: true
   # @schema
   hasPage: true
@@ -35,13 +32,11 @@ blueprint:
 # @schema
 # description: Blueprint form properties 
 # type: object
-# required: true
 # @schema
 form:
   # @schema
   # description: Blueprint form keys order 
   # type: boolean
-  # required: true
   # default: false
   # @schema
   alphabeticalOrder: false
@@ -49,13 +44,11 @@ form:
 # @schema
 # description: Blueprint panel properties 
 # type: object
-# required: true
 # @schema
 panel:
   # @schema
   # description: Blueprint panel title 
   # type: string
-  # required: true
   # @schema
   title: Deploy Krateo Instance
   # @schema
@@ -66,7 +59,6 @@ panel:
     # @schema
     # description: Bleprint panel icon name 
     # type: string
-    # required: true
     # @schema
     name: fa-cloud
 

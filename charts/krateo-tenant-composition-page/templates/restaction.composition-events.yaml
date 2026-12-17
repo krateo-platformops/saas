@@ -1,3 +1,4 @@
+{{- include "krateo-tenant-composition-page.guard" . -}}
 apiVersion: templates.krateo.io/v1
 kind: RESTAction
 metadata:

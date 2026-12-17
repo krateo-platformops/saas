@@ -1,0 +1,803 @@
+---
+# Source: krateo-tenant-composition-page/templates/button.composition-panel-button-delete.yaml
+kind: Button
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-panel-button-delete
+  namespace: demo-system
+spec:
+  widgetData:
+    icon: fa-trash
+    type: default
+    shape: circle
+    clickActionId: delete
+    actions:
+      rest:
+        - id: delete
+          resourceRefId: delete
+          type: rest
+          onEventNavigateTo:
+            eventReason: "CompositionDeleted"
+            url: "/compositions"
+            timeout: 50
+          headers:
+          - "Content-Type: application/json"
+  resourcesRefs:
+    items:
+      - id: delete
+        apiVersion: composition.krateo.io/v0-3-2
+        resource: cloudnativestacks
+        name: cloudnative-stack
+        namespace: demo-system
+        verb: DELETE
+---
+# Source: krateo-tenant-composition-page/templates/button.composition-panel-button-gracefullypaused.yaml
+kind: Button
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-panel-button-gracefullypaused
+  namespace: demo-system
+spec:
+  widgetData:
+    icon: ""
+    type: default
+    shape: circle
+    clickActionId: gracefulpause
+    actions:
+      rest:
+        - id: gracefulpause
+          resourceRefId: gracefulpause
+          type: rest
+          onSuccessNavigateTo: /compositions
+          payload: 
+            metadata:
+              annotations:
+                krateo.io/gracefully-paused: ""
+          headers:
+          - "Content-Type: application/merge-patch+json"
+  resourcesRefs:
+    items:
+      - id: gracefulpause
+        apiVersion: composition.krateo.io/v0-3-2
+        resource: cloudnativestacks
+        name: cloudnative-stack
+        namespace: demo-system
+        verb: PATCH
+  widgetDataTemplate:
+    - forPath: icon
+      expression: >
+        ${
+          if .values.metadata.annotations["krateo.io/gracefully-paused"] == "true"
+          then "fa-play"
+          else "fa-pause"
+          end
+        }
+    - forPath: "actions.rest[0].payload.metadata.annotations"
+      expression: >
+        ${
+          if .values.metadata.annotations["krateo.io/gracefully-paused"] == "true"
+          then {"krateo.io/gracefully-paused": "false"}
+          else {"krateo.io/gracefully-paused": "true"}
+          end
+        }
+  apiRef:
+    name: cloudnativestack-cloudnative-stack-composition-values
+    namespace: demo-system
+---
+# Source: krateo-tenant-composition-page/templates/button.composition-panel-button-paused.yaml
+kind: Button
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-panel-button-paused
+  namespace: demo-system
+spec:
+  widgetData:
+    icon: ""
+    type: default
+    shape: circle
+    clickActionId: pause
+    actions:
+      rest:
+        - id: pause
+          resourceRefId: pause
+          type: rest
+          onSuccessNavigateTo: /compositions
+          payload: 
+            metadata:
+              annotations:
+                krateo.io/paused: ""
+          headers:
+          - "Content-Type: application/merge-patch+json"
+  resourcesRefs:
+    items:
+      - id: pause
+        apiVersion: composition.krateo.io/v0-3-2
+        resource: cloudnativestacks
+        name: cloudnative-stack
+        namespace: demo-system
+        verb: PATCH
+  widgetDataTemplate:
+    - forPath: icon
+      expression: >
+        ${
+          if .values.metadata.annotations["krateo.io/paused"] == "true"
+          then "fa-play"
+          else "fa-solid fa-stop"
+          end
+        }
+    - forPath: "actions.rest[0].payload.metadata.annotations"
+      expression: >
+        ${
+          if .values.metadata.annotations["krateo.io/paused"] == "true"
+          then {"krateo.io/paused": "false"}
+          else {"krateo.io/paused": "true"}
+          end
+        }
+  apiRef:
+    name: cloudnativestack-cloudnative-stack-composition-values
+    namespace: demo-system
+---
+# Source: krateo-tenant-composition-page/templates/button.composition-values-panel-button-edit.yaml
+kind: Button
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-values-panel-button-edit
+  namespace: demo-system
+spec:
+  widgetData:
+    icon: fa-pen
+    type: default
+    shape: circle
+    clickActionId: edit
+    actions:
+      openDrawer:
+        - id: edit
+          resourceRefId: composition-values-form-edit
+          type: openDrawer
+          size: large
+          title: "Composition resource: cloudnativestacks, name: cloudnative-stack, namespace: demo-system"
+  resourcesRefs:
+    items:
+      - id: composition-values-form-edit
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-form-not-alphabetical-order
+        namespace: demo-system
+        resource: forms
+        verb: GET
+---
+# Source: krateo-tenant-composition-page/templates/eventlist.composition-events-panel-eventlist.yaml
+kind: EventList
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-events-panel-eventlist
+  namespace: demo-system
+spec:
+  widgetData:
+    events: []
+    sseEndpoint: "/notifications/"
+    sseTopic: "a4a524f7-33a9-4d71-96d5-9e9b7daa3a42"
+  widgetDataTemplate:
+    - forPath: events
+      expression: >
+        ${
+          .list
+          | map(
+              .firstTimestamp = ( if (.firstTimestamp // "") == "" 
+                                  then (.eventTime // .lastTimestamp // null) 
+                                  else .firstTimestamp 
+                                end ) |
+              .lastTimestamp  = ( if (.lastTimestamp // "") == "" 
+                                  then (.firstTimestamp // .eventTime // null) 
+                                  else .lastTimestamp 
+                                end ) |
+              .eventTime      = ( if (.eventTime // "") == "" 
+                                  then (.firstTimestamp // .lastTimestamp // null) 
+                                  else .eventTime 
+                                end ) |
+              .message        = ( if (.message // "") == ""
+                                  then (.reason // "")
+                                  else .message
+                                end ) |
+              .involvedObject.namespace = (.involvedObject.namespace // "") |
+              del(
+                .metadata.resourceVersion,
+                .metadata.annotations,
+                .metadata.labels,
+                .metadata.managedFields,
+                .metadata.generatedName,
+                .involvedObject.resourceVersion,
+                .series
+              )
+            )
+        }
+  apiRef:
+    name: cloudnativestack-cloudnative-stack-composition-events
+    namespace: demo-system
+---
+# Source: krateo-tenant-composition-page/templates/flowchart.composition-status-panel-flowchart.yaml
+kind: FlowChart
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-status-panel-flowchart
+  namespace: demo-system
+spec:
+  widgetData:
+    data: []
+  widgetDataTemplate:
+    - forPath: data
+      expression: ${ .nodes }
+  apiRef:
+    name: cloudnativestack-cloudnative-stack-composition-status
+    namespace: demo-system
+---
+# Source: krateo-tenant-composition-page/templates/form.composition-form-not-alphabetical-order.yaml
+kind: Form
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-form-not-alphabetical-order
+  namespace: demo-system
+spec:
+  widgetData:
+    schema: {}
+    submitActionId: update-action-from-string-schema
+    actions:
+      rest:
+        - id: update-action-from-string-schema
+          onEventNavigateTo:
+            eventReason: "CompositionUpdated"
+            url: '${ "/compositions/" + .response.metadata.namespace + "/" + (.response.kind | ascii_downcase) + "/" + .response.metadata.name }'
+            timeout: 50
+          successMessage: '${"Successfully updated " + .response.metadata.name + " composition in namespace " + .response.metadata.namespace }'
+          resourceRefId: composition-to-patch
+          type: rest
+          payloadToOverride:
+          - name: spec
+            value: ${ .json }
+          headers:
+          - "Content-Type: application/merge-patch+json"
+  widgetDataTemplate:
+    - forPath: stringSchema
+      expression: ${ .getNotOrderedSchema }
+    - forPath: initialValues
+      expression: ${ .getCompositionSpec }
+  resourcesRefs:
+    items:
+    - id: composition-to-patch
+      apiVersion: composition.krateo.io/v0-3-2
+      namespace: demo-system
+      name: cloudnative-stack
+      resource: cloudnativestacks
+      verb: PATCH
+  apiRef:
+    name: cloudnativestack-cloudnative-stack-composition-schema
+    namespace: demo-system
+---
+# Source: krateo-tenant-composition-page/templates/markdown.composition-panel-markdown.yaml
+kind: Markdown
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-panel-markdown
+  namespace: demo-system
+spec:
+  widgetData:
+    markdown: |
+      ## Krateo Tenant: cloudnative-stack
+
+      **Status:** Composition _composition.krateo.io/v0-3-2_
+
+      ### Access your Krateo instance
+
+      Once the vCluster is ready, your Krateo portal will be available at:
+
+      - **Portal:** `https://cloudnative-stack.app.krateo.io`
+      - **Auth:** `https://cloudnative-stack.authn.krateo.io`
+      - **API:** `https://cloudnative-stack.snowplow.krateo.io`
+
+      > Note: URLs depend on your parent cluster's ingress and DNS configuration.
+---
+# Source: krateo-tenant-composition-page/templates/panel.composition-events-panel.yaml
+kind: Panel
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-events-panel
+  namespace: demo-system
+spec:
+  widgetData:
+    actions: {}
+    items:
+      - resourceRefId: composition-events-panel-eventlist
+  resourcesRefs:
+    items:
+      - id: composition-events-panel-eventlist
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-events-panel-eventlist
+        namespace: demo-system
+        resource: eventlists
+        verb: GET
+---
+# Source: krateo-tenant-composition-page/templates/panel.composition-panel.yaml
+kind: Panel
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-panel
+  namespace: demo-system
+  labels:
+    krateo.io/portal-page: compositions
+spec:
+  apiRef:
+    name: cloudnativestack-cloudnative-stack-composition-values
+    namespace: demo-system
+  widgetData:
+    clickActionId: composition-click-action
+    footer:
+      - resourceRefId: composition-panel-button-delete
+      # - resourceRefId: composition-panel-button-paused
+      - resourceRefId: composition-panel-button-gracefullypaused
+    tags: 
+      - demo-system
+      - composition.krateo.io
+      - v0-3-2
+      - CloudnativeStack
+      - cloudnativestacks
+    icon:
+      name: fa-solid fa-cubes
+      color: blue
+    items:
+      - resourceRefId: composition-panel-paragraph
+    title: cloudnative-stack
+    actions:
+      navigate:
+        - id: composition-click-action
+          resourceRefId: composition-tablist
+          type: navigate
+          path: /compositions/demo-system/cloudnativestack/cloudnative-stack
+  widgetDataTemplate:
+    - forPath: icon.color
+      expression: >
+        ${
+          .allCompositionResources
+          | map(
+              if (.status.conditions? // [] | map(select(.type == "Ready")) | length) > 0 then
+                (.status.conditions[] | select(.type == "Ready") | .status == "True")
+              elif (.kind == "Application" and .apiVersion == "argoproj.io/v1alpha1") then
+                ((.status.health.status // "" | ascii_downcase) == "healthy")
+              elif (.status.conditions? | length > 0) then
+                (.status.conditions[0].status == "True")
+              else
+                false
+              end
+            ) as $isReadyList
+          | if ($isReadyList | all(.)) then "green" else "orange" end
+        }
+    - forPath: headerLeft
+      expression: ${ ((.values?.status?.conditions // []) | map(select(.type == "Ready") | if .status == "False" then "Ready:False" elif .status == "True" then "Ready:True" else "Ready:Unknown" end) | first) // "Ready:Unknown" }
+    - forPath: headerRight
+      expression: ${ .values // {} | .metadata.creationTimestamp // "In the process of being created" }
+  resourcesRefs:
+    items:
+      - id: composition-panel-paragraph
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-panel-markdown
+        namespace: demo-system
+        resource: markdowns
+        verb: GET
+      - id: composition-panel-button-delete
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-panel-button-delete
+        namespace: demo-system
+        resource: buttons
+        verb: DELETE
+      # - id: composition-panel-button-paused
+      #   apiVersion: widgets.templates.krateo.io/v1beta1
+      #   name: cloudnativestack-cloudnative-stack-composition-panel-button-paused
+      #   namespace: demo-system
+      #   resource: buttons
+      #   verb: PATCH
+      - id: composition-panel-button-gracefullypaused
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-panel-button-gracefullypaused
+        namespace: demo-system
+        resource: buttons
+        verb: PATCH
+      - id: composition-tablist
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-tablist
+        namespace: demo-system
+        resource: tablists
+        verb: GET
+---
+# Source: krateo-tenant-composition-page/templates/panel.composition-status-panel.yaml
+kind: Panel
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-status-panel
+  namespace: demo-system
+spec:
+  widgetData:
+    actions: {}
+    items:
+      - resourceRefId: composition-status-panel-table
+      # - resourceRefId: composition-status-panel-flowchart
+  resourcesRefs:
+    items:
+      - id: composition-status-panel-table
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-status-panel-table
+        namespace: demo-system
+        resource: tables
+        verb: GET
+      # - id: composition-status-panel-flowchart
+      #   apiVersion: widgets.templates.krateo.io/v1beta1
+      #   name: cloudnativestack-cloudnative-stack-composition-status-panel-flowchart
+      #   namespace: demo-system
+      #   resource: flowcharts
+      #   verb: GET
+---
+# Source: krateo-tenant-composition-page/templates/panel.composition-values-panel.yaml
+kind: Panel
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-values-panel
+  namespace: demo-system
+spec: 
+  widgetData:
+    actions: {}
+    items:
+      - resourceRefId: composition-values-panel-button-edit
+      - resourceRefId: composition-values-panel-yamlviewer
+  resourcesRefs:
+    items:
+      - id: composition-values-panel-button-edit
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-values-panel-button-edit
+        namespace: demo-system
+        resource: buttons
+        verb: PATCH
+      - id: composition-values-panel-yamlviewer
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-values-panel-yamlviewer
+        namespace: demo-system
+        resource: yamlviewers
+        verb: GET
+---
+# Source: krateo-tenant-composition-page/templates/restaction.composition-events.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-events
+  namespace: demo-system
+spec:
+  api:
+  - name: getEvents
+    path: "/events/a4a524f7-33a9-4d71-96d5-9e9b7daa3a42?limit=50"
+    verb: GET
+    endpointRef:
+      name: eventsse-internal-endpoint
+      namespace: krateo-system
+    headers:
+    - 'Accept: application/json'
+    continueOnError: true
+    errorKey: getEventsError
+  filter: >
+    {
+      list: (
+        (.getEvents // [])
+      )
+    }
+---
+# Source: krateo-tenant-composition-page/templates/restaction.composition-resources.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-resources
+  namespace: demo-system
+spec:
+  api:
+  - name: getComposition
+    path: "/apis/composition.krateo.io/v0-3-2/namespaces/demo-system/cloudnativestacks/cloudnative-stack"
+    verb: GET
+  - name: allCompositionResources
+    dependsOn:
+      iterator: .getComposition.status.managed
+      name: getComposition
+    path: ${ (.path) }
+    continueOnError: true
+    errorKey: allCompositionResourcesError
+  filter: >
+    {
+      getComposition: .getComposition,
+      allCompositionResources: 
+        # 1) Ensure we always have an array to work with
+        (
+          if (.allCompositionResources | type) == "array" then
+            .allCompositionResources
+          else
+            []
+          end
+        )
+        # 2) If allCompositionResourcesError exists, append a synthetic element
+        + (
+            if .allCompositionResourcesError? then
+              [
+                {
+                  apiVersion: "Error",
+                  status: {
+                    conditions: [
+                      {
+                        type: "Ready",
+                        status: "False",
+                        reason: (.allCompositionResourcesError.message // "")
+                      }
+                    ]
+                  }
+                }
+              ]
+            else
+              []
+            end
+          )
+        # Apply exclusion filters
+        | map(select(
+            (
+              (.apiVersion | startswith("widgets.templates.krateo.io/")) or
+              (.apiVersion == "templates.krateo.io/v1" and .kind == "RESTAction")
+            ) | not
+          ))
+    }
+---
+# Source: krateo-tenant-composition-page/templates/restaction.composition-schema.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-schema
+  namespace: demo-system
+spec:
+  api:
+  - name: getCompositionSpec
+    path: "/apis/composition.krateo.io/v0-3-2/namespaces/demo-system/cloudnativestacks/cloudnative-stack"
+    verb: GET
+    filter: ".getCompositionSpec | .spec"
+  - name: getCompositionMetadata
+    path: "/apis/composition.krateo.io/v0-3-2/namespaces/demo-system/cloudnativestacks/cloudnative-stack"
+    verb: GET
+    filter: ".getCompositionMetadata | .metadata | {name: .name, namespace: .namespace}"
+  - name: getOrderedSchema
+    path: ${ "/apis/apiextensions.k8s.io/v1/customresourcedefinitions/cloudnativestacks.composition.krateo.io" }
+    verb: GET
+    filter: >
+      .getOrderedSchema.spec.versions[] | select(.name == "v0-3-2") | .schema.openAPIV3Schema.properties.spec
+  - name: namespaces
+    path: /api/v1/namespaces
+    verb: GET
+    filter: '[.namespaces.items[] | .metadata.name]'
+  - name: getCompositionDefinitionNamespace
+    dependsOn:
+      iterator: .namespaces
+      name: namespaces
+    path: ${ "/apis/core.krateo.io/v1alpha1/namespaces/" + (.) + "/compositiondefinitions"}
+    continueOnError: true
+    filter: >
+      if (.getCompositionDefinitionNamespace | type) == "array" then
+        [.getCompositionDefinitionNamespace[]?.items[]?]
+      elif (.getCompositionDefinitionNamespace | type) == "object" then
+        [.getCompositionDefinitionNamespace.items[]?]
+      else
+        []
+      end
+      | map(select(.status.resource == "cloudnativestacks"))
+      | map(.metadata.namespace)
+  - name: getNotOrderedSchema
+    dependsOn:
+      name: getCompositionDefinitionNamespace
+    path: ${ "/api/v1/namespaces/"+ (.getCompositionDefinitionNamespace[0]) + "/configmaps/cloudnativestacks-v0-3-2-jsonschema-configmap" }
+    verb: GET
+    filter: >
+      .getNotOrderedSchema.data["values.schema.json"]
+---
+# Source: krateo-tenant-composition-page/templates/restaction.composition-values.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-values
+  namespace: demo-system
+spec:
+  api:
+  - name: allCompositionResources
+    path: "/call?apiVersion=templates.krateo.io%2Fv1&resource=restactions&name=cloudnativestack-cloudnative-stack-composition-resources&namespace=demo-system"
+    verb: GET
+    endpointRef:
+      name: snowplow-endpoint
+      namespace: krateo-system
+    headers:
+    - 'Accept: application/json'
+    continueOnError: true
+    errorKey: allCompositionResourcesError
+    exportJwt: true
+  - name: getValues
+    path: "/apis/composition.krateo.io/v0-3-2/namespaces/demo-system/cloudnativestacks/cloudnative-stack"
+    verb: GET
+  filter: >
+    {
+      allCompositionResources: .allCompositionResources.status.allCompositionResources,
+      values: (.getValues | del(.metadata.managedFields) // [])
+    }
+---
+# Source: krateo-tenant-composition-page/templates/tablist.composition-tablist.yaml
+kind: TabList
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-tablist
+  namespace: demo-system
+spec:
+  widgetData:
+    allowedResources:
+      - panels
+    items:
+      - label: Events
+        resourceRefId: composition-events-panel
+      - label: Composition Status
+        resourceRefId: composition-status-panel
+      - label: Values
+        resourceRefId: composition-values-panel
+  resourcesRefs:
+    items:
+      - id: composition-events-panel
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-events-panel
+        namespace: demo-system
+        resource: panels
+        verb: GET
+      - id: composition-status-panel
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-status-panel
+        namespace: demo-system
+        resource: panels
+        verb: GET
+      - id: composition-values-panel
+        apiVersion: widgets.templates.krateo.io/v1beta1
+        name: cloudnativestack-cloudnative-stack-composition-values-panel
+        namespace: demo-system
+        resource: panels
+        verb: GET
+---
+# Source: krateo-tenant-composition-page/templates/table.composition-status-panel-table.yaml
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Table
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-status-panel-table
+  namespace: demo-system
+spec:
+  widgetData:
+    allowedResources: []
+    columns:
+    - title: Name
+      valueKey: name
+    - title: Namespace
+      valueKey: namespace
+    - title: Kind
+      valueKey: kind
+    - title: Version
+      valueKey: version
+    - title: Date
+      valueKey: date
+    - title: isReady 
+      valueKey: isReady
+    - title: Status
+      valueKey: statusMessage
+    data: []
+    pageSize: 10
+  widgetDataTemplate:
+    - forPath: data
+      expression: >
+        ${ 
+          (.allCompositionResources
+          | map({
+              date: (.metadata.creationTimestamp // null),
+              statusIcon:
+                (if (.status.conditions? // [] | map(select(.type=="Ready")) | length) > 0 then
+                    (.status.conditions[]
+                    | select(.type=="Ready")
+                    | if .status=="True"  then {name:"fa-check",                 color:"#52c41a", message:(.reason // ""), isReady:"true"}
+                      elif .status=="False" then {name:"fa-triangle-exclamation", color:"#fa8c16", message:(.reason // ""), isReady:"false"}
+                      else                      {name:"fa-circle",               color:"#6c757d", message:(.reason // ""), isReady:"false"}
+                      end)
+                  elif (.kind=="Application" and .apiVersion=="argoproj.io/v1alpha1") then
+                    (if ((.status.health.status // "" | ascii_downcase)=="healthy") then
+                      {name:"fa-check",                 color:"#52c41a", message:(.status.health.status // ""), isReady:"true"}
+                    else
+                      {name:"fa-triangle-exclamation", color:"#fa8c16", message:(.status.health.status // ""), isReady:"false"}
+                    end)
+                  elif ((.kind=="ConfigMap" and .apiVersion=="v1") or
+                        (.kind=="Service" and .apiVersion=="v1")) then
+                    {name:"fa-check", color:"#52c41a", message:"Status not provided", isReady:"true"}
+                  elif (.status.conditions? | length > 0) then
+                    (.status.conditions[0]
+                    | if .status=="True"  then {name:"fa-check",                 color:"#52c41a", message:(.reason // ""), isReady:"true"}
+                      elif .status=="False" then {name:"fa-triangle-exclamation", color:"#fa8c16", message:(.reason // ""), isReady:"false"}
+                      else                      {name:"fa-circle",               color:"#6c757d", message:(.reason // ""), isReady:"false"}
+                      end)
+                  else
+                    {name:"fa-circle", color:"#6c757d", message:"Status not available", isReady:"false"}
+                  end),
+              icon: { name:"fa-cubes" },
+              kind: (.kind // ""),
+              name: (.metadata.name // ""),
+              namespace: (.metadata.namespace // ""),
+              uid: (.metadata.uid // null),
+              version: (.apiVersion // ""),
+              resourceVersion: (.metadata.resourceVersion // null),
+              parentRefs: [
+                {
+                  version: "composition.krateo.io/v0-3-2",
+                  kind: "CloudnativeStack",
+                  namespace: "demo-system",
+                  name: "cloudnative-stack",
+                  parentRefs: [ {} ],
+                  uid: "a4a524f7-33a9-4d71-96d5-9e9b7daa3a42"
+                }
+              ]
+            })
+          ) as $items
+          | ($items | map(.statusIcon.isReady) | all(. == "true")) as $allReady
+          | ([
+              {
+                date: .getComposition.metadata.creationTimestamp,
+                statusIcon:
+                  (if (.getComposition.status.conditions? // [] | map(select(.type=="Ready")) | length) > 0 then
+                    (.getComposition.status.conditions[]
+                      | select(.type=="Ready")
+                      | if .status=="True"  then {name:"fa-check",                 color:"#52c41a", message:(.reason // ""), isReady:"true"}
+                        elif .status=="False" then {name:"fa-triangle-exclamation", color:"#fa8c16", message:(.reason // ""), isReady:"false"}
+                        else                      {name:"fa-circle",               color:"#6c757d", message:(.reason // ""), isReady:"false"}
+                        end)
+                  elif (.getComposition.status.conditions? | length > 0) then
+                    (.getComposition.status.conditions[0]
+                      | if .status=="True"  then {name:"fa-check",                 color:"#52c41a", message:(.reason // ""), isReady:"true"}
+                        elif .status=="False" then {name:"fa-triangle-exclamation", color:"#fa8c16", message:(.reason // ""), isReady:"false"}
+                        else                      {name:"fa-circle",               color:"#6c757d", message:(.reason // ""), isReady:"false"}
+                        end)
+                  else
+                    {name:"fa-circle", color:"#6c757d", message:"Status not available", isReady:"false"}
+                  end),
+                icon: (if $allReady then { name:"fa-check", color:"#52c41a" } else { name:"fa-times", color:"#ff4d4f" } end),
+                kind: "CloudnativeStack",
+                name: "cloudnative-stack",
+                namespace: "demo-system",
+                parentRefs: [ {} ],
+                resourceVersion: "",
+                uid: "a4a524f7-33a9-4d71-96d5-9e9b7daa3a42",
+                version: "composition.krateo.io/v0-3-2"
+              }
+            ] + $items)
+          | map([
+              { valueKey:"icon",         kind:"icon",           stringValue:(.icon.name // "") },
+              { valueKey:"statusIcon",   kind:"icon",           stringValue:(.statusIcon.name // "") },
+              { valueKey:"statusMessage",kind:"jsonSchemaType", type:"string", stringValue:(.statusIcon.message // "") },
+              { valueKey:"isReady",      kind:"jsonSchemaType", type:"string", stringValue:(.statusIcon.isReady // "") },
+              { valueKey:"name",         kind:"jsonSchemaType", type:"string", stringValue:(.name // "") },
+              { valueKey:"namespace",    kind:"jsonSchemaType", type:"string", stringValue:(.namespace // "") },
+              { valueKey:"kind",         kind:"jsonSchemaType", type:"string", stringValue:(.kind // "") },
+              { valueKey:"version",      kind:"jsonSchemaType", type:"string", stringValue:(.version // "") },
+              { valueKey:"date",         kind:"jsonSchemaType", type:"string", stringValue:(.date // "") },
+              { valueKey:"uid",          kind:"jsonSchemaType", type:"string", stringValue:(.uid // "") }
+          ])
+        }
+  apiRef:
+    name: cloudnativestack-cloudnative-stack-composition-resources
+    namespace: demo-system
+---
+# Source: krateo-tenant-composition-page/templates/yamlviewer.composition-values-panel-yamlviewer.yaml
+kind: YamlViewer
+apiVersion: widgets.templates.krateo.io/v1beta1
+metadata:
+  name: cloudnativestack-cloudnative-stack-composition-values-panel-yamlviewer
+  namespace: demo-system
+spec:
+  widgetData:
+    json: ""
+  widgetDataTemplate:
+    - forPath: json
+      expression: ${ .values | tojson }
+  apiRef:
+    name: cloudnativestack-cloudnative-stack-composition-values
+    namespace: demo-system

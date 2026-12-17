@@ -1,3 +1,4 @@
+{{- include "krateo-tenant-portal.guard" . -}}
 apiVersion: core.krateo.io/v1alpha1
 kind: CompositionDefinition
 metadata:
