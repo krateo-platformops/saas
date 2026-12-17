@@ -132,6 +132,13 @@ portal:
   readerGroups:
     - admins
   # @schema
+  # description: The tenant groups a reader group is checked against: a group listed here is refused as a reader of this administration page. Set it to the exact group strings the identity provider puts in the token (for example "/tenants" when groups are full paths).
+  # type: array
+  # default: [tenants]
+  # @schema
+  tenantGroups:
+    - tenants
+  # @schema
   # description: Sidebar entry, carried as krateo.io/nav-* annotations on the page root Flex
   # type: object
   # @schema

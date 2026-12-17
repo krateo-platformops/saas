@@ -73,7 +73,7 @@ Every portal object (the page root, widgets, forms, tables, RESTActions) renders
 shell's namespace: the shell's Role there lets every signed-in tenant read widgets and RESTActions. A Role and
 RoleBinding in `portal.namespace` grant `portal.readerGroups` (default `[admins]`) get/list on the widgets and get on
 RESTActions; the sidebar lists only the page roots the caller may list, so a group not listed never sees the entry
-and a deep link is refused. `tenants`, `system:*`, `*` and `""` are refused. The Alert stays in `notifications.alert.namespace`
+and a deep link is refused. `tenants` (configurable: `portal.tenantGroups`, set it to the exact strings the token carries, for example `/tenants`), `system:*`, `*` and `""` are refused. A group that is not a legal object name (a full path such as `/acme/dev`) is named `<sanitised>-<8 hex of its sha256>` in the Role and RoleBinding names (helper `krateo-tag-governance.groupName`); the subject keeps the group verbatim. A legal name such as `admins` is used unchanged. The Alert stays in `notifications.alert.namespace`
 and the policy, event and patch writes are unchanged. Changing `portal.namespace` after install orphans the old one.
 `tests/e2e-page-rbac.sh` proves the denial and the allow with SubjectAccessReviews on kind.
 

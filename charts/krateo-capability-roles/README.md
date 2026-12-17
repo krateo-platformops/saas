@@ -9,7 +9,7 @@ renders into `portal.namespace` (default `krateo-capabilities`), which the chart
 portal shell's namespace: the shell's Role there lets every signed-in tenant read widgets and RESTActions. A Role
 and RoleBinding in `portal.namespace` grant `portal.readerGroups` (default `[admins]`) get/list on the widgets and get
 on RESTActions; the sidebar lists only the page roots the caller may list, so a group not listed never sees the
-entry. `tenants`, `system:*`, `*` and `""` are refused. The RoleBinding and custom-role request writes, the
+entry. `tenants` (configurable: `portal.tenantGroups`, set it to the exact strings the token carries, for example `/tenants`), `system:*`, `*` and `""` are refused. A group that is not a legal object name (a full path such as `/acme/dev`) is named `<sanitised>-<8 hex of its sha256>` in the Role and RoleBinding names (helper `krateo-capability-roles.groupName`); the subject keeps the group verbatim. A legal name such as `admins` is used unchanged. The RoleBinding and custom-role request writes, the
 catalog grants and the policies are unchanged. Changing `portal.namespace` after install orphans the old one.
 `tests/test_page_placement.py` checks the render; `tests/e2e-page-rbac.sh` proves the denial and the allow with
 SubjectAccessReviews on kind.

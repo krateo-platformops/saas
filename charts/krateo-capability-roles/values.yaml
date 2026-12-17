@@ -145,6 +145,13 @@ portal:
   # @schema
   readerGroups:
     - admins
+  # @schema
+  # description: The tenant groups a reader group is checked against: a group listed here is refused as a reader of this administration page. Set it to the exact group strings the identity provider puts in the token (for example "/tenants" when groups are full paths).
+  # type: array
+  # default: [tenants]
+  # @schema
+  tenantGroups:
+    - tenants
 
 # @schema
 # description: Admin grants for the capability catalog page and the role-grant form, which run as the signed-in user. Renders a read ClusterRole (get/list/watch on ALL clusterroles, since RBAC cannot filter by label) and a bind ClusterRole (bind on exactly the ClusterRoles this chart renders, by resourceNames, plus extraBindableRoles), each bound to adminGroups. Never grants escalate. Cluster-scoped, so list platform administrators only, never a tenant group.

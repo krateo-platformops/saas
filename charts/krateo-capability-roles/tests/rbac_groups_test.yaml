@@ -1,0 +1,27 @@
+suite: catalog admin grants carry full-path groups verbatim as subjects
+templates:
+  - templates/rbac.catalog-admin.yaml
+  - templates/rbac.catalog-manage.yaml
+  - templates/custom-roles.yaml
+tests:
+  - it: binds catalog.adminGroups, slashes included, in every binding
+    set:
+      catalog.adminGroups: ["/acme/admins", "admins"]
+      catalog.manage.enabled: true
+    asserts:
+      - contains:
+          path: subjects
+          content:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Group
+            name: /acme/admins
+        template: templates/rbac.catalog-admin.yaml
+        documentIndex: 3
+      - contains:
+          path: subjects
+          content:
+            apiGroup: rbac.authorization.k8s.io
+            kind: Group
+            name: /acme/admins
+        template: templates/rbac.catalog-manage.yaml
+        documentIndex: 3
