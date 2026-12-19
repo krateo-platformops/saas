@@ -92,12 +92,12 @@ images:
   # description: curl (login, export, SigV4 upload, Event)
   # type: string
   # @schema
-  curl: quay.io/curl/curl:8.11.1@sha256:2db4e6a8fd6a0e4d0db5828b2722cf6db15c3005178a4c65588b903e4784ba11
+  curl: quay.io/curl/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
   # @schema
   # description: jq (extracts the access token from the authn login response)
   # type: string
   # @schema
-  jq: ghcr.io/jqlang/jq:1.8.1@sha256:4f34c6d23f4b1372ac789752cc955dc67c2ae177eb1b5860b75cdc5091ce6f91
+  jq: ghcr.io/jqlang/jq:1.8.2@sha256:b9c68867e5766576263a222e91db3de422d802069c7af70440e667a95344e486
 
 # @schema
 # description: Scheduled exports. Required - an empty list is refused at render time (list at least one export, or do not install the chart).

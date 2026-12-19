@@ -15,7 +15,7 @@ set -uo pipefail
 LEGACY="${1:?legacy policy}"; NEW="${2:?new policy}"; VALUES="${3:?kyverno values}"
 : "${KUBECONFIG:?point KUBECONFIG at a disposable kind cluster}"
 AUTHN_OLD="${AUTHN_OLD:-0.27.3}"; AUTHN_NEW="${AUTHN_NEW:-0.28.1}"
-CURL_IMAGE="quay.io/curl/curl:8.11.1@sha256:2db4e6a8fd6a0e4d0db5828b2722cf6db15c3005178a4c65588b903e4784ba11"
+CURL_IMAGE="quay.io/curl/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c"
 NS=krateo-system
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 export HELM_CONFIG_HOME="$W/helm/config" HELM_CACHE_HOME="$W/helm/cache" HELM_DATA_HOME="$W/helm/data"
