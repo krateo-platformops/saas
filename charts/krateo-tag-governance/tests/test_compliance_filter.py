@@ -335,16 +335,46 @@ mismatch = subprocess.run(["helm", "template", "tg", CHART, "-n", "krateo-system
                           capture_output=True, text=True)
 check(mismatch.returncode != 0 and "is not in governance.kinds" in mismatch.stderr,
       "a remediation target outside governance.kinds fails the render")
-aligned = subprocess.run(["helm", "template", "tg", CHART, "-n", "krateo-system",
-                          "--set", "governance.kinds[0].apiVersion=v1",
-                          "--set", "governance.kinds[0].kind=PodTemplate",
-                          "--set", "governance.kinds[0].resource=podtemplates",
-                          "--set", "governance.remediation.targets[0].apiVersion=v1",
-                          "--set", "governance.remediation.targets[0].kind=PodTemplate",
-                          "--set", "governance.remediation.targets[0].resource=podtemplates"],
+import tempfile
+with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as tf:
+    tf.write("governance:\n  kinds: [{apiVersion: v1, kind: PodTemplate, resource: podtemplates}]\n"
+             "  remediation:\n    targets: [{group: \"\", kind: PodTemplate, resource: podtemplates}]\n")
+aligned = subprocess.run(["helm", "template", "tg", CHART, "-n", "krateo-system", "-f", tf.name],
                          capture_output=True, text=True)
 check(aligned.returncode == 0 and "tag-remediation-form-podtemplates" in aligned.stdout,
       "a remediation target that is governed renders its form")
+
+# --- Remediation never pins a version -----------------------------------------------------
+# The target names group, kind and plural. The PATCH goes to the apiVersion the violation itself carries.
+rf = next(d for d in docs if d.get("kind") == "Form" and d["metadata"]["name"].endswith("tag-remediation-form-deployments"))
+ref_t = rf["spec"]["resourcesRefsTemplate"][0]["template"]
+check(ref_t["apiVersion"] == "${ .resourceApiVersion }" and ref_t["resource"] == "deployments",
+      "remediation form: the PATCH apiVersion is the violation's own resourceApiVersion; only the plural is configured")
+with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as tf2:
+    tf2.write("governance:\n  remediation:\n    targets: [{apiVersion: apps/v1, group: apps, kind: Deployment, resource: deployments}]\n")
+pinned = subprocess.run(["helm", "template", "tg", CHART, "-n", "krateo-system", "-f", tf2.name], capture_output=True, text=True)
+check(pinned.returncode != 0 and "apiVersion" in pinned.stderr and "not allowed" in pinned.stderr,
+      "control: a remediation target that pins an apiVersion is refused by the schema")
+# A governed kind may name its group with a wildcard version: the policy then matches every served version.
+with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as tf3:
+    tf3.write("governance:\n  kinds: [{apiVersion: 'composition.krateo.io/*', kind: Widget, resource: widgets}]\n"
+              "  remediation:\n    targets: [{group: composition.krateo.io, kind: Widget, resource: widgets}]\n")
+wild = subprocess.run(["helm", "template", "tg", CHART, "-n", "krateo-system", "-f", tf3.name], capture_output=True, text=True)
+check(wild.returncode == 0, "a governed kind with a wildcard version renders, with a remediation target that names no version")
+if wild.returncode == 0:
+    wdocs = [d for d in yaml.safe_load_all(wild.stdout) if d]
+    wform = next(d for d in wdocs if d.get("kind") == "Form" and d["metadata"]["name"].endswith("-tag-policy-form"))
+    wact = next(a for a in wform["spec"]["widgetData"]["actions"]["rest"] if a["id"] == wform["spec"]["widgetData"]["submitActionId"])
+    wspec = jq(unwrap(next(o["value"] for o in wact["payloadToOverride"] if o["name"] == "spec")),
+               {"json": {"action": "Audit", "matchKinds": ["Widget"], "name": "w", "ruleType": "required-tags", "tags": ["owner"]}})
+    check(wspec["matchConstraints"]["resourceRules"] == [{"apiGroups": ["composition.krateo.io"], "apiVersions": ["*"],
+          "operations": ["CREATE", "UPDATE"], "resources": ["widgets"]}], "the generated policy matches apiVersions [\"*\"] for a wildcard-version kind")
+# the iterator hands the violation's apiVersion through: a version no file names
+fake_out = {"violations": [{"policy": "tag-policy-x", "rule": "r", "severity": "", "message": "m", "resourceKind": "Deployment",
+            "resourceName": "web", "resourceNamespace": "ns1", "resourceApiVersion": "apps/v9-unnamed"}]}
+ref_items = jq_all(unwrap(rf["spec"]["resourcesRefsTemplate"][0]["iterator"]), fake_out)[0]
+check(ref_items and ref_items[0]["resourceApiVersion"] == "apps/v9-unnamed",
+      "remediation iterator: the violation's resourceApiVersion reaches the reference (a version no file names)")
 
 # --- Delegation notify: the platform alert --------------------------------------------
 # The delegation Form only emits a Kubernetes Event; nothing turns an Event into a

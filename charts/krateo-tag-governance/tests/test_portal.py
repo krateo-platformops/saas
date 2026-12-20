@@ -465,7 +465,8 @@ for aid, a in vt_actions.items():
 # every widget in the drawer declares them (a Flex holds no extra itself)
 for w in widgets:
     if w["kind"] in ("Descriptions", "Form") and (w["metadata"]["name"].endswith(("fix-facts", "fix-form", "delegate-facts", "delegate-form"))):
-        check(w["spec"].get("keyExtras") == ["rowNamespace", "rowKind", "rowName"], f"{w['metadata']['name']} declares keyExtras")
+        want = ["rowNamespace", "rowKind", "rowName"] + (["rowApiVersion"] if w["metadata"]["name"].endswith(("fix-form", "delegate-form")) else [])
+        check(w["spec"].get("keyExtras") == want, f"{w['metadata']['name']} declares keyExtras {want}")
 # planted controls
 bad = copy.deepcopy(drawer_widgets[0]); bad["spec"]["keyExtras"] = bad["spec"]["keyExtras"][:-1]
 check(not keys_match(bad), "control: a drawer widget missing one key in keyExtras is flagged")
@@ -507,14 +508,14 @@ def event_body(form_widget, row, typed):
 
 
 dform = next(w for w in widgets if w["kind"] == "Form" and w["metadata"]["name"].endswith("tag-delegate-form"))
-row = {"rowNamespace": "zz-example-ns", "rowKind": "Deployment", "rowName": "zz-example-app"}
+row = {"rowNamespace": "zz-example-ns", "rowKind": "Deployment", "rowName": "zz-example-app", "rowApiVersion": "apps/v1"}
 ev = event_body(dform, row, {"assignee": "sre", "note": "please fix", "namespace": "", "kind": "", "name": ""})
 check(ev.get("metadata", {}).get("namespace") == "zz-example-ns", f"Delegate: the Event is created in the target's namespace ({ev.get('metadata')})")
 check(ev.get("metadata", {}).get("generateName") == "tag-remediation-", "Delegate: Event is named by generateName")
 io = ev.get("involvedObject") or {}
 check(io.get("kind") == "Deployment" and io.get("name") == "zz-example-app" and io.get("namespace") == "zz-example-ns",
       f"Delegate: involvedObject kind/name/namespace are the target's ({io})")
-check(io.get("apiVersion") == "apps/v1", "Delegate: involvedObject.apiVersion comes from governance.kinds")
+check(io.get("apiVersion") == "apps/v1", "Delegate: involvedObject.apiVersion is the row's own (the violation's resource)")
 check(ev.get("reason") == "TagRemediationDelegated" and ev.get("type") == "Warning"
       and ev.get("source") == {"component": "krateo-tag-governance"}, "Delegate: reason, type and source are set")
 msg = ev.get("message") or ""
@@ -527,7 +528,7 @@ check(f"= '{ev.get('reason')}'" in alert["spec"]["where"], "Delegate: the Event 
 ev2 = event_body(dform, row, {"assignee": "sre"})
 check((ev2.get("message") or "").endswith("delegated to sre"), f"Delegate: no note, no dangling separator ({ev2.get('message')!r})")
 # cluster-scoped row: no namespace on the object, Event lands in default
-ev3 = event_body(dform, {"rowNamespace": "", "rowKind": "Namespace", "rowName": "zz-example-cluster"}, {"assignee": "sre"})
+ev3 = event_body(dform, {"rowNamespace": "", "rowKind": "Namespace", "rowName": "zz-example-cluster", "rowApiVersion": "v1"}, {"assignee": "sre"})
 check(ev3["metadata"]["namespace"] == "default" and ev3["involvedObject"] == {"kind": "Namespace", "name": "zz-example-cluster", "apiVersion": "v1"},
       f"Delegate: a cluster-scoped target is created in default with no namespace on involvedObject ({ev3.get('involvedObject')})")
 # a hostile-looking note stays data
@@ -555,6 +556,19 @@ check(patch.get("metadata", {}).get("labels") == {"zz-owner": "zz-team"}, "Fix t
 check(None not in (patch.get("metadata") or {}).values(), "Fix tag: no null metadata field in the patch body")
 check(next(a for a in fform["spec"]["widgetData"]["actions"]["rest"])["headers"] == ["Content-Type: application/merge-patch+json"],
       "Fix tag: sent as a merge patch")
+
+# The PATCH reference takes its version from the row (the violation's own resource), never from configuration.
+ref = fform["spec"]["resourcesRefsTemplate"][0]
+check(ref["template"]["apiVersion"] == "${ .version }", "Fix tag: the PATCH reference apiVersion is read from the row, not configured")
+def refs(r):
+    prog = ref["iterator"].strip()[2:-1]
+    return json.loads(run(["jq", "-c", prog], input=json.dumps(r)).stdout)
+got = refs({"rowNamespace": "ns1", "rowKind": "Deployment", "rowName": "web", "rowApiVersion": "apps/v9-unnamed"})
+check(len(got) == 1 and got[0]["version"] == "apps/v9-unnamed" and got[0]["resource"] == "deployments" and got[0]["group"] == "apps",
+      f"Fix tag: a row whose apiVersion no file names yields a reference at exactly that version ({got})")
+check(refs({"rowNamespace": "ns1", "rowKind": "Deployment", "rowName": "web"}) == [] and
+      refs({"rowNamespace": "ns1", "rowKind": "Gadget", "rowName": "web", "rowApiVersion": "x/v1"}) == [],
+      "control: no row apiVersion, or a kind with no target, yields no reference")
 
 print()
 if fails:

@@ -42,21 +42,23 @@ governance:
   # @schema
   remediation:
     # @schema
-    # description: Namespaced resource types remediable from the portal. One remediation Form is rendered per entry (a snowplow Form can only act on one apiVersion/resource pair). The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. Cluster-scoped kinds cannot be listed here because snowplow's /call only routes namespaced writes - delegate those violations instead.
+    # description: Namespaced resource types remediable from the portal, by group, kind and plural resource (never a version: the version is read from the violation's own resource at request time, so a blueprint version bump needs no change here). One remediation Form is rendered per entry. The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. Cluster-scoped kinds cannot be listed here because snowplow's /call only routes namespaced writes - delegate those violations instead.
     # type: array
     # @schema
     targets:
-      - apiVersion: apps/v1
+      - group: apps
         kind: Deployment
         resource: deployments
-    # Additional examples (note the irregular plurals - always set `resource` explicitly):
-    #   - apiVersion: networking.k8s.io/v1
+    # Additional examples (note the irregular plurals - always set `resource` explicitly; the core
+    # group is the empty string). A target never names a version: the form patches the exact
+    # apiVersion the failing PolicyReport result carries for the offending object.
+    #   - group: networking.k8s.io
     #     kind: Ingress
     #     resource: ingresses
-    #   - apiVersion: networking.k8s.io/v1
+    #   - group: networking.k8s.io
     #     kind: NetworkPolicy
     #     resource: networkpolicies
-    #   - apiVersion: v1
+    #   - group: ""
     #     kind: Pod
     #     resource: pods
 

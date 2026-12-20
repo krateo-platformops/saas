@@ -215,13 +215,13 @@ spec:
         resourceRefId: fix-drawer
         title: Fix tag
         titleKey: app.tag-governance.violations-table.drawer-fix-tag-title
-        extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName}
+        extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName, rowApiVersion: rawApiVersion}
       - id: delegate
         type: openDrawer
         resourceRefId: delegate-drawer
         title: Delegate
         titleKey: app.tag-governance.violations-table.drawer-delegate-title
-        extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName}
+        extras: {rowNamespace: rawNamespace, rowKind: resourceKind, rowName: resourceName, rowApiVersion: rawApiVersion}
     dataSource: []
     pagination:
       defaultPageSize: {{ .Values.governance.reportPageSize }}
@@ -238,6 +238,7 @@ spec:
               { valueKey:"severity",          kind:"tag", type:"string", stringValue:(.severity // ""), color:(({"critical":"error","high":"error","medium":"warning","low":"gray"})[(.severity // "") | ascii_downcase] // "gray") },
               { valueKey:"message",           kind:"jsonSchemaType", type:"string", stringValue:(.message // "") },
               { valueKey:"rawNamespace",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceNamespace // "") },
+              { valueKey:"rawApiVersion",     kind:"jsonSchemaType", type:"string", stringValue:(.resourceApiVersion // "") },
               { valueKey:"canFix",            kind:"jsonSchemaType", type:"string",
                 stringValue:(if (.resourceNamespace // "") != "" and (.resourceKind as $k | {{ $fixKinds | toJson }} | index($k)) != null then "true" else "false" end) }
           ])

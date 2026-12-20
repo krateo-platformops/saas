@@ -2,7 +2,7 @@
 Remediation forms (act): merge-patch the offending resource's tags (labels).
 
 One Form is rendered per entry of .Values.governance.remediation.targets, because a
-single Form can only ever act on ONE (apiVersion, resource) pair. Verified against
+single Form can only ever act on ONE (group, resource) pair. Verified against
 the snowplow + frontend codebases:
 
   - The submit action resolves its resourceRefId against status.resourcesRefs with a
@@ -26,6 +26,11 @@ The single ref below is deterministic: the iterator yields an ARRAY of at most o
 first matching violation, only used for the resolve-time RBAC precheck and path
 skeleton - the submitted name/namespace always come from the selected target).
 The plural `resource` is explicit configuration - never inferred from the Kind.
+
+The apiVersion is NOT configuration. A target names group, kind and plural only; the PATCH goes to the
+apiVersion the failing PolicyReport result carries for the offending object (`resourceApiVersion`, from
+the result's resource or the report's scope), which is that object's own served version. A blueprint
+version bump (the composition CRD's version follows the chart version) therefore needs no change here.
 */}}
 {{- /* A remediation target must be a governed kind: only governed kinds can have
 violations, so a target outside governance.kinds yields a form that can never offer
@@ -33,10 +38,11 @@ anything. Fail the render instead of shipping it. */}}
 {{- range $t := .Values.governance.remediation.targets }}
 {{- $governed := false }}
 {{- range $.Values.governance.kinds }}
-{{- if and (eq .apiVersion $t.apiVersion) (eq .kind $t.kind) (eq .resource $t.resource) }}{{ $governed = true }}{{ end }}
+{{- $kindGroup := "" }}{{ if contains "/" .apiVersion }}{{ $kindGroup = index (splitList "/" .apiVersion) 0 }}{{ end }}
+{{- if and (eq $kindGroup $t.group) (eq .kind $t.kind) (eq .resource $t.resource) }}{{ $governed = true }}{{ end }}
 {{- end }}
 {{- if not $governed }}
-{{- fail (printf "governance.remediation.targets: %s %s (%s) is not in governance.kinds; only governed kinds can have violations to remediate" $t.apiVersion $t.kind $t.resource) }}
+{{- fail (printf "governance.remediation.targets: %s %s (%s) is not in governance.kinds; only governed kinds can have violations to remediate" $t.group $t.kind $t.resource) }}
 {{- end }}
 {{- end }}
 {{- range .Values.governance.remediation.targets }}
@@ -97,7 +103,7 @@ spec:
              | select(.resourceKind == "{{ .kind }}" and .resourceNamespace != "") ] | .[:1] }
       template:
         id: resource-to-patch
-        apiVersion: {{ .apiVersion }}
+        apiVersion: ${ .resourceApiVersion }
         namespace: ${ .resourceNamespace }
         resource: {{ .resource }}
         name: ${ .resourceName }

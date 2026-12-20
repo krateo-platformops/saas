@@ -69,11 +69,11 @@ check([s["name"] for s in binds2["tg-tag-policy-author"]["subjects"]] == ["platf
 
 docs = render("governance.kinds[0].apiVersion=networking.k8s.io/v1",
               "governance.kinds[0].kind=Ingress", "governance.kinds[0].resource=ingresses",
-              "governance.remediation.targets[0].apiVersion=networking.k8s.io/v1",
+              "governance.remediation.targets[0].group=networking.k8s.io",
               "governance.remediation.targets[0].kind=Ingress", "governance.remediation.targets[0].resource=ingresses")
 r3, _ = grants(docs)
 check({"apiGroups": ["networking.k8s.io"], "resources": ["ingresses"], "verbs": ["patch"]} in r3["tg-tag-remediator"],
-      "remediator follows remediation.targets (group split from apiVersion)")
+      "remediator follows remediation.targets (the target's group)")
 
 # No remediation targets: no remediator role or binding.
 r4, b4 = grants(render("governance.remediation.targets=null"))

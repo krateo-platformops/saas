@@ -63,36 +63,33 @@
           "description": "Remediation form settings",
           "properties": {
             "targets": {
-              "description": "Namespaced resource types remediable from the portal. One remediation Form is rendered per entry (a snowplow Form can only act on one apiVersion/resource pair). The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. Cluster-scoped kinds cannot be listed here because snowplow's /call only routes namespaced writes - delegate those violations instead.",
+              "description": "Namespaced resource types remediable from the portal, by group, kind and plural resource (never a version: the version is read from the violation's own resource at request time, so a blueprint version bump needs no change here). One remediation Form is rendered per entry. The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. Cluster-scoped kinds cannot be listed here because snowplow's /call only routes namespaced writes - delegate those violations instead.",
               "items": {
-                "anyOf": [
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "apiVersion": {
-                        "default": "apps/v1",
-                        "title": "apiVersion",
-                        "type": "string"
-                      },
-                      "kind": {
-                        "default": "Deployment",
-                        "title": "kind",
-                        "type": "string"
-                      },
-                      "resource": {
-                        "default": "deployments",
-                        "title": "resource",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "apiVersion",
-                      "kind",
-                      "resource"
-                    ],
-                    "type": "object"
+                "additionalProperties": false,
+                "type": "object",
+                "required": [
+                  "group",
+                  "kind",
+                  "resource"
+                ],
+                "properties": {
+                  "group": {
+                    "type": "string",
+                    "default": "apps",
+                    "title": "group",
+                    "description": "API group of the kind; the empty string is the core group."
+                  },
+                  "kind": {
+                    "type": "string",
+                    "default": "Deployment",
+                    "title": "kind"
+                  },
+                  "resource": {
+                    "type": "string",
+                    "default": "deployments",
+                    "title": "resource"
                   }
-                ]
+                }
               },
               "title": "targets",
               "type": "array"
