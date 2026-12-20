@@ -3,8 +3,8 @@ kind: Deployment
 metadata:
   name: ok-code
   namespace: default
-    labels:
-      cost-center: "cc-1042"
+  labels:
+    cost-center: "cc-1042"
 spec:
   selector:
     matchLabels: {app: ok-code}
@@ -21,8 +21,8 @@ kind: Deployment
 metadata:
   name: ok-finance
   namespace: default
-    labels:
-      cost-center: "finance-eu"
+  labels:
+    cost-center: "finance-eu"
 spec:
   selector:
     matchLabels: {app: ok-finance}
@@ -39,8 +39,8 @@ kind: Deployment
 metadata:
   name: ok-single
   namespace: default
-    labels:
-      cost-center: "a"
+  labels:
+    cost-center: "a"
 spec:
   selector:
     matchLabels: {app: ok-single}
@@ -57,8 +57,8 @@ kind: Deployment
 metadata:
   name: ok-max-length
   namespace: default
-    labels:
-      cost-center: "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  labels:
+    cost-center: "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 spec:
   selector:
     matchLabels: {app: ok-max-length}
@@ -91,8 +91,8 @@ kind: Deployment
 metadata:
   name: ok-empty
   namespace: default
-    labels:
-      cost-center: ""
+  labels:
+    cost-center: ""
 spec:
   selector:
     matchLabels: {app: ok-empty}
@@ -109,8 +109,8 @@ kind: Deployment
 metadata:
   name: bad-upper
   namespace: default
-    labels:
-      cost-center: "CC-1042"
+  labels:
+    cost-center: "CC-1042"
 spec:
   selector:
     matchLabels: {app: bad-upper}
@@ -127,8 +127,8 @@ kind: Deployment
 metadata:
   name: bad-underscore
   namespace: default
-    labels:
-      cost-center: "cc_1042"
+  labels:
+    cost-center: "cc_1042"
 spec:
   selector:
     matchLabels: {app: bad-underscore}
@@ -145,8 +145,8 @@ kind: Deployment
 metadata:
   name: bad-dot
   namespace: default
-    labels:
-      cost-center: "cc.1042"
+  labels:
+    cost-center: "cc.1042"
 spec:
   selector:
     matchLabels: {app: bad-dot}
@@ -163,8 +163,8 @@ kind: Deployment
 metadata:
   name: bad-too-long
   namespace: default
-    labels:
-      cost-center: "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  labels:
+    cost-center: "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 spec:
   selector:
     matchLabels: {app: bad-too-long}
@@ -181,8 +181,8 @@ kind: Deployment
 metadata:
   name: bad-leading-dash
   namespace: default
-    labels:
-      cost-center: "-cc1042"
+  labels:
+    cost-center: "-cc1042"
 spec:
   selector:
     matchLabels: {app: bad-leading-dash}
