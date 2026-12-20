@@ -10,11 +10,11 @@ resources:
 results:
   - policy: tag-policy-cc
     isValidatingPolicy: true
-    kind: Deployment
+    kind: Namespace
     resources: [ok-code, ok-finance, ok-single, ok-max-length, ok-absent, ok-empty]
     result: pass
   - policy: tag-policy-cc
     isValidatingPolicy: true
-    kind: Deployment
+    kind: Namespace
     resources: [bad-upper, bad-underscore, bad-dot, bad-too-long, bad-leading-dash]
     result: fail

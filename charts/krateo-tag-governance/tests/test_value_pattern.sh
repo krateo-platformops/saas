@@ -24,7 +24,7 @@ import json, subprocess, sys, yaml
 render, pattern, out = sys.argv[1:4]
 form = next(d for d in yaml.safe_load_all(open(render)) if d and d.get("kind") == "Form" and d["metadata"]["name"].endswith("-tag-policy-form"))
 act = form["spec"]["widgetData"]["actions"]["rest"][0]
-inp = {"json": {"action": "Audit", "matchKinds": ["Deployment"], "name": "cc", "ruleType": "value-pattern",
+inp = {"json": {"action": "Audit", "matchKinds": ["Namespace"], "name": "cc", "ruleType": "value-pattern",
                 "tagKey": "cost-center", "pattern": pattern}}
 doc = {"apiVersion": "policies.kyverno.io/v1", "kind": "ValidatingPolicy"}
 for o in act["payloadToOverride"]:
