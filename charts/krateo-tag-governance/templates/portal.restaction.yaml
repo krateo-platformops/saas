@@ -48,6 +48,7 @@ spec:
                 | if . != "" then .
                   else ((($vp.spec.validations // [])[0].expression // "") as $e
                         | if ($e | test("\\.all\\(t, ")) then "required-tags"
+                          elif ($e | test("\\?labels\\[.*\\.matches\\(")) then "value-pattern"
                           elif ($e | test("\\.matches\\(")) then "naming-pattern"
                           elif ($e | test("\\.orValue\\(''\\) in ")) then "allowed-values"
                           else "" end)

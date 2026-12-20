@@ -153,7 +153,7 @@ spec:
           (.policies // [])
           | map([
               { valueKey:"policy", kind:"jsonSchemaType", type:"string", stringValue:(.title // .name), secondaryText:.name },
-              { valueKey:"ruleType", kind:"jsonSchemaType", type:"string", stringValue:(({"required-tags":"Required tags","allowed-values":"Allowed values","naming-pattern":"Naming pattern"})[.ruleType // ""] // (.ruleType // "")) },
+              { valueKey:"ruleType", kind:"jsonSchemaType", type:"string", stringValue:(({"required-tags":"Required tags","allowed-values":"Allowed values","value-pattern":"Value pattern","naming-pattern":"Naming pattern"})[.ruleType // ""] // (.ruleType // "")) },
               { valueKey:"action", kind:"tag", type:"string", stringValue:.action, color:(if .action == "Enforce" then "orange" else "blue" end) },
               { valueKey:"kinds",  kind:"jsonSchemaType", type:"string", stringValue:(.kinds // "") },
               { valueKey:"status", kind:"tag", type:"string",

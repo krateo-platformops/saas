@@ -1,0 +1,195 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ok-code
+  namespace: default
+    labels:
+      cost-center: "cc-1042"
+spec:
+  selector:
+    matchLabels: {app: ok-code}
+  template:
+    metadata:
+      labels: {app: ok-code}
+    spec:
+      containers:
+        - name: c
+          image: registry.invalid/c:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ok-finance
+  namespace: default
+    labels:
+      cost-center: "finance-eu"
+spec:
+  selector:
+    matchLabels: {app: ok-finance}
+  template:
+    metadata:
+      labels: {app: ok-finance}
+    spec:
+      containers:
+        - name: c
+          image: registry.invalid/c:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ok-single
+  namespace: default
+    labels:
+      cost-center: "a"
+spec:
+  selector:
+    matchLabels: {app: ok-single}
+  template:
+    metadata:
+      labels: {app: ok-single}
+    spec:
+      containers:
+        - name: c
+          image: registry.invalid/c:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ok-max-length
+  namespace: default
+    labels:
+      cost-center: "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+spec:
+  selector:
+    matchLabels: {app: ok-max-length}
+  template:
+    metadata:
+      labels: {app: ok-max-length}
+    spec:
+      containers:
+        - name: c
+          image: registry.invalid/c:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ok-absent
+  namespace: default
+spec:
+  selector:
+    matchLabels: {app: ok-absent}
+  template:
+    metadata:
+      labels: {app: ok-absent}
+    spec:
+      containers:
+        - name: c
+          image: registry.invalid/c:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ok-empty
+  namespace: default
+    labels:
+      cost-center: ""
+spec:
+  selector:
+    matchLabels: {app: ok-empty}
+  template:
+    metadata:
+      labels: {app: ok-empty}
+    spec:
+      containers:
+        - name: c
+          image: registry.invalid/c:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-upper
+  namespace: default
+    labels:
+      cost-center: "CC-1042"
+spec:
+  selector:
+    matchLabels: {app: bad-upper}
+  template:
+    metadata:
+      labels: {app: bad-upper}
+    spec:
+      containers:
+        - name: c
+          image: registry.invalid/c:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-underscore
+  namespace: default
+    labels:
+      cost-center: "cc_1042"
+spec:
+  selector:
+    matchLabels: {app: bad-underscore}
+  template:
+    metadata:
+      labels: {app: bad-underscore}
+    spec:
+      containers:
+        - name: c
+          image: registry.invalid/c:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-dot
+  namespace: default
+    labels:
+      cost-center: "cc.1042"
+spec:
+  selector:
+    matchLabels: {app: bad-dot}
+  template:
+    metadata:
+      labels: {app: bad-dot}
+    spec:
+      containers:
+        - name: c
+          image: registry.invalid/c:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-too-long
+  namespace: default
+    labels:
+      cost-center: "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+spec:
+  selector:
+    matchLabels: {app: bad-too-long}
+  template:
+    metadata:
+      labels: {app: bad-too-long}
+    spec:
+      containers:
+        - name: c
+          image: registry.invalid/c:1
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bad-leading-dash
+  namespace: default
+    labels:
+      cost-center: "-cc1042"
+spec:
+  selector:
+    matchLabels: {app: bad-leading-dash}
+  template:
+    metadata:
+      labels: {app: bad-leading-dash}
+    spec:
+      containers:
+        - name: c
+          image: registry.invalid/c:1

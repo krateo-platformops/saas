@@ -102,6 +102,9 @@ jobs:
           sudo install kyverno /usr/local/bin/kyverno
           kyverno version
 
+      - name: krateo-tag-governance value-pattern rule (kyverno test over the policy the Form generates, with a planted control)
+        run: charts/krateo-tag-governance/tests/test_value_pattern.sh
+
       - name: krateo-capability-roles widgets validate against the real widget CRDs (frontend-crds)
         run: python charts/krateo-capability-roles/tests/test_widget_crds.py
 
