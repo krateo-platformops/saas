@@ -266,10 +266,11 @@ data = {"validatingPolicies": {"items": [
             vp("tag-policy-r", True, annotations={"krateo.io/rule-type": "allowed-values"}),
             vp("tag-policy-d1", True, expr='["owner"].all(t, object.metadata.?labels[t].orValue(\'\') != \'\')'),
             vp("tag-policy-d2", True, expr="object.metadata.?labels[\"env\"].orValue('') in [\"dev\"]"),
-            vp("tag-policy-d3", True, expr='object.metadata.name.matches("^a-")')]},
+            vp("tag-policy-d3", True, expr='object.metadata.name.matches("^a-")'),
+            vp("tag-policy-d4", True, expr="object.metadata.?labels[\"cc\"].orValue('') == '' || object.metadata.?labels[\"cc\"].orValue('').matches(\"^[a-z]+$\")")]},
         **reports}
 out = json.loads(run(["jq", "-c", ra["spec"]["filter"]], input=json.dumps(data)).stdout)
-check([p["name"] for p in out["policies"]] == ["tag-policy-a", "tag-policy-b", "tag-policy-c", "tag-policy-d1", "tag-policy-d2", "tag-policy-d3", "tag-policy-r", "tag-policy-u"],
+check([p["name"] for p in out["policies"]] == ["tag-policy-a", "tag-policy-b", "tag-policy-c", "tag-policy-d1", "tag-policy-d2", "tag-policy-d3", "tag-policy-d4", "tag-policy-r", "tag-policy-u"],
       "policies: only the tag-policy-* ones, sorted; other-policy is left out")
 byn = {p["name"]: p for p in out["policies"]}
 check(byn["tag-policy-b"]["action"] == "Enforce" and byn["tag-policy-a"]["action"] == "Audit", "Deny shows as Enforce, Audit as Audit")
@@ -280,10 +281,10 @@ check(byn["tag-policy-b"]["ready"] is True and byn["tag-policy-a"]["ready"] is F
 check(byn["tag-policy-a"]["message"].startswith("missing permissions"), "the condition message is carried")
 check(byn["tag-policy-c"]["ready"] is False, "a policy with no status yet counts as not ready")
 check(byn["tag-policy-r"]["ruleType"] == "allowed-values", "rule type: read from the krateo.io/rule-type annotation")
-check([byn[n]["ruleType"] for n in ("tag-policy-d1", "tag-policy-d2", "tag-policy-d3")] == ["required-tags", "allowed-values", "naming-pattern"],
+check([byn[n]["ruleType"] for n in ("tag-policy-d1", "tag-policy-d2", "tag-policy-d3", "tag-policy-d4")] == ["required-tags", "allowed-values", "naming-pattern", "value-pattern"],
       "rule type: derived from the validation expression when the annotation is absent")
 check(byn["tag-policy-a"]["ruleType"] == "" and byn["tag-policy-b"]["ruleType"] == "", "rule type: blank when neither annotation nor expression says")
-check(out["policyCount"] == 8 and out["notReadyCount"] == 2, "counts: 8 policies, 2 not ready")
+check(out["policyCount"] == 9 and out["notReadyCount"] == 2, "counts: 9 policies, 2 not ready")
 fails_in_reports = sum(1 for k in ("policyReports", "clusterPolicyReports") for r in reports[k]["items"]
                        for x in r.get("results", []) if x["result"] == "fail" and x["policy"].startswith("tag-policy-"))
 check(out["violationCount"] == fails_in_reports and fails_in_reports > 0, f"violationCount matches the failed tag-policy results ({fails_in_reports})")

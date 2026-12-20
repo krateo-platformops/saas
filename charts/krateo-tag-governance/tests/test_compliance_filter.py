@@ -270,6 +270,21 @@ check(vals["validations"][0]["expression"]
       == 'object.metadata.?labels["env"].orValue(\'\') in ["dev","prod"]',
       "allowed-values is a CEL membership check on the tag value")
 
+vp_spec = payload({"action": "Audit", "matchKinds": ["Deployment"], "name": "cc", "ruleType": "value-pattern",
+                   "tagKey": "cost-center", "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"})["spec"]
+vp_expr = vp_spec["validations"][0]["expression"]
+check(vp_expr == "object.metadata.?labels[\"cost-center\"].orValue('') == '' || "
+                 "object.metadata.?labels[\"cost-center\"].orValue('').matches(\"^[a-z0-9][a-z0-9-]{0,31}$\")",
+      "value-pattern is a CEL check on the tag value, true when the tag is absent or empty (required-tags owns presence)")
+vp_inj = payload({"action": "Audit", "matchKinds": ["Deployment"], "name": "inj2", "ruleType": "value-pattern",
+                  "tagKey": 'k"] == "x" || true || ["', "pattern": '(x)" || true || "(z)'})["spec"]["validations"][0]["expression"]
+check(cel_string_arg("matches(" + vp_inj.rsplit(".matches(", 1)[1], "matches(") == '(x)" || true || "(z)'
+      and vp_inj.startswith("object.metadata.?labels[" + json.dumps('k"] == "x" || true || ["') + "]"),
+      "a quote-bearing tag key or pattern stays one CEL string literal for value-pattern too (no expression injection)")
+pat_schema = policy_form["spec"]["widgetData"]["schema"]["properties"]["pattern"]
+check(pat_schema.get("maxLength") == 128 and "value-pattern" in policy_form["spec"]["widgetData"]["schema"]["properties"]["ruleType"]["enum"],
+      "the pattern is bounded (maxLength 128, the CEL cost bound) and value-pattern is offered")
+
 # User input reaches CEL only as a quoted literal: a pattern that tries to close the
 # string and append CEL decodes back to exactly the user's text.
 hostile = '(x)" == "(y)" && true && "(z)'

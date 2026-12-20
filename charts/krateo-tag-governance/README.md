@@ -9,6 +9,10 @@ remediate or delegate. Kyverno only (never OPA).
    (`policies.kyverno.io/v1`) from form input. Each rule type becomes a CEL validation:
    - `required-tags`: every listed tag key is present and non-empty;
    - `allowed-values`: a tag key holds one of the listed values;
+   - `value-pattern`: a tag key's value matches a regex. An absent or empty tag passes this rule
+     (`required-tags` owns presence); the pattern is RE2, unanchored unless it carries `^` and `$`,
+     and at most 128 characters (the CEL cost bound, shared with `naming-pattern`). A value that
+     does not match fails the policy and shows in the non-compliance list like any other rule.
    - `naming-pattern`: resource names match a regex.
 
    `action: Audit | Enforce` maps to `validationActions: [Audit] | [Deny]`, with

@@ -6,6 +6,7 @@ from the form input. The legacy kyverno.io/v1 ClusterPolicy is deprecated from K
 Rule types become CEL validations (the concrete contents are authored per-assembly):
   - required-tags:  every listed tag key is present and non-empty
   - allowed-values: a tag key holds one of the allowed values
+  - value-pattern:  a tag key's value, when present and non-empty, matches a regular expression
   - naming-pattern: resource names match a regular expression
 The action sets validationActions: Audit -> [Audit] (report only), Enforce -> [Deny].
 Background evaluation is on, so existing resources are reported too.
@@ -53,6 +54,7 @@ spec:
           enum:
             - required-tags
             - allowed-values
+            - value-pattern
             - naming-pattern
         action:
           type: string
@@ -91,6 +93,7 @@ spec:
         pattern:
           type: string
           description: Regular expression resource names must match (naming-pattern)
+          maxLength: 128
           descriptionKey: app.tag-governance.policy-form.pattern-description
         message:
           type: string
@@ -143,6 +146,11 @@ spec:
                         {
                           expression: ("object.metadata.?labels[" + (.json.tagKey | tojson) + "].orValue('') in " + ((.json.allowedValues // []) | tojson)),
                           message: (.json.message // "Tag value is not allowed.")
+                        }
+                      elif $type == "value-pattern" then
+                        {
+                          expression: ("object.metadata.?labels[" + (.json.tagKey | tojson) + "].orValue('') == '' || object.metadata.?labels[" + (.json.tagKey | tojson) + "].orValue('').matches(" + (.json.pattern | tojson) + ")"),
+                          message: (.json.message // "Tag value does not match the required pattern.")
                         }
                       else
                         {

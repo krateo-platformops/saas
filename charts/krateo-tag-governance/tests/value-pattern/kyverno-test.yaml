@@ -1,0 +1,20 @@
+# kyverno test suite for tests/test_value_pattern.sh; policies.yaml is written by the script from the chart's own Form.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: value-pattern
+policies:
+  - policies.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: tag-policy-cc
+    isValidatingPolicy: true
+    kind: Namespace
+    resources: [ok-code, ok-finance, ok-single, ok-max-length, ok-absent, ok-empty]
+    result: pass
+  - policy: tag-policy-cc
+    isValidatingPolicy: true
+    kind: Namespace
+    resources: [bad-upper, bad-underscore, bad-dot, bad-too-long, bad-leading-dash]
+    result: fail

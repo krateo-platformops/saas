@@ -1,0 +1,74 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ok-code
+  labels:
+    cost-center: cc-1042
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ok-finance
+  labels:
+    cost-center: finance-eu
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ok-single
+  labels:
+    cost-center: a
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ok-max-length
+  labels:
+    cost-center: abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ok-absent
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ok-empty
+  labels:
+    cost-center: ''
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bad-upper
+  labels:
+    cost-center: CC-1042
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bad-underscore
+  labels:
+    cost-center: cc_1042
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bad-dot
+  labels:
+    cost-center: cc.1042
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bad-too-long
+  labels:
+    cost-center: abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: bad-leading-dash
+  labels:
+    cost-center: -cc1042

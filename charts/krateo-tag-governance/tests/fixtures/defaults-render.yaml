@@ -256,6 +256,7 @@ spec:
           enum:
             - required-tags
             - allowed-values
+            - value-pattern
             - naming-pattern
         action:
           type: string
@@ -293,6 +294,7 @@ spec:
         pattern:
           type: string
           description: Regular expression resource names must match (naming-pattern)
+          maxLength: 128
           descriptionKey: app.tag-governance.policy-form.pattern-description
         message:
           type: string
@@ -345,6 +347,11 @@ spec:
                         {
                           expression: ("object.metadata.?labels[" + (.json.tagKey | tojson) + "].orValue('') in " + ((.json.allowedValues // []) | tojson)),
                           message: (.json.message // "Tag value is not allowed.")
+                        }
+                      elif $type == "value-pattern" then
+                        {
+                          expression: ("object.metadata.?labels[" + (.json.tagKey | tojson) + "].orValue('') == '' || object.metadata.?labels[" + (.json.tagKey | tojson) + "].orValue('').matches(" + (.json.pattern | tojson) + ")"),
+                          message: (.json.message // "Tag value does not match the required pattern.")
                         }
                       else
                         {
