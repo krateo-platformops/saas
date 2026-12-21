@@ -45,7 +45,7 @@ metadata:
   name: {{ .Release.Name }}-tag-remediator
 rules:
 {{- range .Values.governance.remediation.targets }}
-  - apiGroups: [{{ if contains "/" .apiVersion }}{{ index (splitList "/" .apiVersion) 0 | quote }}{{ else }}""{{ end }}]
+  - apiGroups: [{{ .group | quote }}]
     resources: [{{ .resource | quote }}]
     verbs: ["patch"]
 {{- end }}

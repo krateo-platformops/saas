@@ -33,6 +33,12 @@ remediate or delegate. Kyverno only (never OPA).
    - **Remediation targets must be governed kinds.** Every entry in
      `governance.remediation.targets` must also be in `governance.kinds`, or the
      render fails: an ungoverned kind can never have a violation to remediate.
+   - **No version is configured for remediation.** A target names `group`, `kind` and the plural
+     `resource`, and the schema refuses an `apiVersion`. The PATCH goes to the apiVersion the failing
+     PolicyReport result carries for the offending object (`resourceApiVersion`), the object's own
+     served version, so a blueprint version bump needs no change here. A governed kind may likewise
+     name its group with a wildcard version (`composition.krateo.io/*`), which the policy matches
+     for every served version.
    - **No expression injection:** user input reaches CEL only through jq `tojson`, as
      a quoted string or list literal. A quote in a tag or pattern cannot break or
      extend the expression.
@@ -46,7 +52,7 @@ remediate or delegate. Kyverno only (never OPA).
    resource picked from the compliance list. One Form is rendered per entry of
    `governance.remediation.targets` (named
    `<release>-tag-remediation-form-<resource>`), because a snowplow Form can only
-   act on one `(apiVersion, resource)` pair — see the resolution rules below.
+   act on one `(group, resource)` pair — see the resolution rules below.
 4. **Delegation Form (delegate + notify)** — emits a Kubernetes Event
    (`reason: TagRemediationDelegated`) against the resource; the alerting pipeline /
    Autopilot picks it up for in-portal + email notification.
@@ -101,7 +107,7 @@ The form/ref layout follows rules verified in the snowplow and frontend codebase
    params from `payload.metadata.name` / `payload.metadata.namespace` (frontend
    `src/hooks/useHandleActions.ts`, `updateNameNamespace`). `resource` and
    `apiVersion` always come from the resolved ref — hence one remediation Form
-   per `(apiVersion, resource)` pair.
+   per `(group, resource)` pair; the `apiVersion` is the violation's own, filled in per request.
 3. **`/call` routes cluster-scoped writes since snowplow #156** (closed
    2026-08-27): with the `namespace` query param omitted, snowplow resolves the
    resource's scope and builds the cluster path. The tag-policy form relies on

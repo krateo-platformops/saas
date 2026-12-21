@@ -428,7 +428,7 @@ spec:
              | select(.resourceKind == "Deployment" and .resourceNamespace != "") ] | .[:1] }
       template:
         id: resource-to-patch
-        apiVersion: apps/v1
+        apiVersion: ${ .resourceApiVersion }
         namespace: ${ .resourceNamespace }
         resource: deployments
         name: ${ .resourceName }
