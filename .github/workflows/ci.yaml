@@ -265,7 +265,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      CORE_PROVIDER_TAG: 2.13.181
+      # crdcheck is not in a release tag yet (2.13.181 predates it): pin the commit that added it (#971)
+      CORE_PROVIDER_SHA: fabb5e53e66198ebb231006a851a8cb654a2247f
     steps:
       - uses: actions/checkout@v7
 
@@ -279,8 +280,11 @@ jobs:
 
       - name: Generate the composition CRD with core-provider's generator
         run: |
-          git clone --depth 1 --branch "$CORE_PROVIDER_TAG" https://github.com/krateo-platformops/core-provider.git "$RUNNER_TEMP/core-provider"
-          cd "$RUNNER_TEMP/core-provider/go/core-provider"
+          git init -q "$RUNNER_TEMP/core-provider"
+          cd "$RUNNER_TEMP/core-provider"
+          git fetch -q --depth 1 https://github.com/krateo-platformops/core-provider.git "$CORE_PROVIDER_SHA"
+          git checkout -q FETCH_HEAD
+          cd go/core-provider
           mkdir -p cmd/dumpcrd
           cp "$GITHUB_WORKSPACE/charts/krateo-secret-stores/tests/crdroundtrip/dumpcrd.go.txt" cmd/dumpcrd/main.go
           go run ./cmd/dumpcrd "$GITHUB_WORKSPACE/charts/krateo-secret-stores" > "$RUNNER_TEMP/crd.yaml"
