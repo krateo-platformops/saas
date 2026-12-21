@@ -1,5 +1,7 @@
 stores:
   - name: ovh-secret-manager
+    conditions:
+      - namespaces: [team-a]
     provider:
       ovh:
         server: https://eu-west-rbx.okms.example

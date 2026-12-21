@@ -2,6 +2,7 @@
 # so lint needs one valid entry. Not installed anywhere and not shipped in the package.
 stores:
   - name: example-store
+    conditions: [{namespaces: [external-secrets]}]
     provider:
       gcpsm:
         projectID: my-project

@@ -40,10 +40,10 @@ print(json.dumps({'apiVersion':'$GROUP/$VERSION','kind':'$KIND','metadata':{'nam
 }
 
 ROUND='[
- {"name":"ovh-token","provider":{"ovh":{"server":"https://eu-west-rbx.okms.example","okmsid":"00000000-0000-0000-0000-000000000000","casRequired":true,"okmsTimeout":10,"auth":{"token":{"tokenSecretRef":{"name":"ovh-token","key":"token","namespace":"external-secrets"}}}}}},
+ {"name":"ovh-token","conditions":[{"namespaces":["team-a"]}],"provider":{"ovh":{"server":"https://eu-west-rbx.okms.example","okmsid":"00000000-0000-0000-0000-000000000000","casRequired":true,"okmsTimeout":10,"auth":{"token":{"tokenSecretRef":{"name":"ovh-token","key":"token","namespace":"external-secrets"}}}}}},
  {"name":"ovh-mtls","conditions":[{"namespaces":["team-a"]}],"provider":{"ovh":{"server":"https://eu-west-rbx.okms.example","okmsid":"00000000-0000-0000-0000-000000000000","auth":{"mtls":{"certSecretRef":{"name":"m","key":"tls.crt","namespace":"external-secrets"},"keySecretRef":{"name":"m","key":"tls.key","namespace":"external-secrets"},"caProvider":{"type":"Secret","name":"ca","key":"ca.crt","namespace":"external-secrets"}}}}}},
- {"name":"openbao","provider":{"vault":{"server":"https://openbao.example.internal:8200","path":"secret","version":"v2","auth":{"appRole":{"path":"approle","roleId":"00000000-0000-0000-0000-000000000000","secretRef":{"name":"ab","key":"secret-id","namespace":"external-secrets"}}}}}},
- {"name":"aws-sm","provider":{"aws":{"service":"SecretsManager","region":"eu-west-1","auth":{"jwt":{"serviceAccountRef":{"name":"external-secrets","namespace":"external-secrets"}}}}}}
+ {"name":"openbao","conditions":[{"namespaceRegexes":["^team-.*$"]}],"provider":{"vault":{"server":"https://openbao.example.internal:8200","path":"secret","version":"v2","auth":{"appRole":{"path":"approle","roleId":"00000000-0000-0000-0000-000000000000","secretRef":{"name":"ab","key":"secret-id","namespace":"external-secrets"}}}}}},
+ {"name":"aws-sm","conditions":[{"namespaceSelector":{"matchLabels":{"team":"a"}}},{"namespaces":["team-b"]}],"provider":{"aws":{"service":"SecretsManager","region":"eu-west-1","auth":{"jwt":{"serviceAccountRef":{"name":"external-secrets","namespace":"external-secrets"}}}}}}
 ]'
 
 echo; echo "== round trip =="
@@ -60,15 +60,23 @@ refuse() { # refuse <label> <stores-json> <expected substring>
   out="$(mkcr "bad-$1" "$2" | kubectl apply -f - 2>&1)"; rc=$?
   if [ $rc -ne 0 ] && grep -qiE "$3" <<<"$out"; then pass "refused: $1"; echo "      message: $(tr '\n' ' ' <<<"$out" | cut -c1-400)"; else fail "refused: $1 (rc=$rc) $out"; fi
 }
-refuse old-shape '[{"name":"g","provider":"gcpsm","gcpsm":{"projectID":"p"}}]' 'provider.*(object|type)'
-refuse two-providers '[{"name":"g","provider":{"aws":{"region":"x"},"vault":{"server":"y"}}}]' 'propert'
-refuse empty-provider '[{"name":"g","provider":{}}]' 'propert'
-refuse scalar-provider-value '[{"name":"g","provider":{"vault":"x"}}]' 'object'
+C='"conditions":[{"namespaces":["team-a"]}]'
+refuse old-shape '[{"name":"g",'"$C"',"provider":"gcpsm","gcpsm":{"projectID":"p"}}]' 'unknown field.*gcpsm|provider.*object'
+refuse two-providers '[{"name":"g",'"$C"',"provider":{"aws":{"region":"x"},"vault":{"server":"y"}}}]' 'at most 1'
+refuse empty-provider '[{"name":"g",'"$C"',"provider":{}}]' 'propert'
+refuse scalar-provider-value '[{"name":"g",'"$C"',"provider":{"vault":"x"}}]' 'object'
+P='"provider":{"vault":{"server":"y"}}'
+refuse no-conditions '[{"name":"g",'"$P"'}]' 'conditions'
+refuse empty-conditions-list '[{"name":"g","conditions":[],'"$P"'}]' 'conditions|items'
+refuse empty-condition '[{"name":"g","conditions":[{}],'"$P"'}]' 'propert'
+refuse empty-namespaces '[{"name":"g","conditions":[{"namespaces":[]}],'"$P"'}]' 'namespaces|items'
+refuse empty-selector '[{"name":"g","conditions":[{"namespaceSelector":{}}],'"$P"'}]' 'propert'
+refuse good-condition-ored-with-empty '[{"name":"g","conditions":[{"namespaces":["team-a"]},{}],'"$P"'}]' 'propert'
 
 echo; echo "== unknown store key =="
 # apiserver pruning (declared properties, no preserve-unknown) drops an unknown store key silently unless the schema
 # forbids it; record what this generator does so a change is visible.
-OUT="$(mkcr extra '[{"name":"g","extra":1,"provider":{"vault":{"server":"y"}}}]' | kubectl apply -f - 2>&1)"; RC=$?
+OUT="$(mkcr extra '[{"name":"g","extra":1,"conditions":[{"namespaces":["team-a"]}],"provider":{"vault":{"server":"y"}}}]' | kubectl apply -f - 2>&1)"; RC=$?
 if [ $RC -ne 0 ]; then echo "INFO  unknown store key refused at admission: $(tr '\n' ' ' <<<"$OUT" | cut -c1-200)"; else
   KEEP="$(kubectl get "$PLURAL.$GROUP" extra -o jsonpath='{.spec.stores[0].extra}')"
   echo "INFO  unknown store key admitted; read-back value: '${KEEP}' (empty means pruned). The chart's own schema refuses it at render."; fi

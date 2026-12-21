@@ -16,7 +16,8 @@
         "type": "object",
         "required": [
           "name",
-          "provider"
+          "provider",
+          "conditions"
         ],
         "properties": {
           "name": {
@@ -62,7 +63,7 @@
     },
     "conditions": {
       "type": "array",
-      "description": "Limit the store to namespaces (ClusterSecretStore spec.conditions)",
+      "description": "Namespaces allowed to use the store (ClusterSecretStore spec.conditions). Required: a store without conditions is usable from every namespace. At least one condition; each restricts by namespaces, namespaceRegexes or namespaceSelector, none empty. The chart also refuses catch-all regexes and non-restrictive selectors at render.",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -71,13 +72,15 @@
             "type": "array",
             "items": {
               "$ref": "#/$defs/dnsLabel"
-            }
+            },
+            "minItems": 1
           },
           "namespaceRegexes": {
             "type": "array",
             "items": {
               "type": "string"
-            }
+            },
+            "minItems": 1
           },
           "namespaceSelector": {
             "type": "object",
@@ -87,7 +90,8 @@
                 "type": "object",
                 "additionalProperties": {
                   "type": "string"
-                }
+                },
+                "minProperties": 1
               },
               "matchExpressions": {
                 "type": "array",
@@ -117,12 +121,16 @@
                       }
                     }
                   }
-                }
+                },
+                "minItems": 1
               }
-            }
+            },
+            "minProperties": 1
           }
-        }
-      }
+        },
+        "minProperties": 1
+      },
+      "minItems": 1
     }
   }
 }

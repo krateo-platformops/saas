@@ -19,7 +19,7 @@ declare in the block.
 |---|---|---|
 | `stores[].name` | yes | ClusterSecretStore name (DNS subdomain), unique across `stores` |
 | `stores[].provider` | yes | object with exactly one key (the ESO provider name, for example `vault`, `ovh`, `gcpsm`, `aws`) whose value is a non-empty object, passed to `spec.provider` unchanged |
-| `stores[].conditions` | no | passed through to `spec.conditions` (namespaces, namespaceRegexes, namespaceSelector): limits which namespaces may use the store |
+| `stores[].conditions` | **yes** | at least one condition, passed to `spec.conditions`; each is `namespaces`, `namespaceRegexes` or `namespaceSelector`, none empty. See below |
 
 A store accepts no other keys. Refusals at render time: empty `stores`, a `provider` that is not
 an object or has zero or several keys, an empty provider value, an unknown store key, a duplicate
@@ -34,6 +34,7 @@ Google Secret Manager (Workload Identity, no key material):
 ```yaml
 stores:
   - name: gcp-secret-manager
+    conditions: [{namespaces: [team-a]}]
     provider:
       gcpsm:
         projectID: my-project
@@ -49,6 +50,7 @@ OVHcloud Secret Manager (OKMS), token or mTLS by Secret reference:
 ```yaml
 stores:
   - name: ovh-secret-manager
+    conditions: [{namespaces: [team-a]}]
     provider:
       ovh:
         server: https://eu-west-rbx.okms.example
@@ -63,6 +65,7 @@ Vault API, which also serves OpenBao:
 ```yaml
 stores:
   - name: openbao
+    conditions: [{namespaceRegexes: ["^team-.*$"]}]
     provider:
       vault:
         server: https://openbao.example.internal:8200
@@ -80,6 +83,26 @@ AWS Secrets Manager (service account token, no key material): see `tests/golden/
 The Secrets referenced are created out of band; this chart does not manage them. A `ClusterSecretStore`
 reference must name its `namespace`. An `ExternalSecret` then uses a store with
 `secretStoreRef: {kind: ClusterSecretStore, name: <name>}`.
+
+## Conditions are required
+
+A secret manager credential may read every secret in its domain (some providers grant per domain, not per secret),
+and a `ClusterSecretStore` without conditions can be used from every namespace: anyone who may create an
+`ExternalSecret` could read the platform's keys. So every store must say which namespaces may use it, and the
+condition must really restrict. ESO ORs the conditions, and within one condition ORs `namespaces`,
+`namespaceRegexes` and `namespaceSelector`, so every part present must restrict on its own:
+
+- no `conditions`, an empty list, an empty condition, an empty `namespaces` or `namespaceRegexes`: refused;
+- `namespaces`: a non-empty list of namespace names;
+- `namespaceRegexes`: ESO matches a regex anywhere in the name, so each must be anchored (`^...$`) and must not
+  match every namespace (`^.*$`, `^.+$` and the like are refused; the check matches the regex against probe names);
+- `namespaceSelector`: needs a non-empty `matchLabels` or a `matchExpressions` entry with operator `In` and
+  values. An empty selector selects every namespace; `Exists`, `NotIn` and `DoesNotExist` alone select nearly all.
+
+The schema enforces the structural rules (so a custom resource is refused at admission when the chart is installed
+as a composition); the template adds the semantic ones and, for a render that skips schema validation, names the
+store and says what to write. Limits: a regex such as `^[a-z]` that matches many but not all namespaces, or a
+label every namespace carries, is accepted; the check cannot know your cluster's namespaces.
 
 ## Inline credentials are refused
 
@@ -100,6 +123,12 @@ that happens to match, for example a non-secret field named like a credential; u
 form instead. Review store values like any other secret-adjacent change. The chart cannot stop a provider
 using ambient identity (a node or pod identity) if the block you declare asks for it.
 
+## Breaking changes
+
+- `stores[].conditions` is now required (see above). Existing stores without it must add one before upgrading, for
+  example `conditions: [{namespaces: [external-secrets]}]` (the namespaces whose `ExternalSecret`s use the store).
+- The provider-specific shape is removed (next section).
+
 ## Migration from the provider-specific shape (breaking)
 
 Earlier versions selected the provider with a string and a sibling block. That shape is removed. It is not
@@ -112,6 +141,7 @@ Old (`gcpsm` or `ovh`):
 ```yaml
 stores:
   - name: gcp-secret-manager
+    conditions: [{namespaces: [team-a]}]   # new: required
     provider: gcpsm
     gcpsm:
       projectID: my-project
@@ -127,6 +157,7 @@ New:
 ```yaml
 stores:
   - name: gcp-secret-manager
+    conditions: [{namespaces: [team-a]}]
     provider:
       gcpsm:
         projectID: my-project

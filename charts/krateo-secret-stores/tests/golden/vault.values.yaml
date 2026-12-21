@@ -1,6 +1,8 @@
 # OpenBao speaks the Vault API, so ESO's vault provider serves it.
 stores:
   - name: openbao
+    conditions:
+      - namespaces: [team-a]
     provider:
       vault:
         server: https://openbao.example.internal:8200

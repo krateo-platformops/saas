@@ -51,3 +51,72 @@ Arguments: dict "store" <name> "path" <string> "key" <string> "parent" <string> 
   {{- end -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+A ClusterSecretStore without conditions is usable from EVERY namespace, and a secret manager credential may read every
+secret in its domain, so anyone able to create an ExternalSecret could read the platform's keys. Conditions are therefore
+required, and each one must be restrictive. ESO ORs the conditions, and within one condition ORs namespaces,
+namespaceRegexes and namespaceSelector, so every field present must restrict on its own:
+  - namespaces: a non-empty list;
+  - namespaceRegexes: ESO matches unanchored, so each regex must start with ^ and end with $, and must not match a set of
+    probe namespace names all at once (so `^.*$` and the like are refused);
+  - namespaceSelector: a non-empty matchLabels, or a matchExpressions entry `In` with values; Exists, NotIn and
+    DoesNotExist alone select nearly every namespace.
+Arguments: dict "store" <name> "conditions" <list>
+*/}}
+{{- define "secret-stores.conditions" -}}
+{{- $store := .store -}}
+{{- if not .conditions -}}
+{{- fail (printf "krateo-secret-stores: store %q has no conditions. A store without conditions can be used from every namespace, so anyone who may create an ExternalSecret could read the secrets its credential reaches. Name the namespaces allowed to use it, e.g. conditions: [{namespaces: [team-a]}] or [{namespaceRegexes: [\"^team-.*$\"]}] or [{namespaceSelector: {matchLabels: {team: a}}}]." $store) -}}
+{{- end -}}
+{{- if not (kindIs "slice" .conditions) -}}
+{{- fail (printf "krateo-secret-stores: store %q: conditions must be a list" $store) -}}
+{{- end -}}
+{{- range $i, $c := .conditions -}}
+  {{- $where := printf "store %q conditions[%d]" $store $i -}}
+  {{- if not (and (kindIs "map" $c) $c) -}}
+  {{- fail (printf "krateo-secret-stores: %s is empty. Every condition must restrict the store: set namespaces, namespaceRegexes or namespaceSelector (conditions are ORed, so one empty condition opens the store to every namespace)." $where) -}}
+  {{- end -}}
+  {{- range $k, $_ := $c -}}
+  {{- if not (has $k (list "namespaces" "namespaceRegexes" "namespaceSelector")) -}}
+  {{- fail (printf "krateo-secret-stores: %s: unknown key %q (use namespaces, namespaceRegexes or namespaceSelector)" $where $k) -}}
+  {{- end -}}
+  {{- end -}}
+  {{- if hasKey $c "namespaces" -}}
+  {{- if not (and (kindIs "slice" $c.namespaces) $c.namespaces) -}}
+  {{- fail (printf "krateo-secret-stores: %s: namespaces is empty. List the namespaces allowed to use the store, e.g. namespaces: [team-a]." $where) -}}
+  {{- end -}}
+  {{- end -}}
+  {{- if hasKey $c "namespaceRegexes" -}}
+  {{- if not (and (kindIs "slice" $c.namespaceRegexes) $c.namespaceRegexes) -}}
+  {{- fail (printf "krateo-secret-stores: %s: namespaceRegexes is empty. Write anchored patterns, e.g. namespaceRegexes: [\"^team-.*$\"]." $where) -}}
+  {{- end -}}
+  {{- range $c.namespaceRegexes -}}
+  {{- if not (and (hasPrefix "^" .) (hasSuffix "$" .)) -}}
+  {{- fail (printf "krateo-secret-stores: %s: regex %q is not anchored. ESO matches regexes anywhere in the namespace name, so write it as ^...$ (for example ^team-.*$)." $where .) -}}
+  {{- end -}}
+  {{- $re := . -}}
+  {{- $all := true -}}
+  {{- range (list "default" "kube-system" "a" "external-secrets" "zz9-probe") -}}
+  {{- if not (regexMatch $re .) -}}{{- $all = false -}}{{- end -}}
+  {{- end -}}
+  {{- if $all -}}
+  {{- fail (printf "krateo-secret-stores: %s: regex %q matches every namespace, which opens the store to all of them. Write a pattern that names the namespaces, for example ^team-.*$." $where $re) -}}
+  {{- end -}}
+  {{- end -}}
+  {{- end -}}
+  {{- if hasKey $c "namespaceSelector" -}}
+  {{- $sel := $c.namespaceSelector -}}
+  {{- $ok := false -}}
+  {{- if kindIs "map" $sel -}}
+  {{- if and (kindIs "map" $sel.matchLabels) $sel.matchLabels -}}{{- $ok = true -}}{{- end -}}
+  {{- range ($sel.matchExpressions | default list) -}}
+  {{- if and (eq .operator "In") .values -}}{{- $ok = true -}}{{- end -}}
+  {{- end -}}
+  {{- end -}}
+  {{- if not $ok -}}
+  {{- fail (printf "krateo-secret-stores: %s: namespaceSelector does not restrict. An empty selector selects every namespace, and Exists, NotIn and DoesNotExist alone select nearly all. Write matchLabels (for example {team: a}) or a matchExpressions entry with operator In and values." $where) -}}
+  {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- end }}

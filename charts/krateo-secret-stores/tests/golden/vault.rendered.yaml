@@ -11,6 +11,9 @@ metadata:
     app.kubernetes.io/managed-by: Helm
     app.kubernetes.io/part-of: krateo-saas
 spec:
+  conditions:
+    - namespaces:
+      - team-a
   provider:
     vault:
       auth:

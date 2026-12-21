@@ -156,7 +156,10 @@ spec:
             namespace: "external-secrets"
 """
 new = docs_of(render(path=os.path.join(GOLDEN, "gcpsm.values.yaml")))
-check(new == [yaml.safe_load(LEGACY_GCPSM_RENDER.format(ver=ver))], "gcpsm: render is semantically identical to the pre-rework render")
+check(len(new) == 1 and new[0]["spec"].get("conditions") == [{"namespaces": ["external-secrets"]}], "gcpsm: conditions rendered")
+for d in new:
+    d["spec"].pop("conditions", None)
+check(new == [yaml.safe_load(LEGACY_GCPSM_RENDER.format(ver=ver))], "gcpsm: render is semantically identical to the pre-rework render (apart from the now-required conditions)")
 
 # the removed shape is refused with a migration message (never silently ignored)
 LEGACY_VALUES = {"stores": [{"name": "gcp-secret-manager", "provider": "gcpsm", "gcpsm": {
@@ -178,7 +181,7 @@ check(r.returncode != 0 and "removed provider-specific shape" in r.stderr and "p
 
 # ---- structure refusals, each with a control ----
 def good():
-    return {"stores": [{"name": "s", "provider": {"vault": {"server": "https://v.example", "path": "secret",
+    return {"stores": [{"name": "s", "conditions": [{"namespaces": ["team-a"]}], "provider": {"vault": {"server": "https://v.example", "path": "secret",
             "auth": {"tokenSecretRef": {"name": "t", "key": "token", "namespace": "external-secrets"}}}}}]}
 
 
@@ -215,11 +218,68 @@ check(r.returncode != 0 and "duplicate store name" in r.stderr, "refused: duplic
 ctl["stores"][1]["name"] = "s2"
 check(render(ctl).returncode == 0, "control: distinct names render")
 
-# conditions still pass through and are validated
+# ---- conditions are required and restrictive ----
+def skip_schema(values):
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+        yaml.safe_dump(values, f)
+        path = f.name
+    r = subprocess.run(["helm", "template", "ss", CHART, "-f", path, "--skip-schema-validation"], capture_output=True, text=True)
+    os.unlink(path)
+    return r
+
+
+def with_conditions(c):
+    v = good()
+    if c is None:
+        del v["stores"][0]["conditions"]
+    else:
+        v["stores"][0]["conditions"] = c
+    return v
+
+
+GOOD_CONDS = [
+    [{"namespaces": ["team-a"]}],
+    [{"namespaceRegexes": ["^team-.*$"]}],
+    [{"namespaceSelector": {"matchLabels": {"team": "a"}}}],
+    [{"namespaceSelector": {"matchExpressions": [{"key": "team", "operator": "In", "values": ["a"]}]}}],
+    [{"namespaces": ["team-a"]}, {"namespaceRegexes": ["^dev-[0-9]+$"]}],
+]
+for c in GOOD_CONDS:
+    r = render(with_conditions(c))
+    check(r.returncode == 0 and docs_of(r)[0]["spec"]["conditions"] == c, f"control: conditions {c} render and pass through")
+
+# (label, conditions, expected text from the TEMPLATE (schema skipped: names the store, says what to write),
+#  does the schema also refuse it (admission and plain helm)?)
+BAD_CONDS = [
+    ("no conditions", None, 'store "s" has no conditions', True),
+    ("empty conditions list", [], 'store "s" has no conditions', True),
+    ("empty condition", [{}], 'store "s" conditions[0] is empty', True),
+    ("empty namespaces", [{"namespaces": []}], "namespaces is empty", True),
+    ("empty namespaceRegexes", [{"namespaceRegexes": []}], "namespaceRegexes is empty", True),
+    ("empty selector", [{"namespaceSelector": {}}], "namespaceSelector does not restrict", True),
+    ("selector with empty matchLabels", [{"namespaceSelector": {"matchLabels": {}}}], "namespaceSelector does not restrict", True),
+    ("selector with empty matchExpressions", [{"namespaceSelector": {"matchExpressions": []}}], "namespaceSelector does not restrict", True),
+    ("selector with Exists only", [{"namespaceSelector": {"matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "Exists"}]}}], "namespaceSelector does not restrict", False),
+    ("selector with NotIn only", [{"namespaceSelector": {"matchExpressions": [{"key": "x", "operator": "NotIn", "values": ["y"]}]}}], "namespaceSelector does not restrict", False),
+    ("selector with In and no values", [{"namespaceSelector": {"matchExpressions": [{"key": "x", "operator": "In", "values": []}]}}], "namespaceSelector does not restrict", False),
+    ("catch-all regex .*", [{"namespaceRegexes": [".*"]}], "is not anchored", False),
+    ("catch-all regex ^.*$", [{"namespaceRegexes": ["^.*$"]}], "matches every namespace", False),
+    ("catch-all regex ^.+$", [{"namespaceRegexes": ["^.+$"]}], "matches every namespace", False),
+    ("catch-all regex ^[a-z0-9-]*$", [{"namespaceRegexes": ["^[a-z0-9-]*$"]}], "matches every namespace", False),
+    ("unanchored regex", [{"namespaceRegexes": ["team-a"]}], "is not anchored", False),
+    ("good condition ORed with an empty one", [{"namespaces": ["team-a"]}, {}], 'conditions[1] is empty', True),
+    ("good condition ORed with a catch-all regex", [{"namespaces": ["team-a"]}, {"namespaceRegexes": ["^.*$"]}], "matches every namespace", False),
+    ("restrictive namespaces next to an empty selector in one condition", [{"namespaces": ["team-a"], "namespaceSelector": {}}], "namespaceSelector does not restrict", True),
+    ("restrictive namespaces next to a catch-all regex in one condition", [{"namespaces": ["team-a"], "namespaceRegexes": ["^.*$"]}], "matches every namespace", False),
+]
+for label, c, expect, by_schema in BAD_CONDS:
+    r = skip_schema(with_conditions(c))
+    check(r.returncode != 0 and expect in r.stderr and r.stdout.strip() == "", f"refused by the template: {label}")
+    r = render(with_conditions(c))
+    check(r.returncode != 0 and r.stdout.strip() == "", f"refused by a normal render: {label}")
+    if by_schema:
+        check("values don't meet the specifications of the schema" in r.stderr, f"also refused by the schema (so by the CRD at admission): {label}")
 v = good()
-v["stores"][0]["conditions"] = [{"namespaces": ["team-a"]}]
-r = render(v)
-check(r.returncode == 0 and docs_of(r)[0]["spec"]["conditions"] == [{"namespaces": ["team-a"]}], "conditions pass through")
 v["stores"][0]["conditions"] = [{"bogus": 1}]
 check(render(v).returncode != 0, "refused: unknown key in conditions")
 

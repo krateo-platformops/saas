@@ -1,5 +1,7 @@
 stores:
   - name: gcp-secret-manager
+    conditions:
+      - namespaces: [external-secrets]
     provider:
       gcpsm:
         projectID: example-project

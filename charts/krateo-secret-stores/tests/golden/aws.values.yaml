@@ -1,5 +1,7 @@
 stores:
   - name: aws-secrets-manager
+    conditions:
+      - namespaces: [team-a]
     provider:
       aws:
         service: SecretsManager
