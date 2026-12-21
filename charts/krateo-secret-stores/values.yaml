@@ -1,4 +1,5 @@
 # ClusterSecretStores for the External Secrets Operator (external-secrets.io/v1).
-# Refuses to render (fails) until `stores` has an entry; the default is empty on purpose. Supported providers: gcpsm (GKE
-# Workload Identity auth) and ovh (OVHcloud Secret Manager / OKMS, token or mTLS auth by Secret reference).
+# Refuses to render (fails) until `stores` has an entry; the default is empty on purpose. Each entry is
+# {name, provider: {<eso-provider>: {...}}, conditions?}: `provider` holds exactly one key, the ESO provider name,
+# and its value is passed through verbatim to the store's spec.provider. No provider is assumed here.
 stores: []

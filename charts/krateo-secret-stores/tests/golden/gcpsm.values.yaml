@@ -1,0 +1,10 @@
+stores:
+  - name: gcp-secret-manager
+    provider:
+      gcpsm:
+        projectID: example-project
+        auth:
+          workloadIdentity:
+            serviceAccountRef: {name: external-secrets, namespace: external-secrets}
+            clusterLocation: europe-west1-b
+            clusterName: example-cluster

@@ -1,0 +1,13 @@
+# OpenBao speaks the Vault API, so ESO's vault provider serves it.
+stores:
+  - name: openbao
+    provider:
+      vault:
+        server: https://openbao.example.internal:8200
+        path: secret
+        version: v2
+        auth:
+          appRole:
+            path: approle
+            roleId: 00000000-0000-0000-0000-000000000000
+            secretRef: {name: openbao-approle, key: secret-id, namespace: external-secrets}

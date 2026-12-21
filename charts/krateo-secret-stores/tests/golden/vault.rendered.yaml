@@ -1,0 +1,26 @@
+---
+# Source: krateo-secret-stores/templates/clustersecretstore.yaml
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: openbao
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+spec:
+  provider:
+    vault:
+      auth:
+        appRole:
+          path: approle
+          roleId: 00000000-0000-0000-0000-000000000000
+          secretRef:
+            key: secret-id
+            name: openbao-approle
+            namespace: external-secrets
+      path: secret
+      server: https://openbao.example.internal:8200
+      version: v2

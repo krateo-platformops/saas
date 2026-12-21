@@ -11,128 +11,57 @@
     "stores": {
       "type": "array",
       "default": [],
-      "description": "ClusterSecretStores to render. Empty renders nothing. Each entry is selected by `provider`; add a new provider as another oneOf branch.",
+      "description": "ClusterSecretStores to render. Empty renders nothing (the chart refuses). Each entry carries a generic `provider` block: exactly one key, the External Secrets Operator provider name, whose object value is passed verbatim to spec.provider. No provider names are enumerated here.",
       "items": {
-        "oneOf": [
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["name", "provider", "gcpsm"],
-            "properties": {
-              "name": {"$ref": "#/$defs/dnsName"},
-              "provider": {"const": "gcpsm"},
-              "conditions": {"$ref": "#/$defs/conditions"},
-              "gcpsm": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["projectID", "auth"],
-                "properties": {
-                  "projectID": {"type": "string", "minLength": 1, "description": "Google Cloud project that holds the secrets"},
-                  "auth": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["workloadIdentity"],
-                    "properties": {
-                      "workloadIdentity": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["serviceAccountRef", "clusterLocation", "clusterName"],
-                        "properties": {
-                          "serviceAccountRef": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "required": ["name", "namespace"],
-                            "properties": {
-                              "name": {"$ref": "#/$defs/dnsName"},
-                              "namespace": {"$ref": "#/$defs/dnsLabel"}
-                            }
-                          },
-                          "clusterLocation": {"type": "string", "minLength": 1},
-                          "clusterName": {"type": "string", "minLength": 1},
-                          "clusterProjectID": {"type": "string", "minLength": 1, "description": "Project of the GKE cluster; read from the metadata server when unset"}
-                        }
-                      }
-                    }
-                  }
-                }
-              }
-            }
+        "type": "object",
+        "required": [
+          "name",
+          "provider"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/dnsName"
           },
-          {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["name", "provider", "ovh"],
-            "properties": {
-              "name": {"$ref": "#/$defs/dnsName"},
-              "provider": {"const": "ovh"},
-              "conditions": {"$ref": "#/$defs/conditions"},
-              "ovh": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["server", "okmsid", "auth"],
-                "properties": {
-                  "server": {"type": "string", "minLength": 1, "description": "OKMS server endpoint (ESO spec.provider.ovh.server)"},
-                  "okmsid": {"type": "string", "minLength": 1, "description": "OKMS ID (ESO spec.provider.ovh.okmsid)"},
-                  "casRequired": {"type": "boolean", "description": "Enable check-and-set (ESO default: false)"},
-                  "okmsTimeout": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "Seconds before an OKMS request times out (ESO default: 30)"},
-                  "auth": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "description": "Exactly one of token or mtls. Secrets are referenced by name/key only; no credential value is accepted here.",
-                    "oneOf": [{"required": ["token"]}, {"required": ["mtls"]}],
-                    "properties": {
-                      "token": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["tokenSecretRef"],
-                        "properties": {"tokenSecretRef": {"$ref": "#/$defs/secretKeyRef"}}
-                      },
-                      "mtls": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["certSecretRef", "keySecretRef"],
-                        "properties": {
-                          "certSecretRef": {"$ref": "#/$defs/secretKeyRef"},
-                          "keySecretRef": {"$ref": "#/$defs/secretKeyRef"},
-                          "caBundle": {"type": "string", "description": "base64 PEM CA bundle (public certificate material)"},
-                          "caProvider": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "required": ["name", "type"],
-                            "properties": {
-                              "type": {"enum": ["Secret", "ConfigMap"]},
-                              "name": {"$ref": "#/$defs/dnsName"},
-                              "key": {"$ref": "#/$defs/refKey"},
-                              "namespace": {"$ref": "#/$defs/dnsLabel"}
-                            }
-                          }
-                        }
-                      }
-                    }
-                  }
-                }
-              }
+          "conditions": {
+            "$ref": "#/$defs/conditions"
+          },
+          "provider": {
+            "type": [
+              "object",
+              "string"
+            ],
+            "description": "An object with exactly one key (the ESO provider name) whose value is a non-empty object. A string is the removed provider-specific shape: it passes the schema only so the template can refuse it with a migration message.",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": {
+              "type": "object",
+              "minProperties": 1
             }
           }
-        ]
+        },
+        "$comment": "Unknown store keys are refused by the template with a message (the removed shape had a sibling block named after the provider, which the template turns into a migration error)."
       }
     }
   },
   "$defs": {
-    "dnsLabel": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-    "refKey": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-._a-zA-Z0-9]+$"},
-    "secretKeyRef": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["name", "key", "namespace"],
-      "description": "Reference to a key in a Secret. namespace is required because a ClusterSecretStore must name it (ESO OVHcloud docs).",
-      "properties": {
-        "name": {"$ref": "#/$defs/dnsName"},
-        "key": {"$ref": "#/$defs/refKey"},
-        "namespace": {"$ref": "#/$defs/dnsLabel"}
-      }
+    "dnsLabel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
     },
-    "dnsName": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
+    "refKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[-._a-zA-Z0-9]+$"
+    },
+    "dnsName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+    },
     "conditions": {
       "type": "array",
       "description": "Limit the store to namespaces (ClusterSecretStore spec.conditions)",
@@ -140,23 +69,55 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "namespaces": {"type": "array", "items": {"$ref": "#/$defs/dnsLabel"}},
-          "namespaceRegexes": {"type": "array", "items": {"type": "string"}},
+          "namespaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/dnsLabel"
+            }
+          },
+          "namespaceRegexes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "namespaceSelector": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "matchLabels": {"type": "object", "additionalProperties": {"type": "string"}},
+              "matchLabels": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
               "matchExpressions": {
                 "type": "array",
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["key", "operator"],
+                  "required": [
+                    "key",
+                    "operator"
+                  ],
                   "properties": {
-                    "key": {"type": "string"},
-                    "operator": {"enum": ["In", "NotIn", "Exists", "DoesNotExist"]},
-                    "values": {"type": "array", "items": {"type": "string"}}
+                    "key": {
+                      "type": "string"
+                    },
+                    "operator": {
+                      "enum": [
+                        "In",
+                        "NotIn",
+                        "Exists",
+                        "DoesNotExist"
+                      ]
+                    },
+                    "values": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
                   }
                 }
               }

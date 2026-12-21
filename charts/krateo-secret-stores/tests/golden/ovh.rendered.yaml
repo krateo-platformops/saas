@@ -1,0 +1,60 @@
+---
+# Source: krateo-secret-stores/templates/clustersecretstore.yaml
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: ovh-secret-manager
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+spec:
+  provider:
+    ovh:
+      auth:
+        token:
+          tokenSecretRef:
+            key: token
+            name: ovh-token
+            namespace: external-secrets
+      okmsid: 00000000-0000-0000-0000-000000000000
+      server: https://eu-west-rbx.okms.example
+---
+# Source: krateo-secret-stores/templates/clustersecretstore.yaml
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: ovh-mtls
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+spec:
+  conditions:
+    - namespaces:
+      - team-a
+  provider:
+    ovh:
+      auth:
+        mtls:
+          caProvider:
+            key: ca.crt
+            name: ovh-ca
+            namespace: external-secrets
+            type: Secret
+          certSecretRef:
+            key: tls.crt
+            name: ovh-mtls
+            namespace: external-secrets
+          keySecretRef:
+            key: tls.key
+            name: ovh-mtls
+            namespace: external-secrets
+      casRequired: true
+      okmsTimeout: 10
+      okmsid: 00000000-0000-0000-0000-000000000000
+      server: https://eu-west-rbx.okms.example

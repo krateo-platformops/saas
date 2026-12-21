@@ -147,7 +147,7 @@ jobs:
           helm dependency update charts/krateo-tenant
           python tests/guards/test_required_guards.py
 
-      - name: krateo-secret-stores render checks (defaults render nothing, schema refusals with controls)
+      - name: krateo-secret-stores render checks (goldens validated against the ESO CRD, provider-shape and inline-credential refusals with controls)
         run: python charts/krateo-secret-stores/tests/test_render.py
 
       - name: krateo-capability-roles catalog admin grants (exact rules and resourceNames, admins only, refusals)

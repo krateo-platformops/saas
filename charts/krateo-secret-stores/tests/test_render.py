@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
 """Render checks for krateo-secret-stores (CI).
 
-Default render FAILS (empty stores is refused); one gcpsm store renders one ClusterSecretStore with the ESO v1
-field shape, byte-for-byte as before the ovh branch existed; ovh stores (token and mTLS) render the ESO
-spec.provider.ovh shape; the closed values schema refuses unknown providers, missing fields and
-extra keys. Every refusal is paired with a control: the valid variant must render first.
+The chart is provider-neutral: each store carries `provider: {<eso-provider>: {...}}`, passed through verbatim.
+Checks: defaults fail; goldens (gcpsm, ovh, vault, aws) match byte for byte AND validate against the real ESO
+ClusterSecretStore CRD schema; the gcpsm render is semantically identical to the render of the removed
+provider-specific shape; the removed shape is refused with a migration message; provider-shape and
+inline-credential refusals, each paired with a control (the valid variant renders first).
 
-Requires: helm, python3 + PyYAML.
+ESO CRD: env ESO_CHART_DIR (an unpacked external-secrets chart) or, by default, helm pulls chart 2.15.0 from
+https://charts.external-secrets.io (env ESO_CHART_VERSION overrides).
+
+Requires: helm, python3 + PyYAML + jsonschema.
 """
 import copy
 import os
-import re
 import subprocess
 import sys
 import tempfile
 
+import jsonschema
 import yaml
 
 CHART = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GOLDEN = os.path.join(CHART, "tests", "golden")
+ESO_VERSION = os.environ.get("ESO_CHART_VERSION", "2.15.0")
 failures = []
 
 
@@ -27,109 +33,107 @@ def check(cond, msg):
         failures.append(msg)
 
 
-def render(values=None):
+def render(values=None, path=None):
     cmd = ["helm", "template", "ss", CHART, "-n", "krateo-system"]
-    path = None
-    if values is not None:
+    tmp = None
+    if path is None and values is not None:
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
             yaml.safe_dump(values, f)
-            path = f.name
+            tmp = f.name
+        path = tmp
+    if path:
         cmd += ["-f", path]
     r = subprocess.run(cmd, capture_output=True, text=True)
-    if path:
-        os.unlink(path)
+    if tmp:
+        os.unlink(tmp)
     return r
 
 
-STORE = {
-    "name": "gcp-secret-manager",
-    "provider": "gcpsm",
-    "gcpsm": {
-        "projectID": "example-project",
-        "auth": {"workloadIdentity": {
-            "serviceAccountRef": {"name": "external-secrets", "namespace": "external-secrets"},
-            "clusterLocation": "europe-west1-b",
-            "clusterName": "example-cluster",
-        }},
-    },
-}
+def chart_version():
+    with open(os.path.join(CHART, "Chart.yaml")) as f:
+        return yaml.safe_load(f)["version"]
 
 
-def valid():
-    return {"stores": [copy.deepcopy(STORE)]}
+def docs_of(r):
+    return [d for d in yaml.safe_load_all(r.stdout) if d]
 
 
-# default is refused: empty stores would render nothing and report success
+# ---- the ESO CRD schema (real, from the pinned ESO chart) ----
+def load_crd_schema():
+    d = os.environ.get("ESO_CHART_DIR")
+    tmpd = None
+    if not d:
+        tmpd = tempfile.mkdtemp()
+        p = subprocess.run(["helm", "pull", "external-secrets", "--repo", "https://charts.external-secrets.io",
+                            "--version", ESO_VERSION, "--untar", "-d", tmpd], capture_output=True, text=True)
+        if p.returncode:
+            print(p.stderr)
+            sys.exit(1)
+        d = os.path.join(tmpd, "external-secrets")
+    r = subprocess.run(["helm", "template", "eso", d, "--set", "installCRDs=true", "--show-only",
+                        "templates/crds/clustersecretstore.yaml"], capture_output=True, text=True)
+    if r.returncode:
+        print(r.stderr)
+        sys.exit(1)
+    crd = yaml.safe_load(r.stdout)
+    v = [x for x in crd["spec"]["versions"] if x["name"] == "v1"][0]
+    return v["schema"]["openAPIV3Schema"]
+
+
+def strict(schema):
+    """The schema as the apiserver applies it: declared properties prune the rest, so unknown keys are errors here."""
+    if isinstance(schema, dict):
+        out = {k: strict(v) for k, v in schema.items()}
+        if "properties" in out and "additionalProperties" not in out and not out.get("x-kubernetes-preserve-unknown-fields"):
+            out["additionalProperties"] = False
+        if out.get("nullable"):
+            out = {"anyOf": [{"type": "null"}, {k: v for k, v in out.items() if k != "nullable"}]}
+        return out
+    if isinstance(schema, list):
+        return [strict(x) for x in schema]
+    return schema
+
+
+CRD = strict(load_crd_schema())
+
+
+def crd_errors(doc):
+    return sorted(jsonschema.Draft7Validator(CRD).iter_errors(doc), key=lambda e: list(e.path))
+
+
+# ---- defaults are refused ----
 r = render()
 check(r.returncode != 0 and "stores is empty, so this chart would render NOTHING" in r.stderr
       and "disable its feature" in r.stderr, "defaults fail with the empty-stores message")
 check(r.stdout.strip() == "", "defaults emit no manifest")
-r = render({"stores": []})
-check(r.returncode != 0 and "would render NOTHING" in r.stderr, "an explicit empty stores list fails too")
+check(render({"stores": []}).returncode != 0, "an explicit empty stores list fails too")
+with open(os.path.join(CHART, "values.yaml")) as f:
+    check("provider:" not in "\n".join(l for l in f.read().splitlines() if not l.startswith("#")),
+          "values.yaml carries no provider value")
 
-# one store
-r = render(valid())
-check(r.returncode == 0, "one gcpsm store renders" + (f": {r.stderr}" if r.returncode else ""))
-docs = [d for d in yaml.safe_load_all(r.stdout) if d]
-check(len(docs) == 1 and docs[0]["kind"] == "ClusterSecretStore", "control: exactly one ClusterSecretStore (README gcpsm example)")
-check(all(re.fullmatch(r"[a-z0-9]([-a-z0-9]*[a-z0-9])?", d["metadata"]["name"]) for d in docs), "every rendered name is RFC-1123")
-if docs:
-    d = docs[0]
-    check(d["apiVersion"] == "external-secrets.io/v1", "apiVersion external-secrets.io/v1")
-    check(d["metadata"]["name"] == "gcp-secret-manager" and "namespace" not in d["metadata"], "cluster-scoped, named from values")
-    check(d["metadata"]["labels"].get("app.kubernetes.io/managed-by") == "Helm"
-          and d["metadata"]["labels"].get("app.kubernetes.io/part-of") == "krateo-saas", "standard labels")
-    g = d["spec"]["provider"]["gcpsm"]
-    wi = g["auth"]["workloadIdentity"]
-    check(g["projectID"] == "example-project", "spec.provider.gcpsm.projectID")
-    check(wi["serviceAccountRef"] == {"name": "external-secrets", "namespace": "external-secrets"}, "workloadIdentity.serviceAccountRef")
-    check(wi["clusterLocation"] == "europe-west1-b" and wi["clusterName"] == "example-cluster", "clusterLocation and clusterName")
-    check("clusterProjectID" not in wi and "conditions" not in d["spec"], "optional fields absent when unset")
+# ---- goldens: byte-for-byte and valid against the real CRD ----
+ver = chart_version()
+for name in ("gcpsm", "ovh", "vault", "aws"):
+    vals = os.path.join(GOLDEN, f"{name}.values.yaml")
+    r = render(path=vals)
+    check(r.returncode == 0, f"golden {name}: renders" + (f": {r.stderr}" if r.returncode else ""))
+    with open(os.path.join(GOLDEN, f"{name}.rendered.yaml")) as f:
+        want = f.read().replace("CHART_VERSION", ver)
+    check(r.stdout == want, f"golden {name}: output equals tests/golden/{name}.rendered.yaml")
+    ds = docs_of(r)
+    check(len(ds) > 0 and all(d["kind"] == "ClusterSecretStore" and d["apiVersion"] == "external-secrets.io/v1" for d in ds),
+          f"golden {name}: only external-secrets.io/v1 ClusterSecretStores")
+    for d in ds:
+        errs = crd_errors(d)
+        check(not errs, f"golden {name}/{d['metadata']['name']}: valid against the ESO {ESO_VERSION} CRD"
+              + ("" if not errs else ": " + "; ".join(f"{'.'.join(map(str, e.path))}: {e.message}" for e in errs[:3])))
+# control: the CRD check can fail (an unknown provider field is pruned/refused)
+bad = docs_of(render(path=os.path.join(GOLDEN, "vault.values.yaml")))[0]
+bad["spec"]["provider"]["vault"]["bogusField"] = 1
+check(len(crd_errors(bad)) > 0, "control: the CRD validation refuses an unknown provider field")
 
-# optional fields pass through
-v = valid()
-v["stores"][0]["gcpsm"]["auth"]["workloadIdentity"]["clusterProjectID"] = "cluster-project"
-v["stores"][0]["conditions"] = [{"namespaces": ["team-a"]}, {"namespaceSelector": {"matchLabels": {"a": "b"}}}]
-r = render(v)
-docs = [d for d in yaml.safe_load_all(r.stdout) if d]
-check(r.returncode == 0 and docs[0]["spec"]["provider"]["gcpsm"]["auth"]["workloadIdentity"]["clusterProjectID"] == "cluster-project"
-      and docs[0]["spec"]["conditions"] == v["stores"][0]["conditions"], "clusterProjectID and conditions pass through")
-
-
-def refused(name, mutate):
-    v = valid()
-    ctl = render(v)
-    check(ctl.returncode == 0, f"control for '{name}': the valid variant renders")
-    mutate(v["stores"][0])
-    r = render(v)
-    check(r.returncode != 0 and "values don't meet the specifications of the schema" in r.stderr, f"refused: {name}")
-
-
-def set_provider(s): s["provider"] = "aws"
-def drop_project(s): del s["gcpsm"]["projectID"]
-def drop_sa(s): del s["gcpsm"]["auth"]["workloadIdentity"]["serviceAccountRef"]
-def extra_key(s): s["gcpsm"]["bogus"] = True
-def extra_top(s): s["extra"] = 1
-def drop_sa_ns(s): del s["gcpsm"]["auth"]["workloadIdentity"]["serviceAccountRef"]["namespace"]
-
-
-refused("unknown provider", set_provider)
-refused("missing projectID", drop_project)
-refused("missing serviceAccountRef", drop_sa)
-refused("missing serviceAccountRef.namespace", drop_sa_ns)
-refused("extra key under gcpsm", extra_key)
-refused("extra key on the store", extra_top)
-
-# extra top-level value key
-ctl = render(valid())
-check(ctl.returncode == 0, "control for 'extra top-level key': the valid variant renders")
-v = valid(); v["bogus"] = 1
-check(render(v).returncode != 0, "refused: extra top-level key")
-
-# --- gcpsm output is byte-identical to the render before the ovh branch existed (golden, taken from main) ---
-GOLDEN_GCPSM = """---
-# Source: krateo-secret-stores/templates/clustersecretstore.yaml
-apiVersion: external-secrets.io/v1
+# gcpsm: semantically the same as the render of the removed provider-specific shape (that render, captured from main)
+LEGACY_GCPSM_RENDER = """apiVersion: external-secrets.io/v1
 kind: ClusterSecretStore
 metadata:
   name: gcp-secret-manager
@@ -151,86 +155,100 @@ spec:
             name: "external-secrets"
             namespace: "external-secrets"
 """
-with open(os.path.join(CHART, "Chart.yaml")) as f:
-    ver = yaml.safe_load(f)["version"]
-r = render(valid())
-check(r.returncode == 0 and r.stdout == GOLDEN_GCPSM.format(ver=ver), "gcpsm render is byte-identical to the pre-ovh golden")
+new = docs_of(render(path=os.path.join(GOLDEN, "gcpsm.values.yaml")))
+check(new == [yaml.safe_load(LEGACY_GCPSM_RENDER.format(ver=ver))], "gcpsm: render is semantically identical to the pre-rework render")
 
-# --- ovh (ESO spec.provider.ovh, OKMS) ---
-OVH_TOKEN = {
-    "name": "ovh-secret-manager",
-    "provider": "ovh",
-    "ovh": {
-        "server": "https://eu-west-rbx.okms.example",
-        "okmsid": "00000000-0000-0000-0000-000000000000",
-        "auth": {"token": {"tokenSecretRef": {"name": "ovh-token", "key": "token", "namespace": "external-secrets"}}},
-    },
-}
-OVH_MTLS = {
-    "name": "ovh-mtls",
-    "provider": "ovh",
-    "ovh": {
-        "server": "https://eu-west-rbx.okms.example",
-        "okmsid": "00000000-0000-0000-0000-000000000000",
-        "casRequired": True,
-        "okmsTimeout": 10,
-        "auth": {"mtls": {
-            "certSecretRef": {"name": "ovh-mtls", "key": "tls.crt", "namespace": "external-secrets"},
-            "keySecretRef": {"name": "ovh-mtls", "key": "tls.key", "namespace": "external-secrets"},
-            "caProvider": {"type": "Secret", "name": "ovh-ca", "key": "ca.crt", "namespace": "external-secrets"},
-        }},
-    },
-}
+# the removed shape is refused with a migration message (never silently ignored)
+LEGACY_VALUES = {"stores": [{"name": "gcp-secret-manager", "provider": "gcpsm", "gcpsm": {
+    "projectID": "example-project",
+    "auth": {"workloadIdentity": {"serviceAccountRef": {"name": "external-secrets", "namespace": "external-secrets"},
+                                  "clusterLocation": "europe-west1-b", "clusterName": "example-cluster"}}}}]}
+r = render(LEGACY_VALUES)
+check(r.returncode != 0 and "removed provider-specific shape" in r.stderr and "provider: {gcpsm: {...}}" in r.stderr
+      and r.stdout.strip() == "", "old gcpsm values are refused with the migration message")
+
+# ---- structure refusals, each with a control ----
+def good():
+    return {"stores": [{"name": "s", "provider": {"vault": {"server": "https://v.example", "path": "secret",
+            "auth": {"tokenSecretRef": {"name": "t", "key": "token", "namespace": "external-secrets"}}}}}]}
 
 
-def ovh_values(base):
-    return {"stores": [copy.deepcopy(base)]}
-
-
-for label, base in (("token", OVH_TOKEN), ("mtls", OVH_MTLS)):
-    r = render(ovh_values(base))
-    check(r.returncode == 0, f"ovh {label} store renders" + (f": {r.stderr}" if r.returncode else ""))
-    docs = [d for d in yaml.safe_load_all(r.stdout) if d]
-    check(len(docs) == 1 and docs[0]["kind"] == "ClusterSecretStore" and docs[0]["apiVersion"] == "external-secrets.io/v1",
-          f"ovh {label}: one external-secrets.io/v1 ClusterSecretStore")
-    if docs:
-        check(docs[0]["spec"]["provider"] == {"ovh": base["ovh"]}, f"ovh {label}: spec.provider.ovh equals the values block, nothing added")
-
-# gcpsm and ovh side by side
-r = render({"stores": [copy.deepcopy(STORE), copy.deepcopy(OVH_TOKEN)]})
-docs = [d for d in yaml.safe_load_all(r.stdout) if d]
-check(r.returncode == 0 and [list(d["spec"]["provider"]) for d in docs] == [["gcpsm"], ["ovh"]], "gcpsm and ovh stores render together")
-
-
-def ovh_refused(name, mutate, base=OVH_TOKEN):
-    ctl = render(ovh_values(base))
-    check(ctl.returncode == 0, f"control for '{name}': the valid ovh variant renders")
-    v = ovh_values(base)
+def refused(label, mutate, expect):
+    ctl = render(good())
+    check(ctl.returncode == 0, f"control for '{label}': the valid variant renders")
+    v = good()
     mutate(v["stores"][0])
     r = render(v)
-    check(r.returncode != 0 and "values don't meet the specifications of the schema" in r.stderr, f"refused: {name}")
+    check(r.returncode != 0 and expect in r.stderr and r.stdout.strip() == "", f"refused: {label}")
 
 
-def ovh_drop(k): return lambda s: s["ovh"].pop(k)
-def ovh_no_ns(s): del s["ovh"]["auth"]["token"]["tokenSecretRef"]["namespace"]
-def ovh_both(s): s["ovh"]["auth"]["mtls"] = copy.deepcopy(OVH_MTLS["ovh"]["auth"]["mtls"])
-def ovh_extra(s): s["ovh"]["bogus"] = True
-def ovh_extra_auth(s): s["ovh"]["auth"]["token"]["value"] = "x"
-def ovh_drop_key(s): del s["ovh"]["auth"]["mtls"]["keySecretRef"]
-def ovh_gcp_key(s): s["gcpsm"] = {"projectID": "p"}
+def two_providers(s): s["provider"]["aws"] = {"region": "x"}
+def no_provider(s): del s["provider"]
+def empty_provider(s): s["provider"] = {}
+def scalar_value(s): s["provider"] = {"vault": "x"}
+def empty_value(s): s["provider"] = {"vault": {}}
+def extra_store_key(s): s["extra"] = 1
+def bad_name(s): s["name"] = "Bad_Name"
+def dup(s): pass
 
 
-ovh_refused("ovh missing server", ovh_drop("server"))
-ovh_refused("ovh missing okmsid", ovh_drop("okmsid"))
-ovh_refused("ovh missing auth", ovh_drop("auth"))
-ovh_refused("ovh secret ref without namespace", ovh_no_ns)
-ovh_refused("ovh auth with both token and mtls", ovh_both)
-ovh_refused("ovh auth with neither", lambda s: s["ovh"].__setitem__("auth", {}))
-ovh_refused("unknown key under ovh", ovh_extra)
-ovh_refused("unknown key under ovh.auth.token (no inline credential)", ovh_extra_auth)
-ovh_refused("ovh mtls missing keySecretRef", ovh_drop_key, OVH_MTLS)
-ovh_refused("gcpsm block on an ovh store", ovh_gcp_key)
-ovh_refused("ovh okmsTimeout below 1", lambda s: s["ovh"].__setitem__("okmsTimeout", 0))
+refused("two provider keys", two_providers, "provider")
+refused("missing provider", no_provider, "provider")
+refused("empty provider object", empty_provider, "provider")
+refused("provider value not an object", scalar_value, "provider")
+refused("provider value empty", empty_value, "provider")
+refused("unknown store key", extra_store_key, "unknown key")
+refused("bad store name", bad_name, "values don't meet the specifications of the schema")
+ctl = good()
+ctl["stores"].append(copy.deepcopy(ctl["stores"][0]))
+r = render(ctl)
+check(r.returncode != 0 and "duplicate store name" in r.stderr, "refused: duplicate store name")
+ctl["stores"][1]["name"] = "s2"
+check(render(ctl).returncode == 0, "control: distinct names render")
+
+# conditions still pass through and are validated
+v = good()
+v["stores"][0]["conditions"] = [{"namespaces": ["team-a"]}]
+r = render(v)
+check(r.returncode == 0 and docs_of(r)[0]["spec"]["conditions"] == [{"namespaces": ["team-a"]}], "conditions pass through")
+v["stores"][0]["conditions"] = [{"bogus": 1}]
+check(render(v).returncode != 0, "refused: unknown key in conditions")
+
+# ---- inline credentials ----
+def set_at(path, value):
+    def f(s):
+        n = s["provider"]["vault"]
+        for k in path[:-1]:
+            n = n.setdefault(k, {})
+        n[path[-1]] = value
+    return f
+
+
+LITERALS = [
+    ("literal under a *Ref key", set_at(["auth", "tokenSecretRef"], "hunter2"), "must be a secret reference"),
+    ("literal token", set_at(["auth", "token"], "abc"), "inline credential"),
+    ("literal password", set_at(["auth", "userPass", "password"], "abc"), "inline credential"),
+    ("literal apiKey", set_at(["apiKey"], "abc"), "inline credential"),
+    ("literal under value of a credential key", set_at(["secretKey", "value"], "abc"), "inline credential"),
+    ("PEM block anywhere", set_at(["notes"], "-----BEGIN PRIVATE KEY-----\nabc"), "credential material"),
+    ("JWT anywhere", set_at(["notes"], "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sig"), "credential material"),
+    ("vault token prefix anywhere", set_at(["notes"], "hvs.CAESIAbcdefghijklmnopqrstuvwxyz"), "credential material"),
+    ("literal inside a list", set_at(["list"], ["ok", "-----BEGIN CERTIFICATE-----"]), "credential material"),
+]
+for label, mut, expect in LITERALS:
+    refused(label, lambda s, m=mut: m(s), expect)
+
+# references and non-secret config are NOT refused (false-positive controls)
+v = good()
+v["stores"][0]["provider"]["vault"]["auth"] = {"appRole": {"roleId": "00000000-0000-0000-0000-000000000000", "path": "approle",
+        "secretRef": {"name": "a", "key": "secret-id", "namespace": "external-secrets"}}}
+v["stores"][0]["provider"]["vault"]["caBundle"] = "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0t"
+check(render(v).returncode == 0, "references, ids and a public caBundle are accepted")
+
+# known limit, recorded as a test so a change is deliberate: a literal under a non-credential-looking key passes
+v = good()
+v["stores"][0]["provider"]["vault"]["auth"]["appRole"] = {"roleId": "r", "path": "approle", "hint": "plain-text-secret-value"}
+check(render(v).returncode == 0, "known limit: a literal under an innocuously named key is not detected")
 
 print("FAIL" if failures else "PASS", f"({len(failures)} failures)")
 sys.exit(1 if failures else 0)
