@@ -5,7 +5,7 @@
 #
 #   usage: KUBECONFIG=<disposable kind cluster> tests/e2e-kind.sh
 #
-# Manual (not in CI). It proves:
+# Runs in CI (job chart-e2e-scheduled-export) and by hand. It proves:
 # - login as the export's own service identity (projected token, authn allowlist), with no
 #   stored token;
 # - the export holds exactly what that identity may read: the RESTAction lists ConfigMaps
@@ -16,8 +16,8 @@
 set -uo pipefail
 CHART="$(cd "$(dirname "$0")/.." && pwd)"
 : "${KUBECONFIG:?point KUBECONFIG at a disposable kind cluster}"
-AUTHN_VERSION="${AUTHN_VERSION:-0.27.3}"
-SNOWPLOW_VERSION="${SNOWPLOW_VERSION:-1.12.56}"
+AUTHN_VERSION="${AUTHN_VERSION:-0.78.0}"
+SNOWPLOW_VERSION="${SNOWPLOW_VERSION:-1.12.95}"
 RCLONE_IMAGE="rclone/rclone:1.75.2@sha256:2687085f718d3c628f7fdfb77c52a1d344332aed543110bb88088f2c70d43eb5"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
 export HELM_CONFIG_HOME="$W/helm/config" HELM_CACHE_HOME="$W/helm/cache" HELM_DATA_HOME="$W/helm/data"

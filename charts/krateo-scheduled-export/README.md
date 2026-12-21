@@ -126,12 +126,17 @@ least one export, or leave the chart uninstalled." To keep the feature off, do n
 
 ## Proof
 
-`tests/e2e-kind.sh` (manual) runs the real path on kind with authn 0.27.3 and snowplow
-1.12.56, an S3-compatible store (rclone) and a RESTAction that lists ConfigMaps in two
+`tests/e2e-kind.sh` runs the real path on kind with authn 0.78.0 and snowplow
+1.12.95 (the versions the platform installer pins), an S3-compatible store (rclone) and a RESTAction that lists ConfigMaps in two
 namespaces. The export identity may read only one of them. All checks pass:
 - the uploaded CSV holds only the granted namespace's rows;
 - an `ExportUploaded` Event is recorded;
 - a broken target uploads nothing and records `ExportFailed`;
 - no token, key or S3 secret appears in the job logs.
+
+CI runs it as the job `chart-e2e-scheduled-export` on every pull request; on a failure the job prints the
+pods, Events, and the logs of authn, snowplow, the store and the export Jobs (never Secret contents). To run it by
+hand, point `KUBECONFIG` at a disposable kind cluster. `AUTHN_VERSION` and `SNOWPLOW_VERSION` override the
+two versions.
 
 `tests/test_render.py` (CI) checks what the chart renders and what the schema rejects.

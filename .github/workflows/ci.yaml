@@ -257,3 +257,48 @@ jobs:
 
       - name: krateo-capability-roles page placement end to end on kind
         run: charts/krateo-capability-roles/tests/e2e-page-rbac.sh
+
+  # krateo-scheduled-export on the real path: authn and snowplow, an S3-compatible store, a RESTAction target and this chart. Proves
+  # the login as the export's own identity, that the file holds only what that identity may read, the upload and its Events, that a
+  # failing export uploads nothing, and that no token reaches the logs.
+  chart-e2e-scheduled-export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: scheduled-export-e2e
+
+      - name: Point KUBECONFIG at the kind cluster
+        run: |
+          kind get kubeconfig --name scheduled-export-e2e > "$RUNNER_TEMP/kind.kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kind.kubeconfig" >> "$GITHUB_ENV"
+
+      - name: krateo-scheduled-export end to end on kind
+        run: charts/krateo-scheduled-export/tests/e2e-kind.sh
+
+      # Diagnostics on failure. No Secret is read: only object status, Events and container logs.
+      - name: Diagnostics
+        if: failure()
+        run: |
+          ns=krateo-system
+          kubectl get pods,jobs,cronjobs,svc -n "$ns" -o wide || true
+          kubectl get events -n "$ns" --sort-by=.lastTimestamp | tail -60 || true
+          kubectl describe pods -n "$ns" | grep -vi "^ *Environment" | tail -300 || true
+          for app in authn snowplow rclone; do
+            echo "=== logs: $app"
+            kubectl logs -n "$ns" -l "app.kubernetes.io/name=$app" --all-containers --tail=120 --prefix || true
+          done
+          kubectl logs -n "$ns" -l app=rclone --tail=60 || true
+          for j in $(kubectl get jobs -n "$ns" -o name 2>/dev/null); do
+            echo "=== logs: $j"
+            kubectl logs -n "$ns" "$j" --all-containers --tail=80 || true
+          done
