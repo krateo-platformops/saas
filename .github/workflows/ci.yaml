@@ -257,3 +257,44 @@ jobs:
 
       - name: krateo-capability-roles page placement end to end on kind
         run: charts/krateo-capability-roles/tests/e2e-page-rbac.sh
+
+  # The chart is installed as a composition: core-provider generates a CRD from values.schema.json and the values
+  # travel through it. Generate that CRD with core-provider's own generator (the function `crdcheck` calls, at a pinned
+  # tag), apply it on kind, and require deep provider blocks to read back identical and the removed shape to be refused.
+  chart-crd-roundtrip-secret-stores:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CORE_PROVIDER_TAG: 2.13.181
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install test dependencies
+        run: python -m pip install pyyaml
+
+      - name: Generate the composition CRD with core-provider's generator
+        run: |
+          git clone --depth 1 --branch "$CORE_PROVIDER_TAG" https://github.com/krateo-platformops/core-provider.git "$RUNNER_TEMP/core-provider"
+          cd "$RUNNER_TEMP/core-provider/go/core-provider"
+          mkdir -p cmd/dumpcrd
+          cp "$GITHUB_WORKSPACE/charts/krateo-secret-stores/tests/crdroundtrip/dumpcrd.go.txt" cmd/dumpcrd/main.go
+          go run ./cmd/dumpcrd "$GITHUB_WORKSPACE/charts/krateo-secret-stores" > "$RUNNER_TEMP/crd.yaml"
+          echo "CRD=$RUNNER_TEMP/crd.yaml" >> "$GITHUB_ENV"
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: secret-stores-crd
+
+      - name: Point KUBECONFIG at the kind cluster
+        run: |
+          kind get kubeconfig --name secret-stores-crd > "$RUNNER_TEMP/kind.kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kind.kubeconfig" >> "$GITHUB_ENV"
+
+      - name: krateo-secret-stores provider block round trip through the generated CRD
+        run: charts/krateo-secret-stores/tests/e2e-crd-roundtrip.sh

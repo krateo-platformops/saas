@@ -164,8 +164,17 @@ LEGACY_VALUES = {"stores": [{"name": "gcp-secret-manager", "provider": "gcpsm", 
     "auth": {"workloadIdentity": {"serviceAccountRef": {"name": "external-secrets", "namespace": "external-secrets"},
                                   "clusterLocation": "europe-west1-b", "clusterName": "example-cluster"}}}}]}
 r = render(LEGACY_VALUES)
-check(r.returncode != 0 and "removed provider-specific shape" in r.stderr and "provider: {gcpsm: {...}}" in r.stderr
-      and r.stdout.strip() == "", "old gcpsm values are refused with the migration message")
+check(r.returncode != 0 and r.stdout.strip() == "" and "/stores/0/provider': got string, want object" in r.stderr
+      and "additional properties 'gcpsm' not allowed" in r.stderr,
+      "old gcpsm values are refused by the schema (provider must be an object; the sibling block is not allowed)")
+# the template carries the migration message for a render that skips schema validation
+with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
+    yaml.safe_dump(LEGACY_VALUES, f)
+    legacy_path = f.name
+r = subprocess.run(["helm", "template", "ss", CHART, "-f", legacy_path, "--skip-schema-validation"], capture_output=True, text=True)
+os.unlink(legacy_path)
+check(r.returncode != 0 and "removed provider-specific shape" in r.stderr and "provider: {gcpsm: {...}}" in r.stderr,
+      "with schema validation skipped, the template refuses the old shape with the migration message")
 
 # ---- structure refusals, each with a control ----
 def good():
@@ -197,7 +206,7 @@ refused("missing provider", no_provider, "provider")
 refused("empty provider object", empty_provider, "provider")
 refused("provider value not an object", scalar_value, "provider")
 refused("provider value empty", empty_value, "provider")
-refused("unknown store key", extra_store_key, "unknown key")
+refused("unknown store key", extra_store_key, "additional properties 'extra' not allowed")
 refused("bad store name", bad_name, "values don't meet the specifications of the schema")
 ctl = good()
 ctl["stores"].append(copy.deepcopy(ctl["stores"][0]))

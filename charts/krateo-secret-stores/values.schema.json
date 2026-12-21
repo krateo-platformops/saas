@@ -26,20 +26,18 @@
             "$ref": "#/$defs/conditions"
           },
           "provider": {
-            "type": [
-              "object",
-              "string"
-            ],
-            "description": "An object with exactly one key (the ESO provider name) whose value is a non-empty object. A string is the removed provider-specific shape: it passes the schema only so the template can refuse it with a migration message.",
+            "type": "object",
             "minProperties": 1,
             "maxProperties": 1,
+            "description": "Exactly one key, the External Secrets Operator provider name, whose value is that provider's spec as ESO declares it; passed verbatim to the store's spec.provider. The value is open on purpose (the chart enumerates no provider), so its fields are checked by ESO's own CRD, and the chart refuses inline credentials in it at render.",
             "additionalProperties": {
               "type": "object",
-              "minProperties": 1
+              "minProperties": 1,
+              "additionalProperties": true
             }
           }
         },
-        "$comment": "Unknown store keys are refused by the template with a message (the removed shape had a sibling block named after the provider, which the template turns into a migration error)."
+        "additionalProperties": false
       }
     }
   },

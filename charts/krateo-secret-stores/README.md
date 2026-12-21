@@ -103,7 +103,9 @@ using ambient identity (a node or pod identity) if the block you declare asks fo
 ## Migration from the provider-specific shape (breaking)
 
 Earlier versions selected the provider with a string and a sibling block. That shape is removed. It is not
-ignored: rendering fails with a message naming the new shape. The provider block moves under `provider`.
+ignored: the values schema refuses it, in Helm and in the custom resource definition generated from it, with
+`/stores/0/provider: got string, want object` (Helm) or the equivalent admission error. The provider block moves
+under `provider`.
 
 Old (`gcpsm` or `ovh`):
 
@@ -139,6 +141,11 @@ The rendered `ClusterSecretStore` is semantically identical to the old one (only
 differ), so no store is recreated or changed on upgrade; CI compares the two.
 
 ## Tests
+
+`tests/e2e-crd-roundtrip.sh` (CI job `chart-crd-roundtrip-secret-stores`): the chart can be installed as a Krateo
+composition, where the values travel through a CRD generated from `values.schema.json`. The job generates that CRD
+with core-provider's own generator, applies it on kind, and requires deep `ovh`, `vault` and `aws` provider blocks to
+read back identical, and the removed shape, two providers, an empty provider and a scalar provider value to be refused.
 
 `python tests/test_render.py` (needs `helm`, PyYAML, jsonschema): defaults fail; each golden in `tests/golden/`
 (`gcpsm`, `ovh`, `vault`, `aws`) matches byte for byte and validates against the real ESO `ClusterSecretStore`
