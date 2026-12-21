@@ -1,0 +1,11 @@
+stores:
+  - name: aws-secrets-manager
+    conditions:
+      - namespaces: [team-a]
+    provider:
+      aws:
+        service: SecretsManager
+        region: eu-west-1
+        auth:
+          jwt:
+            serviceAccountRef: {name: external-secrets, namespace: external-secrets}

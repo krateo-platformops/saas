@@ -1,0 +1,25 @@
+stores:
+  - name: ovh-secret-manager
+    conditions:
+      - namespaces: [team-a]
+    provider:
+      ovh:
+        server: https://eu-west-rbx.okms.example
+        okmsid: 00000000-0000-0000-0000-000000000000
+        auth:
+          token:
+            tokenSecretRef: {name: ovh-token, key: token, namespace: external-secrets}
+  - name: ovh-mtls
+    conditions:
+      - namespaces: [team-a]
+    provider:
+      ovh:
+        server: https://eu-west-rbx.okms.example
+        okmsid: 00000000-0000-0000-0000-000000000000
+        casRequired: true
+        okmsTimeout: 10
+        auth:
+          mtls:
+            certSecretRef: {name: ovh-mtls, key: tls.crt, namespace: external-secrets}
+            keySecretRef: {name: ovh-mtls, key: tls.key, namespace: external-secrets}
+            caProvider: {type: Secret, name: ovh-ca, key: ca.crt, namespace: external-secrets}

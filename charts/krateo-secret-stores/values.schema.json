@@ -11,91 +11,126 @@
     "stores": {
       "type": "array",
       "default": [],
-      "description": "ClusterSecretStores to render. Empty renders nothing. Each entry is selected by `provider`; add a new provider as another oneOf branch.",
+      "description": "ClusterSecretStores to render. Empty renders nothing (the chart refuses). Each entry carries a generic `provider` block: exactly one key, the External Secrets Operator provider name, whose object value is passed verbatim to spec.provider. No provider names are enumerated here.",
       "items": {
-        "oneOf": [
-          {
+        "type": "object",
+        "required": [
+          "name",
+          "provider",
+          "conditions"
+        ],
+        "properties": {
+          "name": {
+            "$ref": "#/$defs/dnsName"
+          },
+          "conditions": {
+            "$ref": "#/$defs/conditions"
+          },
+          "provider": {
             "type": "object",
-            "additionalProperties": false,
-            "required": ["name", "provider", "gcpsm"],
-            "properties": {
-              "name": {"$ref": "#/$defs/dnsName"},
-              "provider": {"const": "gcpsm"},
-              "conditions": {"$ref": "#/$defs/conditions"},
-              "gcpsm": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["projectID", "auth"],
-                "properties": {
-                  "projectID": {"type": "string", "minLength": 1, "description": "Google Cloud project that holds the secrets"},
-                  "auth": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["workloadIdentity"],
-                    "properties": {
-                      "workloadIdentity": {
-                        "type": "object",
-                        "additionalProperties": false,
-                        "required": ["serviceAccountRef", "clusterLocation", "clusterName"],
-                        "properties": {
-                          "serviceAccountRef": {
-                            "type": "object",
-                            "additionalProperties": false,
-                            "required": ["name", "namespace"],
-                            "properties": {
-                              "name": {"$ref": "#/$defs/dnsName"},
-                              "namespace": {"$ref": "#/$defs/dnsLabel"}
-                            }
-                          },
-                          "clusterLocation": {"type": "string", "minLength": 1},
-                          "clusterName": {"type": "string", "minLength": 1},
-                          "clusterProjectID": {"type": "string", "minLength": 1, "description": "Project of the GKE cluster; read from the metadata server when unset"}
-                        }
-                      }
-                    }
-                  }
-                }
-              }
+            "minProperties": 1,
+            "maxProperties": 1,
+            "description": "Exactly one key, the External Secrets Operator provider name, whose value is that provider's spec as ESO declares it; passed verbatim to the store's spec.provider. The value is open on purpose (the chart enumerates no provider), so its fields are checked by ESO's own CRD, and the chart refuses inline credentials in it at render.",
+            "additionalProperties": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": true
             }
           }
-        ]
+        },
+        "additionalProperties": false
       }
     }
   },
   "$defs": {
-    "dnsLabel": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
-    "dnsName": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
+    "dnsLabel": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 63,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+    },
+    "refKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[-._a-zA-Z0-9]+$"
+    },
+    "dnsName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+    },
     "conditions": {
       "type": "array",
-      "description": "Limit the store to namespaces (ClusterSecretStore spec.conditions)",
+      "description": "Namespaces allowed to use the store (ClusterSecretStore spec.conditions). Required: a store without conditions is usable from every namespace. At least one condition; each restricts by namespaces, namespaceRegexes or namespaceSelector, none empty. The chart also refuses catch-all regexes and non-restrictive selectors at render.",
       "items": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "namespaces": {"type": "array", "items": {"$ref": "#/$defs/dnsLabel"}},
-          "namespaceRegexes": {"type": "array", "items": {"type": "string"}},
+          "namespaces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/dnsLabel"
+            },
+            "minItems": 1
+          },
+          "namespaceRegexes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
           "namespaceSelector": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "matchLabels": {"type": "object", "additionalProperties": {"type": "string"}},
+              "matchLabels": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "minProperties": 1
+              },
               "matchExpressions": {
                 "type": "array",
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["key", "operator"],
+                  "required": [
+                    "key",
+                    "operator"
+                  ],
                   "properties": {
-                    "key": {"type": "string"},
-                    "operator": {"enum": ["In", "NotIn", "Exists", "DoesNotExist"]},
-                    "values": {"type": "array", "items": {"type": "string"}}
+                    "key": {
+                      "type": "string"
+                    },
+                    "operator": {
+                      "enum": [
+                        "In",
+                        "NotIn",
+                        "Exists",
+                        "DoesNotExist"
+                      ]
+                    },
+                    "values": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
                   }
-                }
+                },
+                "minItems": 1
               }
-            }
+            },
+            "minProperties": 1
           }
-        }
-      }
+        },
+        "minProperties": 1
+      },
+      "minItems": 1
     }
   }
 }
