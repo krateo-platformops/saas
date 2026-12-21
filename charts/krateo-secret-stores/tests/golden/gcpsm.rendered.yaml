@@ -1,0 +1,26 @@
+---
+# Source: krateo-secret-stores/templates/clustersecretstore.yaml
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: gcp-secret-manager
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+spec:
+  conditions:
+    - namespaces:
+      - external-secrets
+  provider:
+    gcpsm:
+      auth:
+        workloadIdentity:
+          clusterLocation: europe-west1-b
+          clusterName: example-cluster
+          serviceAccountRef:
+            name: external-secrets
+            namespace: external-secrets
+      projectID: example-project
