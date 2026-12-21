@@ -57,6 +57,62 @@
                 }
               }
             }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "provider", "ovh"],
+            "properties": {
+              "name": {"$ref": "#/$defs/dnsName"},
+              "provider": {"const": "ovh"},
+              "conditions": {"$ref": "#/$defs/conditions"},
+              "ovh": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["server", "okmsid", "auth"],
+                "properties": {
+                  "server": {"type": "string", "minLength": 1, "description": "OKMS server endpoint (ESO spec.provider.ovh.server)"},
+                  "okmsid": {"type": "string", "minLength": 1, "description": "OKMS ID (ESO spec.provider.ovh.okmsid)"},
+                  "casRequired": {"type": "boolean", "description": "Enable check-and-set (ESO default: false)"},
+                  "okmsTimeout": {"type": "integer", "minimum": 1, "maximum": 2147483647, "description": "Seconds before an OKMS request times out (ESO default: 30)"},
+                  "auth": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Exactly one of token or mtls. Secrets are referenced by name/key only; no credential value is accepted here.",
+                    "oneOf": [{"required": ["token"]}, {"required": ["mtls"]}],
+                    "properties": {
+                      "token": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["tokenSecretRef"],
+                        "properties": {"tokenSecretRef": {"$ref": "#/$defs/secretKeyRef"}}
+                      },
+                      "mtls": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["certSecretRef", "keySecretRef"],
+                        "properties": {
+                          "certSecretRef": {"$ref": "#/$defs/secretKeyRef"},
+                          "keySecretRef": {"$ref": "#/$defs/secretKeyRef"},
+                          "caBundle": {"type": "string", "description": "base64 PEM CA bundle (public certificate material)"},
+                          "caProvider": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": ["name", "type"],
+                            "properties": {
+                              "type": {"enum": ["Secret", "ConfigMap"]},
+                              "name": {"$ref": "#/$defs/dnsName"},
+                              "key": {"$ref": "#/$defs/refKey"},
+                              "namespace": {"$ref": "#/$defs/dnsLabel"}
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         ]
       }
@@ -64,6 +120,18 @@
   },
   "$defs": {
     "dnsLabel": {"type": "string", "minLength": 1, "maxLength": 63, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"},
+    "refKey": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[-._a-zA-Z0-9]+$"},
+    "secretKeyRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "key", "namespace"],
+      "description": "Reference to a key in a Secret. namespace is required because a ClusterSecretStore must name it (ESO OVHcloud docs).",
+      "properties": {
+        "name": {"$ref": "#/$defs/dnsName"},
+        "key": {"$ref": "#/$defs/refKey"},
+        "namespace": {"$ref": "#/$defs/dnsLabel"}
+      }
+    },
     "dnsName": {"type": "string", "minLength": 1, "maxLength": 253, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"},
     "conditions": {
       "type": "array",

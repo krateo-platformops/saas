@@ -2,7 +2,8 @@
 """Render checks for krateo-secret-stores (CI).
 
 Default render FAILS (empty stores is refused); one gcpsm store renders one ClusterSecretStore with the ESO v1
-field shape; the closed values schema refuses unknown providers, missing fields and
+field shape, byte-for-byte as before the ovh branch existed; ovh stores (token and mTLS) render the ESO
+spec.provider.ovh shape; the closed values schema refuses unknown providers, missing fields and
 extra keys. Every refusal is paired with a control: the valid variant must render first.
 
 Requires: helm, python3 + PyYAML.
@@ -124,6 +125,112 @@ ctl = render(valid())
 check(ctl.returncode == 0, "control for 'extra top-level key': the valid variant renders")
 v = valid(); v["bogus"] = 1
 check(render(v).returncode != 0, "refused: extra top-level key")
+
+# --- gcpsm output is byte-identical to the render before the ovh branch existed (golden, taken from main) ---
+GOLDEN_GCPSM = """---
+# Source: krateo-secret-stores/templates/clustersecretstore.yaml
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: gcp-secret-manager
+  labels:
+    helm.sh/chart: krateo-secret-stores-{ver}
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+spec:
+  provider:
+    gcpsm:
+      projectID: "example-project"
+      auth:
+        workloadIdentity:
+          clusterLocation: "europe-west1-b"
+          clusterName: "example-cluster"
+          serviceAccountRef:
+            name: "external-secrets"
+            namespace: "external-secrets"
+"""
+with open(os.path.join(CHART, "Chart.yaml")) as f:
+    ver = yaml.safe_load(f)["version"]
+r = render(valid())
+check(r.returncode == 0 and r.stdout == GOLDEN_GCPSM.format(ver=ver), "gcpsm render is byte-identical to the pre-ovh golden")
+
+# --- ovh (ESO spec.provider.ovh, OKMS) ---
+OVH_TOKEN = {
+    "name": "ovh-secret-manager",
+    "provider": "ovh",
+    "ovh": {
+        "server": "https://eu-west-rbx.okms.example",
+        "okmsid": "00000000-0000-0000-0000-000000000000",
+        "auth": {"token": {"tokenSecretRef": {"name": "ovh-token", "key": "token", "namespace": "external-secrets"}}},
+    },
+}
+OVH_MTLS = {
+    "name": "ovh-mtls",
+    "provider": "ovh",
+    "ovh": {
+        "server": "https://eu-west-rbx.okms.example",
+        "okmsid": "00000000-0000-0000-0000-000000000000",
+        "casRequired": True,
+        "okmsTimeout": 10,
+        "auth": {"mtls": {
+            "certSecretRef": {"name": "ovh-mtls", "key": "tls.crt", "namespace": "external-secrets"},
+            "keySecretRef": {"name": "ovh-mtls", "key": "tls.key", "namespace": "external-secrets"},
+            "caProvider": {"type": "Secret", "name": "ovh-ca", "key": "ca.crt", "namespace": "external-secrets"},
+        }},
+    },
+}
+
+
+def ovh_values(base):
+    return {"stores": [copy.deepcopy(base)]}
+
+
+for label, base in (("token", OVH_TOKEN), ("mtls", OVH_MTLS)):
+    r = render(ovh_values(base))
+    check(r.returncode == 0, f"ovh {label} store renders" + (f": {r.stderr}" if r.returncode else ""))
+    docs = [d for d in yaml.safe_load_all(r.stdout) if d]
+    check(len(docs) == 1 and docs[0]["kind"] == "ClusterSecretStore" and docs[0]["apiVersion"] == "external-secrets.io/v1",
+          f"ovh {label}: one external-secrets.io/v1 ClusterSecretStore")
+    if docs:
+        check(docs[0]["spec"]["provider"] == {"ovh": base["ovh"]}, f"ovh {label}: spec.provider.ovh equals the values block, nothing added")
+
+# gcpsm and ovh side by side
+r = render({"stores": [copy.deepcopy(STORE), copy.deepcopy(OVH_TOKEN)]})
+docs = [d for d in yaml.safe_load_all(r.stdout) if d]
+check(r.returncode == 0 and [list(d["spec"]["provider"]) for d in docs] == [["gcpsm"], ["ovh"]], "gcpsm and ovh stores render together")
+
+
+def ovh_refused(name, mutate, base=OVH_TOKEN):
+    ctl = render(ovh_values(base))
+    check(ctl.returncode == 0, f"control for '{name}': the valid ovh variant renders")
+    v = ovh_values(base)
+    mutate(v["stores"][0])
+    r = render(v)
+    check(r.returncode != 0 and "values don't meet the specifications of the schema" in r.stderr, f"refused: {name}")
+
+
+def ovh_drop(k): return lambda s: s["ovh"].pop(k)
+def ovh_no_ns(s): del s["ovh"]["auth"]["token"]["tokenSecretRef"]["namespace"]
+def ovh_both(s): s["ovh"]["auth"]["mtls"] = copy.deepcopy(OVH_MTLS["ovh"]["auth"]["mtls"])
+def ovh_extra(s): s["ovh"]["bogus"] = True
+def ovh_extra_auth(s): s["ovh"]["auth"]["token"]["value"] = "x"
+def ovh_drop_key(s): del s["ovh"]["auth"]["mtls"]["keySecretRef"]
+def ovh_gcp_key(s): s["gcpsm"] = {"projectID": "p"}
+
+
+ovh_refused("ovh missing server", ovh_drop("server"))
+ovh_refused("ovh missing okmsid", ovh_drop("okmsid"))
+ovh_refused("ovh missing auth", ovh_drop("auth"))
+ovh_refused("ovh secret ref without namespace", ovh_no_ns)
+ovh_refused("ovh auth with both token and mtls", ovh_both)
+ovh_refused("ovh auth with neither", lambda s: s["ovh"].__setitem__("auth", {}))
+ovh_refused("unknown key under ovh", ovh_extra)
+ovh_refused("unknown key under ovh.auth.token (no inline credential)", ovh_extra_auth)
+ovh_refused("ovh mtls missing keySecretRef", ovh_drop_key, OVH_MTLS)
+ovh_refused("gcpsm block on an ovh store", ovh_gcp_key)
+ovh_refused("ovh okmsTimeout below 1", lambda s: s["ovh"].__setitem__("okmsTimeout", 0))
 
 print("FAIL" if failures else "PASS", f"({len(failures)} failures)")
 sys.exit(1 if failures else 0)
