@@ -241,10 +241,10 @@ read back identical, and the removed shape, two providers, an empty provider and
 
 `tests/e2e-provider-access.py` (CI job `chart-e2e-secret-stores-provider-access`): the chart installed as a composition under
 core-provider with External Secrets on kind. Arms: first install; adoption of hand-applied objects with a Secret in the namespace
-(same UIDs, same rules, Helm owner, keep on the namespace only, a hand-applied keep on the rights dropped, the Secret unchanged and read by a store); adding a name (a store that lacked it reads it);
+(same UIDs, same rules, Helm owner, keep on the namespace only, the Secret unchanged and read by a store); adding a name (a store that lacked it reads it);
 deleting the composition (the namespace and the Secret survive with the same UIDs, the ServiceAccount, Role and RoleBinding and the
 ClusterSecretStore are gone, the service account can no longer read, a copy synced earlier stays but is not refreshed, a reinstall brings
-the access back); removing and restoring the option.
+the access back); removing and restoring the option (after a keep annotation that the adopted rights already carried has been removed by hand: the test records that Helm leaves it in place, then removes it with kubectl).
 
 `python tests/test_render.py` (needs `helm`, PyYAML, jsonschema): defaults fail; each golden in `tests/golden/`
 (`gcpsm`, `ovh`, `vault`, `aws`) matches byte for byte and validates against the real ESO `ClusterSecretStore`
