@@ -86,8 +86,8 @@ meta2, spec2 = gen(overrides(form_of(docs2)), scope="tenants")
 check(spec2["matchConstraints"]["namespaceSelector"] == {"matchLabels": {"example.org/area": "customer"}}, "scope tenants: the label is the chart value, not a constant")
 
 # 3. chosen
-meta, spec = gen(ov, scope="chosen", scopeNamespaces=["acme-prod", "acme-dev"])
-check(spec["matchConstraints"]["namespaceSelector"] == {"matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "In", "values": ["acme-prod", "acme-dev"]}]}, "scope chosen: metadata.name In the chosen list")
+meta, spec = gen(ov, scope="chosen", scopeNamespaces=["team-a", "team-b"])
+check(spec["matchConstraints"]["namespaceSelector"] == {"matchExpressions": [{"key": "kubernetes.io/metadata.name", "operator": "In", "values": ["team-a", "team-b"]}]}, "scope chosen: metadata.name In the chosen list")
 r = jq(ov["spec"], {"json": {"name": "t", "ruleType": "required-tags", "tags": ["a"], "action": "Audit", "matchKinds": ["Namespace"], "scope": "chosen", "scopeNamespaces": []}}, raw_error=True)
 check(r.returncode != 0 and "Choose at least one namespace" in r.stderr, "scope chosen with no namespace is refused, with a message")
 r = jq(ov["spec"], {"json": {"name": "t", "ruleType": "required-tags", "tags": ["a"], "action": "Audit", "matchKinds": ["Namespace"], "scope": "everything"}}, raw_error=True)
