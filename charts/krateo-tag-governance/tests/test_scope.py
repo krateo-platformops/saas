@@ -101,7 +101,7 @@ def tagrule(ovx, **kw):
     return jq(ovx["spec"], inp, raw_error=True)
 
 
-for key in ("krateo.io/tenant", "pod-security.kubernetes.io/enforce", "node.kubernetes.io/x", "Krateo.IO/Tenant", "foo.k8s.io/x", "team.krateo.io/y"):
+for key in ("krateo.io/tenant", "pod-security.kubernetes.io/enforce", "node.kubernetes.io/x", "Krateo.IO/Tenant", "foo.k8s.io/x", "team.krateo.io/y", "authn.krateo.io/principal"):
     r = tagrule(ov, tags=["cost-center", key])
     check(r.returncode != 0 and "belong to the platform" in r.stderr and key in r.stderr, f"a tag policy on Namespaces naming {key} is refused, with the reason")
 r = tagrule(ov, ruleType="allowed-values", tagKey="krateo.io/tenant", allowedValues=["a"])
