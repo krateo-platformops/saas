@@ -372,6 +372,11 @@ spec:
                 | (.json.scope // "all") as $scope
                 | (.json.scopeNamespaces // []) as $chosen
                 | (.json.severity // "required") as $severity
+                | (["krateo.io/tenant"]) as $never
+                | ([ (.json.tags // [])[], (.json.tagKey // empty) ] | map(select(type == "string"))) as $tagKeys
+                | (if ((.json.matchKinds // []) | index("Namespace")) != null then
+                     ($tagKeys | map(select(ascii_downcase as $l | ($l | contains("krateo.io/")) or ($l | contains("kubernetes.io/")) or ($l | contains("k8s.io/")) or ($never | any(. == $l))))) else [] end) as $platformKeys
+                | (if ($platformKeys | length) > 0 then error("These keys belong to the platform and cannot be tag keys on Namespaces (Apply tag would always be refused): " + ($platformKeys | join(", ")) + ". Remove them or do not match Namespaces.") else . end)
                 | (if $scope == "tenants" then
                      { namespaceSelector: { matchLabels: { ($tenantKey): $tenantValue } } }
                    elif $scope == "chosen" then
