@@ -273,7 +273,9 @@ kubectl label ns guard-t pod-security.kubernetes.io/enforce- --overwrite >/dev/n
 
 # --- rename only (Apply tag off): the guard with namespaceGuard.enabled alone; no tag policy opens a label key, the display name still passes
 helm template tg "$CHART" -n krateo-system --set governance.namespaceGuard.enabled=true --show-only templates/policy.namespace-guard.yaml | kubectl apply -f - >/dev/null
-for _ in $(seq 1 40); do [ "$(refused 18082 '{"metadata":{"labels":{"cost-center":"cc12"}}}' guard-t)" = "refused" ] && break; sleep 3; done
+# the new webhook can take a while to appear: wait on the always-refused key, then test the tag key
+for _ in $(seq 1 100); do [ "$(refused 18082 "$PS" guard-t)" = "refused" ] && break; sleep 3; done
+kubectl label ns guard-t pod-security.kubernetes.io/enforce- --overwrite >/dev/null 2>&1
 expect "$(refused 18082 '{"metadata":{"labels":{"cost-center":"cc12"}}}' guard-t)" "refused" "G: rename only: even a tag policy's key is not open (Apply tag is off)"
 expect "$(patchAs 18082 "$(dn "Renamed Only")" guard-t)" "200" "G: rename only: the display name is admitted"
 expect "$(refused 18082 "$PS" guard-t)" "refused" "G: rename only: pod-security is still refused"
