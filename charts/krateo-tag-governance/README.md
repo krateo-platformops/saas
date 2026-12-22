@@ -17,6 +17,19 @@ remediate or delegate. Kyverno only (never OPA).
 
    `action: Audit | Enforce` maps to `validationActions: [Audit] | [Deny]`, with
    background evaluation on.
+   - **Scope:** where the policy applies, a field of the form (`scope`), recorded on the policy as
+     `krateo.io/tag-scope`: `all` (every namespace, the default, and what a policy without the field means: its
+     rendering is unchanged), `tenants` (only namespaces carrying the tenant label, `governance.scope.tenantLabel`,
+     default `krateo.io/tenant=true`) or `chosen` (a list of namespaces the person picks from the namespaces that carry
+     the tenant label, read as that person). It is rendered as `matchConstraints.namespaceSelector` of the
+     ValidatingPolicy: a Namespace object is judged by its own labels and a Deployment by the namespace it is in, so
+     "every customer area carries `cost-center`" does not report `krateo-system`, `kyverno` or `cert-manager`.
+     `tests/e2e-scope-kind.sh` proves this on Kyverno 3.9.2, including a planted policy with the scope ignored.
+     An empty list for `chosen` is refused by the form.
+   - **Requirement level:** `severity` is `required` (the default) or `recommended`, recorded as
+     `krateo.io/tag-severity` and as the Kyverno severity annotation (`high` or `low`). Before this field a policy
+     was mandatory or not only through its action; now the list shows Required or Recommended per policy and per
+     violation. A recommended policy never denies: its action is always Audit, whatever is chosen.
    - **Governed kinds:** the form offers the kinds in `governance.kinds`, each with
      its API group, version and plural. A ValidatingPolicy resource rule needs all
      three, so a free-text Kind is not enough.
@@ -48,6 +61,11 @@ remediate or delegate. Kyverno only (never OPA).
 2. **Compliance RESTAction + Table** — flattens failed results from Kyverno
    `PolicyReports` / `ClusterPolicyReports` (tag policies selected by name prefix) into a
    non-compliance list.
+   The violation table carries the policy's Scope and Requirement, shows a Namespace under its own name, and has
+   two filters above it (scope and namespace, a Filters widget sharing the table's prefix; the filter options for
+   scope are the English words the cells carry). Known limit: the cell words (All namespaces, Tenants only,
+   Chosen tenants, Required, Recommended) are English in every language, because the filter matches the cell's
+   text; only the filter option labels are translated.
 3. **Remediation Forms (act)** — merge-patch the tags (labels) of a non-compliant
    resource picked from the compliance list. One Form is rendered per entry of
    `governance.remediation.targets` (named
@@ -70,11 +88,51 @@ form writes. The chart ships exactly those verbs, as ClusterRoles bound to
 |---|---|
 | Tag policy | `create` `validatingpolicies.policies.kyverno.io` |
 | Delegation | `create` `events` |
-| Remediation | `patch` on each resource in `governance.remediation.targets` |
+| Remediation | `patch` on each resource in `governance.remediation.targets` (by default Deployments). `patch` on namespaces is a separate ClusterRole, only with the Namespace guard, see below |
 
 No wildcards, no read/update/delete. The grants are cluster-scoped, so list platform
 administrator groups only: `system:*` groups and `*` are refused at render time, and
 tenants are never bound. `rbac.enabled=false` renders none of it.
+
+### Namespace guard and the one namespaces grant
+
+This chart grants nobody `patch` on namespaces unless the Namespace guard is on: `governance.namespaceGuard.enabled`
+(for example to rename a tenant) or `governance.remediation.namespaces.enabled` (Apply tag on a Namespace
+violation), both `false` by default. When on, the grant is ONE ClusterRole, `<release>-tag-namespace-patcher`, bound to
+the guard groups (`governance.namespaceGuard.groups`, default `rbac.groups`), and it comes with a Kyverno
+`ValidatingPolicy`, `<release>-namespace-tag-guard` (`templates/policy.namespace-guard.yaml`). Reason: `patch` on
+namespaces also lets the holder change `pod-security.kubernetes.io/*` labels, the tenant label
+(`governance.scope.tenantLabel`) and the isolation labels, and RBAC cannot limit a patch to one label. Listing a
+Namespace by hand in `governance.remediation.targets` is refused: the grant never ships without the guard.
+
+For an UPDATE of a Namespace by a member of the guard groups, the only changes allowed are:
+
+- label keys that a tag policy names, and only when `remediation.namespaces.enabled`. The policy form records its keys
+  in the annotation `krateo.io/tag-keys` (required-tags: the listed tags; allowed-values and value-pattern: the tag key;
+  naming-pattern: none) and the guard reads them live. Tag policies cannot open platform keys: whatever a tag policy says
+  (even an annotation written by hand), these keys are never allowed, compared case-insensitively: any key containing
+  `kubernetes.io/` (`pod-security.kubernetes.io/` among them), `k8s.io/` or `krateo.io/`, the tenant label, and
+  `governance.namespaceGuard.neverAllowedKeys`. The tag-policy form refuses such a key at once when the policy matches
+  Namespaces, with the reason. A tag policy created before the annotation existed names no key until it is saved again. The guard needs
+  Kyverno's `resource.List`, which a native ValidatingAdmissionPolicy does not have (and several params are
+  all-must-pass), which is why it is a Kyverno policy;
+- the annotations listed in `governance.namespaceGuard.allowedAnnotations`, by exact name, each with an optional RE2
+  `pattern` and `message`. The default entry is `krateo.io/display-name` (1 to 64 characters: letters, digits, spaces and
+  `. , & ' ’ ( ) / -`, starting with a letter or digit, ending with a letter, digit, dot or `)`). A value is checked only
+  when it changed, so an older value never locks its namespace; removing the annotation is allowed; an empty value is
+  refused ("remove the annotation instead").
+
+Anything else is refused with a message, and a patch that mixes an allowed and a refused change is refused as a whole.
+Service accounts (group `system:serviceaccounts`) and every user outside the guard groups, controllers included, are
+not affected. The policy is admission-only. Kyverno copies its group condition onto its webhook (seen live), and the
+webhook fails closed: if Kyverno is down, Namespace updates by the guard groups are refused, and nobody else is affected.
+
+It guards the group, not the grant. Where members of the guard groups already hold wider rights on namespaces through
+another binding (a cluster-admin binding, for example), the guard holds them to the same rule on UPDATE; the chart takes no
+existing right away from anyone, so check the platform's own bindings for that group before switching it on.
+`tests/e2e-scope-kind.sh` step G proves it on Kyverno 3.9.2 with controls (the tag passes; pod-security, the tenant label,
+other annotations and a forbidden key named by a tag policy are refused; a service account and a user outside the groups
+pass; without the guard policy the same pod-security patch is accepted; the display-name cases; rename-only mode).
 
 ## Where the page lives
 

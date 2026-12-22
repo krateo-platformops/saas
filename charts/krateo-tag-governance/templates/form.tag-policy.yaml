@@ -19,6 +19,15 @@ The kinds offered come from .Values.governance.kinds. A ValidatingPolicy
 resourceRule needs group, version and plural resource, which a free-text Kind does not
 give.
 
+Scope (where the policy applies) is rendered as matchConstraints.namespaceSelector:
+  - all (the default, and what a policy without the field means): no selector, as before;
+  - tenants: the namespaces carrying governance.scope.tenantLabel;
+  - chosen: the namespaces listed (kubernetes.io/metadata.name In [...]), picked from the namespaces
+    that carry the tenant label (the scope-namespaces RESTAction, read as the caller).
+A Namespace object is judged by its own labels and a Deployment by the namespace it is in.
+Severity (required | recommended) is an annotation on the policy; a recommended policy never
+denies, whatever action is chosen (a recommendation cannot block admission).
+
 ValidatingPolicy is cluster-scoped. Since snowplow #156, /call routes a cluster-scoped
 write when the `namespace` query param is omitted, which the frontend does since
 frontend#528. The ref therefore declares no namespace.
@@ -56,6 +65,14 @@ spec:
             - allowed-values
             - value-pattern
             - naming-pattern
+        severity:
+          type: string
+          description: Required (mandatory tags) or Recommended (reported, never blocks)
+          descriptionKey: app.tag-governance.policy-form.severity-description
+          default: required
+          enum:
+            - required
+            - recommended
         action:
           type: string
           description: Audit (report only) or Enforce (block at admission)
@@ -64,6 +81,29 @@ spec:
           enum:
             - Audit
             - Enforce
+        actionRecommended:
+          type: string
+          description: "A recommended policy is reported and never blocks, so its action is always Audit"
+          descriptionKey: app.tag-governance.policy-form.action-recommended-description
+          default: Audit
+          enum:
+            - Audit
+        scope:
+          type: string
+          description: "Where the policy applies: all namespaces, tenants only, or a chosen list of tenants"
+          descriptionKey: app.tag-governance.policy-form.scope-description
+          default: all
+          enum:
+            - all
+            - tenants
+            - chosen
+        scopeNamespaces:
+          type: array
+          description: Tenants the policy applies to when the scope is Chosen tenants
+          descriptionKey: app.tag-governance.policy-form.scope-namespaces-description
+          items:
+            type: string
+            enum: []
         matchKinds:
           type: array
           description: Resource kinds the policy applies to
@@ -99,6 +139,13 @@ spec:
           type: string
           description: Violation message shown in reports
           descriptionKey: app.tag-governance.policy-form.message-description
+    # A required policy chooses Audit or Enforce; a recommended one shows only Audit, with the reason (it never blocks).
+    # The jq below forces Audit for a recommended policy whatever the UI sent.
+    displayingDependencies:
+      - name: action
+        dependsOn: {name: severity, conditionType: value, value: {type: string, stringValue: required}}
+      - name: actionRecommended
+        dependsOn: {name: severity, conditionType: value, value: {type: string, stringValue: recommended}}
     submitActionId: create-tag-policy
     actions:
       rest:
@@ -113,7 +160,14 @@ spec:
                 {
                   name: ("{{ .Values.governance.policyNamePrefix }}" + .json.name),
                   labels: { "krateo.io/tag-policy": "true" },
-                  annotations: { "krateo.io/title": (.json.title // .json.name), "krateo.io/rule-type": .json.ruleType }
+                  annotations: {
+                    "krateo.io/title": (.json.title // .json.name),
+                    "krateo.io/rule-type": .json.ruleType,
+                    "krateo.io/tag-scope": (.json.scope // "all"),
+                    "krateo.io/tag-severity": (.json.severity // "required"),
+                    "krateo.io/tag-keys": ((if .json.ruleType == "required-tags" then (.json.tags // []) elif (.json.ruleType == "allowed-values" or .json.ruleType == "value-pattern") then [.json.tagKey] else [] end) | map(select(. != null)) | join(",")),
+                    "policies.kyverno.io/severity": (if (.json.severity // "required") == "recommended" then "low" else "high" end)
+                  }
                 }
               }
           - name: spec
@@ -121,10 +175,27 @@ spec:
               ${
                 ({{ toJson .Values.governance.kinds }}) as $kinds
                 | .json.ruleType as $type
+                | ({{ .Values.governance.scope.tenantLabel.key | toJson }}) as $tenantKey
+                | ({{ .Values.governance.scope.tenantLabel.value | toJson }}) as $tenantValue
+                | (.json.scope // "all") as $scope
+                | (.json.scopeNamespaces // []) as $chosen
+                | (.json.severity // "required") as $severity
+                | ({{ include "krateo-tag-governance.neverKeys" . }}) as $never
+                | ([ (.json.tags // [])[], (.json.tagKey // empty) ] | map(select(type == "string"))) as $tagKeys
+                | (if ((.json.matchKinds // []) | index("Namespace")) != null then
+                     ($tagKeys | map(select(ascii_downcase as $l | ($l | contains("krateo.io/")) or ($l | contains("kubernetes.io/")) or ($l | contains("k8s.io/")) or ($never | any(. == $l))))) else [] end) as $platformKeys
+                | (if ($platformKeys | length) > 0 then error("These keys belong to the platform and cannot be tag keys on Namespaces (Apply tag would always be refused): " + ($platformKeys | join(", ")) + ". Remove them or do not match Namespaces.") else . end)
+                | (if $scope == "tenants" then
+                     { namespaceSelector: { matchLabels: { ($tenantKey): $tenantValue } } }
+                   elif $scope == "chosen" then
+                     (if ($chosen | length) == 0 then error("Choose at least one namespace for the scope Chosen tenants.")
+                      else { namespaceSelector: { matchExpressions: [ { key: "kubernetes.io/metadata.name", operator: "In", values: $chosen } ] } } end)
+                   elif $scope == "all" then {}
+                   else error("Unknown scope " + $scope) end) as $selector
                 | {
-                    validationActions: (if .json.action == "Enforce" then ["Deny"] else ["Audit"] end),
+                    validationActions: (if .json.action == "Enforce" and $severity != "recommended" then ["Deny"] else ["Audit"] end),
                     evaluation: { background: { enabled: true } },
-                    matchConstraints: {
+                    matchConstraints: ({
                       resourceRules: [
                         (.json.matchKinds // [])[] as $m
                         | $kinds[] | select(.kind == $m)
@@ -135,7 +206,7 @@ spec:
                             resources: [ .resource ]
                           }
                       ]
-                    },
+                    } + $selector),
                     validations: [
                       if $type == "required-tags" then
                         {
@@ -163,6 +234,12 @@ spec:
               }
           headers:
           - "Content-Type: application/json"
+  widgetDataTemplate:
+    - forPath: schema.properties.scopeNamespaces.items.enum
+      expression: ${ .namespaces // [] }
+  apiRef:
+    name: {{ .Release.Name }}-tag-scope-namespaces
+    namespace: {{ .Values.portal.namespace }}
   resourcesRefs:
     items:
       - id: validatingpolicy-to-post

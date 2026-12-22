@@ -7,6 +7,9 @@ resource the form writes. Nothing here is broader than one form's write:
   - tag-policy form:    create validatingpolicies.policies.kyverno.io (cluster-scoped)
   - delegation form:    create events, in the target's namespace
   - remediation forms:  patch, on exactly the resources in governance.remediation.targets
+  - namespaces:         patch on namespaces, ONLY when the Namespace guard is on (governance.namespaceGuard.enabled
+                        or governance.remediation.namespaces.enabled), in this one ClusterRole
+                        (tag-namespace-patcher); templates/policy.namespace-guard.yaml comes with it
 
 The ClusterRoles are cluster-scoped grants, so they are bound to platform
 administrators only (rbac.groups, default admins). Tenants are never bound. Delete,
@@ -19,7 +22,10 @@ update and read are not granted: no form here needs them.
 {{- end }}
 {{- end }}
 {{- $roles := list "tag-policy-author" "tag-delegator" }}
-{{- if .Values.governance.remediation.targets }}{{ $roles = append $roles "tag-remediator" }}{{ end }}
+{{- $targets := list }}
+{{- range (include "krateo-tag-governance.targets" . | fromJsonArray) }}{{ if ne .kind "Namespace" }}{{ $targets = append $targets . }}{{ end }}{{ end }}
+{{- if $targets }}{{ $roles = append $roles "tag-remediator" }}{{ end }}
+{{- $guardOn := include "krateo-tag-governance.guardOn" . }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -37,17 +43,43 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["create"]
-{{- if .Values.governance.remediation.targets }}
+{{- if $targets }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: {{ .Release.Name }}-tag-remediator
 rules:
-{{- range .Values.governance.remediation.targets }}
+{{- range $targets }}
   - apiGroups: [{{ .group | quote }}]
     resources: [{{ .resource | quote }}]
     verbs: ["patch"]
+{{- end }}
+{{- end }}
+{{- if $guardOn }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ .Release.Name }}-tag-namespace-patcher
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ .Release.Name }}-tag-namespace-patcher
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ .Release.Name }}-tag-namespace-patcher
+subjects:
+{{- range (include "krateo-tag-governance.guardGroups" . | fromJsonArray) }}
+  - apiGroup: rbac.authorization.k8s.io
+    kind: Group
+    name: {{ . | quote }}
 {{- end }}
 {{- end }}
 {{- range $role := $roles }}
