@@ -51,6 +51,29 @@ governance:
       # @schema
       value: "true"
   # @schema
+  # description: The one admission guard on Namespace updates, and the one place that grants `patch` on namespaces. It is on when this is enabled OR governance.remediation.namespaces.enabled is true (Apply tag on a Namespace). Members of the guard groups may then change only: label keys that a tag policy names (only when remediation.namespaces.enabled), and the annotations listed in allowedAnnotations. Everything else is refused with a message. Service accounts and users outside the groups are not affected.
+  # type: object
+  # @schema
+  namespaceGuard:
+    # @schema
+    # description: Render the guard and the patch grant (for example for renaming a tenant when Apply tag is off)
+    # type: boolean
+    # @schema
+    enabled: false
+    # @schema
+    # description: Groups the guard applies to and the grant is bound to. Empty means rbac.groups.
+    # type: array
+    # @schema
+    groups: []
+    # @schema
+    # description: Annotations the guard lets a guarded group change, by exact name. A value must match `pattern` (RE2) when one is given; it is checked only when the value is changed, so an older value never locks its namespace; removing the annotation is always allowed; an empty value is refused.
+    # type: array
+    # @schema
+    allowedAnnotations:
+      - name: krateo.io/display-name
+        pattern: "^[\\p{L}\\p{N}]([\\p{L}\\p{N} .,&'’()/-]{0,62}[\\p{L}\\p{N}.)])?$"
+        message: "the annotation krateo.io/display-name must be 1 to 64 characters: letters, digits, spaces and . , & ' ’ ( ) / - only, starting with a letter or a digit and ending with a letter, a digit, a dot or a closing parenthesis"
+  # @schema
   # description: Page size for the non-compliance table
   # type: integer
   # default: 10
@@ -70,7 +93,7 @@ governance:
         kind: Deployment
         resource: deployments
     # @schema
-    # description: Patching Namespaces from the portal (Apply tag on a Namespace violation). Off by default. The patch verb on namespaces also allows changing pod-security labels, the tenant label and the isolation labels, and RBAC cannot limit it to one label; so when this is on, the grant is rendered together with an admission policy (policy.namespace-guard.yaml) that lets members of the guard groups change only label keys that a tag policy names.
+    # description: Patching Namespaces from the portal (Apply tag on a Namespace violation). Off by default. The patch verb on namespaces also allows changing pod-security labels, the tenant label and the isolation labels, and RBAC cannot limit it to one label; so when this is on, the grant (one ClusterRole, see namespaceGuard) is rendered together with an admission policy (policy.namespace-guard.yaml) that lets members of the guard groups change only label keys that a tag policy names.
     # type: object
     # @schema
     namespaces:
@@ -79,11 +102,6 @@ governance:
       # type: boolean
       # @schema
       enabled: false
-      # @schema
-      # description: Groups the guard applies to. Empty means rbac.groups. Service accounts are never guarded.
-      # type: array
-      # @schema
-      guardGroups: []
     # Additional examples (note the irregular plurals - always set `resource` explicitly; the core
     # group is the empty string). A target never names a version: the form patches the exact
     # apiVersion the failing PolicyReport result carries for the offending object.

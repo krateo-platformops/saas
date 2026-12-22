@@ -19,6 +19,8 @@
 #      are refused for a member of admins (the API ignores spec changes on the namespaces resource itself, so none is tested); planted: without the guard policy the same pod-security
 #      patch is accepted (so the refusal is the guard, not RBAC); a service account and a user outside the guard groups
 #      holding the same grant are not affected.
+#      Also: a tag policy that NAMES the tenant label or a pod-security key does not open it; the display-name annotation
+#      (value rule, unchanged legacy values, removal, empty, mixed with a label); and rename-only mode (Apply tag off).
 #
 #   usage: KUBECONFIG=<disposable kind cluster> tests/e2e-scope-kind.sh
 # Not covered here: snowplow and the portal UI (the request bodies are the form's, sent with kubectl as the person).
@@ -185,9 +187,9 @@ patchAs() { # patchAs <proxy-port> [json body] [namespace] -> HTTP status of the
 kubectl proxy --port=18081 "${bob[@]}" >/dev/null 2>&1 & BOBPROXY=$!
 kubectl proxy --port=18082 "${alice[@]}" >/dev/null 2>&1 & ALICEPROXY=$!
 # carol: outside the guard groups, holding the same remediator grant; the service account likewise. Neither may be guarded.
-kubectl create clusterrolebinding g-carol --clusterrole=tg-tag-remediator --user=carol >/dev/null
+kubectl create clusterrolebinding g-carol --clusterrole=tg-tag-namespace-patcher --user=carol >/dev/null
 kubectl -n default create serviceaccount ns-editor >/dev/null
-kubectl create clusterrolebinding g-sa --clusterrole=tg-tag-remediator --serviceaccount=default:ns-editor >/dev/null
+kubectl create clusterrolebinding g-sa --clusterrole=tg-tag-namespace-patcher --serviceaccount=default:ns-editor >/dev/null
 kubectl proxy --port=18083 --as carol >/dev/null 2>&1 & CAROLPROXY=$!
 kubectl proxy --port=18084 --as system:serviceaccount:default:ns-editor >/dev/null 2>&1 & SAPROXY=$!
 trap 'kill $BOBPROXY $ALICEPROXY $CAROLPROXY $SAPROXY 2>/dev/null; rm -rf "$S"' EXIT
@@ -228,6 +230,39 @@ expect "$(patchAs 18082 '{"metadata":{"labels":{"cost-center":null}}}' guard-t)"
 expect "$(patchAs 18084 "$PS" guard-t)" "200" "G: a service account holding the grant is not affected"
 expect "$(patchAs 18083 "$TN" guard-t)" "200" "G: a user outside the guard groups holding the grant is not affected"
 kubectl label ns guard-t pod-security.kubernetes.io/enforce- krateo.io/tenant=true --overwrite >/dev/null
+# --- a tag policy that names a forbidden key must not open it (fixed never-allowed list), with the planted control above (cost-center passes)
+gen never-allowed '{"ruleType":"required-tags","tags":["krateo.io/tenant","pod-security.kubernetes.io/enforce","kubernetes.io/metadata.name"],"matchKinds":["Namespace"]}' | kubectl apply -f - >/dev/null
+sleep 8
+expect "$(refused 18082 "$TN" guard-t)" "refused" "G: a tag policy that names krateo.io/tenant does not open it"
+expect "$(refused 18082 "$PS" guard-t)" "refused" "G: a tag policy that names pod-security.kubernetes.io/enforce does not open it"
+expect "$(refused 18082 '{"metadata":{"labels":{"kubernetes.io/metadata.name":"x"}}}' guard-t)" "refused" "G: a tag policy that names a kubernetes.io/ key does not open it"
+expect "$(patchAs 18082 '{"metadata":{"labels":{"cost-center":"cc10"}}}' guard-t)" "200" "G: control - a tag policy's ordinary key still goes through"
+kubectl delete validatingpolicy tag-policy-never-allowed >/dev/null
+
+# --- the display-name annotation: value rule, removal, empty, mixed with a label, unchanged legacy values
+DN=krateo.io/display-name
+dn() { jq -nc --arg v "$1" '{metadata:{annotations:{"krateo.io/display-name":$v}}}'; }
+kubectl annotate ns guard-t "$DN"- >/dev/null 2>&1
+for ok in "Acme S.p.A." "A" "Società Rossi S.r.l." "O'Brien & Sons (UK)" "Müller/Söhne - Verwaltung" "Café ’80" "$(printf 'A%.0s' $(seq 64))"; do
+  expect "$(patchAs 18082 "$(dn "$ok")" guard-t)" "200" "G: display name admitted: ${ok:0:30}"
+done
+for bad in "" "$(printf 'A%.0s' $(seq 65))" " Acme" "Acme " "Acme -" "-Acme" "<b>Acme</b>" $'Acme\nCorp' $'Acme\tCorp' "Acme & "; do
+  expect "$(refused 18082 "$(dn "$bad")" guard-t)" "refused" "G: display name refused: $(printf '%s' "${bad:0:30}" | tr '\n\t' '  ')"
+done
+refused 18082 "$(dn "")" guard-t >/dev/null
+grep -q "remove the annotation instead" "$S/patch.out" && pass "G: an empty display name says to remove the annotation" || fail "G: the empty-value message is wrong"
+expect "$(refused 18082 '{"metadata":{"annotations":{"example/other":"1"}}}' guard-t)" "refused" "G: any other annotation is refused"
+expect "$(refused 18082 "$(jq -nc --arg v 'Acme Two' '{metadata:{annotations:{"krateo.io/display-name":$v},labels:{"pod-security.kubernetes.io/enforce":"privileged"}}}')" guard-t)" "refused" "G: a rename together with a forbidden label is refused as a whole"
+expect "$(kubectl get ns guard-t -o json | jq -r '.metadata.annotations["krateo.io/display-name"]')" "$(printf 'A%.0s' $(seq 64))" "G: ... and nothing of it was applied"
+expect "$(patchAs 18082 "$(jq -nc --arg v 'Acme Two' '{metadata:{annotations:{"krateo.io/display-name":$v},labels:{"cost-center":"cc11"}}}')" guard-t)" "200" "G: a rename together with an allowed tag is admitted"
+expect "$(patchAs 18082 '{"metadata":{"annotations":{"krateo.io/display-name":null}}}' guard-t)" "200" "G: removing the annotation is admitted"
+# unchanged legacy value: a namespace created (as a non-guarded user) with a bad value is not locked for other updates
+jq -nc '{apiVersion:"v1",kind:"Namespace",metadata:{name:"guard-legacy",annotations:{"krateo.io/display-name":"bad name -"}}}' | kubectl create -f - >/dev/null
+expect "$(patchAs 18082 '{"metadata":{"labels":{"cost-center":"cc1"}}}' guard-legacy)" "200" "G: legacy bad value, unrelated tag change: admitted (an unchanged value is not rechecked)"
+expect "$(refused 18082 "$(dn "other bad -")" guard-legacy)" "refused" "G: legacy: changing it to another bad value is refused"
+expect "$(patchAs 18082 "$(dn "Good Name")" guard-legacy)" "200" "G: legacy: fixing it is admitted"
+kubectl delete ns guard-legacy --wait=false >/dev/null
+
 # the guard's webhook: informational (whether Kyverno copies the policy's matchConditions onto it)
 kubectl get validatingwebhookconfiguration -o json | jq -r '[.items[].webhooks[]? | select(.name | contains("namespace-tag-guard")) | .name + " failurePolicy=" + .failurePolicy + " matchConditions=" + ((.matchConditions // []) | tojson)] | join("; ")' | sed 's/^/    guard webhook: /'
 # planted: without the guard policy the same patch is accepted, so the refusal above was the guard and not the RBAC
@@ -235,6 +270,13 @@ kubectl delete validatingpolicy tg-namespace-tag-guard >/dev/null
 for _ in $(seq 1 40); do [ "$(patchAs 18082 "$PS" guard-t)" = "200" ] && break; sleep 3; done
 expect "$(patchAs 18082 "$PS" guard-t)" "200" "G: planted - with no guard policy the admin's pod-security patch is accepted (RBAC alone cannot refuse it)"
 kubectl label ns guard-t pod-security.kubernetes.io/enforce- --overwrite >/dev/null
+
+# --- rename only (Apply tag off): the guard with namespaceGuard.enabled alone; no tag policy opens a label key, the display name still passes
+helm template tg "$CHART" -n krateo-system --set governance.namespaceGuard.enabled=true --show-only templates/policy.namespace-guard.yaml | kubectl apply -f - >/dev/null
+for _ in $(seq 1 40); do [ "$(refused 18082 '{"metadata":{"labels":{"cost-center":"cc12"}}}' guard-t)" = "refused" ] && break; sleep 3; done
+expect "$(refused 18082 '{"metadata":{"labels":{"cost-center":"cc12"}}}' guard-t)" "refused" "G: rename only: even a tag policy's key is not open (Apply tag is off)"
+expect "$(patchAs 18082 "$(dn "Renamed Only")" guard-t)" "200" "G: rename only: the display name is admitted"
+expect "$(refused 18082 "$PS" guard-t)" "refused" "G: rename only: pod-security is still refused"
 
 echo
 if [ "$FAILS" = 0 ]; then echo "all scope checks passed"; else echo "$FAILS check(s) FAILED"; exit 1; fi

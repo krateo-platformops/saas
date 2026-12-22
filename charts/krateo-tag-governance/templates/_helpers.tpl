@@ -30,7 +30,7 @@ Returns a JSON list.
 {{- $t := list -}}
 {{- range .Values.governance.remediation.targets -}}
 {{- if and (eq .kind "Namespace") (eq .group "") -}}
-{{- fail "governance.remediation.targets: Namespace is not listed by hand; set governance.remediation.namespaces.enabled=true, which renders the grant together with its admission guard" -}}
+{{- fail "governance.remediation.targets: Namespace is not listed by hand; set governance.remediation.namespaces.enabled=true, which renders the grant (one ClusterRole) together with its admission guard" -}}
 {{- end -}}
 {{- $t = append $t . -}}
 {{- end -}}
@@ -38,4 +38,23 @@ Returns a JSON list.
 {{- $t = append $t (dict "group" "" "kind" "Namespace" "resource" "namespaces" "clusterScoped" true) -}}
 {{- end -}}
 {{- toJson $t -}}
+{{- end -}}
+
+{{- /* "true" when the Namespace guard (and the one patch-namespaces grant) is rendered: namespaceGuard.enabled, or Apply tag on a Namespace. */ -}}
+{{- define "krateo-tag-governance.guardOn" -}}
+{{- if or .Values.governance.namespaceGuard.enabled .Values.governance.remediation.namespaces.enabled }}true{{ end -}}
+{{- end -}}
+
+{{- /* The groups the guard applies to and the grant is bound to, as JSON: namespaceGuard.groups, else rbac.groups. Platform administrator groups only. */ -}}
+{{- define "krateo-tag-governance.guardGroups" -}}
+{{- $groups := .Values.governance.namespaceGuard.groups | default .Values.rbac.groups -}}
+{{- if not $groups -}}
+{{- fail "the namespace guard needs groups: set governance.namespaceGuard.groups or rbac.groups" -}}
+{{- end -}}
+{{- range $groups -}}
+{{- if or (hasPrefix "system:" .) (eq . "*") -}}
+{{- fail (printf "governance.namespaceGuard.groups: %q is not a platform administrator group" .) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $groups -}}
 {{- end -}}
