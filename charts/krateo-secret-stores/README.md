@@ -145,6 +145,32 @@ Ready without them), the chart does not render them, and if they were applied by
 ServiceAccount, Role and RoleBinding in it are removed. Nothing reads from it any more. Before the change, copy the Secrets to the new namespace; afterwards,
 check that nothing refers to the old one and delete it by hand.
 
+## `secretReaders`: another namespace's ServiceAccount reads a few named Secrets
+
+A `ClusterSecretStore` serves the namespaces its `conditions` name, and widening those conditions opens every entry the store can read. When a
+single other namespace needs a few named Secrets (for example the scratch namespace of a backup restore check, which needs one read-only storage
+key), grant exactly those here. Default: empty, nothing rendered. Each item:
+
+```yaml
+secretReaders:
+  - namespace: restore-check-scratch      # the namespace of the ServiceAccount that reads (it need not exist yet)
+    serviceAccount: reader-store          # that ServiceAccount's name (it need not exist yet)
+    remoteNamespace: platform-secrets     # whose Secrets are read: where the Role and RoleBinding are made
+    entries: [example-reader-key]         # exactly these Secret names, get only
+```
+
+Per item the chart renders in `remoteNamespace`, and nothing else and nothing cluster-scoped, a `Role` with `get` on exactly `entries` and a
+`RoleBinding` to that account. **No SecretStore, ServiceAccount or Namespace is made here**: the consumer makes its own (restore-check does,
+in its scratch namespace), so this chart never depends on, or fails because of, a namespace it does not own, and the platform's own store
+keeps reconciling whatever happens to the consumer. A binding to an account that does not exist yet is valid; the rights apply when it appears.
+No existing right becomes wider; a `ClusterSecretStore` and `providerAccess` are not touched. Refused at render: empty or missing `entries` (an
+empty list would grant nothing), a wildcard, a slash, a duplicate entry, a missing `namespace`, `serviceAccount` or `remoteNamespace`, an unknown
+key, the same reader twice.
+
+- External Secrets' controller must be allowed to create tokens for the account (`serviceaccounts/token`). Its default install is.
+- It applies to the `kubernetes` provider. For another secret manager (Vault, OpenBao, a cloud manager) nothing is rendered: the operator grants
+  the consumer's store exactly the entries it needs, in that manager. Consumers only take `storeRef {name, kind}`.
+
 ## Conditions are required
 
 A secret manager credential may read every secret in its domain (some providers grant per domain, not per secret),
@@ -233,6 +259,13 @@ The rendered `ClusterSecretStore` is semantically identical to the old one (only
 differ), so no store is recreated or changed on upgrade; CI compares the two.
 
 ## Tests
+
+`tests/e2e-secret-readers.sh`: `secretReaders` on a disposable kind cluster with External Secrets 2.15.0, together with the consumer's own
+SecretStore and ServiceAccount (rendered by the restore-check chart). The Role and RoleBinding are applied BEFORE the account exists; the listed
+entry then reaches an ExternalSecret in the consumer's namespace and equals the source; controls: another entry of the same remote namespace
+is refused and creates no Secret, an ExternalSecret in another namespace cannot use the store, access reviews show the account reads exactly the
+listed entry (not another, not a list, nothing in its own namespace) and a same-named account in another namespace has no right. The platform's
+ClusterSecretStore stays Ready when the consumer's objects are removed, and again when the readers are removed from the release.
 
 `tests/e2e-crd-roundtrip.sh` (CI job `chart-crd-roundtrip-secret-stores`): the chart can be installed as a Krateo
 composition, where the values travel through a CRD generated from `values.schema.json`. The job generates that CRD

@@ -340,6 +340,26 @@ jobs:
       - name: krateo-secret-stores provider block round trip through the generated CRD
         run: charts/krateo-secret-stores/tests/e2e-crd-roundtrip.sh
 
+  # `secretReaders`: a Role and RoleBinding in the remote namespace for a ServiceAccount of another namespace. External Secrets 2.15.0 on a
+  # kind cluster the script creates itself: the listed entry arrives, another entry and another namespace are refused, get only, and the
+  # platform's own ClusterSecretStore stays Ready when the consumer's objects or the readers are removed.
+  chart-e2e-secret-stores-readers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@v1
+        with:
+          install_only: true
+
+      - name: krateo-secret-stores secretReaders end to end
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash charts/krateo-secret-stores/tests/e2e-secret-readers.sh
+
   # `providerAccess` on the real path: the chart is installed as a composition under core-provider with External Secrets, and the
   # namespace, ServiceAccount, Role and RoleBinding it renders are created, adopted from hand-applied objects and changed; deleting the
   # composition or removing the option keeps the namespace and its Secret (same UIDs) and removes the access, which a reinstall restores.

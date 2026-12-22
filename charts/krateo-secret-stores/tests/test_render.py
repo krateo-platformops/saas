@@ -437,5 +437,68 @@ nsd = [d for d in docs_of(render(v)) if d["kind"] == "Namespace"][0]
 check(nsd["metadata"]["labels"]["team"] == "platform" and nsd["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "baseline",
       "namespaceLabels merge over the default and win")
 
+# ---- secretReaders: a ServiceAccount of another namespace reads exactly the named Secrets of the remote namespace ----
+def sr_values():
+    return copy.deepcopy(yaml.safe_load(open(os.path.join(GOLDEN, "secret-readers.values.yaml"))))
+
+
+r = render(path=os.path.join(GOLDEN, "secret-readers.values.yaml"))
+check(r.returncode == 0, "secretReaders golden renders on its own (no ClusterSecretStore needed)" + (f": {r.stderr}" if r.returncode else ""))
+with open(os.path.join(GOLDEN, "secret-readers.rendered.yaml")) as f:
+    check(r.stdout == f.read().replace("CHART_VERSION", ver), "secretReaders golden: output equals tests/golden/secret-readers.rendered.yaml")
+rds = docs_of(r)
+check(sorted(d["kind"] for d in rds) == ["Role", "RoleBinding"], "secretReaders: exactly a Role and a RoleBinding (no SecretStore, no ServiceAccount, no Namespace)")
+check(all(d["metadata"]["namespace"] == "platform-secrets" for d in rds), "both are in the REMOTE namespace, the one that always exists")
+role = [d for d in rds if d["kind"] == "Role"][0]
+check(role["rules"] == [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": ["example-bucket-s3"]}], "the Role is get on exactly the listed names")
+rb = [d for d in rds if d["kind"] == "RoleBinding"][0]
+check(rb["subjects"] == [{"kind": "ServiceAccount", "name": "reader-store", "namespace": "scratch-a"}], "the RoleBinding names the ServiceAccount of the other namespace")
+v = sr_values(); v["stores"] = yaml.safe_load(open(os.path.join(GOLDEN, "gcpsm.values.yaml")))["stores"]
+both = render(v)
+check(both.returncode == 0 and sorted(d["kind"] for d in docs_of(both)) == ["ClusterSecretStore", "Role", "RoleBinding"],
+      "with a ClusterSecretStore too: both render, the ClusterSecretStore unchanged")
+check("kind: ClusterSecretStore" in both.stdout and docs_of(both)[0]["kind"] in ("ClusterSecretStore", "Role"), "the ClusterSecretStore is still rendered")
+
+
+def sr_refused(label, mutate, expect):
+    v = sr_values()
+    check(render(v).returncode == 0, f"control for '{label}': the valid variant renders")
+    mutate(v)
+    r3 = render(v)
+    check(r3.returncode != 0 and expect in r3.stderr and r3.stdout.strip() == "", f"refused: secretReaders {label}" + ("" if expect in r3.stderr else f" (stderr: {r3.stderr.strip()[:200]})"))
+    check(skip_schema(v).returncode != 0, f"template refusal without the schema: secretReaders {label}")
+
+
+def srd(v): return v["secretReaders"][0]
+
+
+sr_refused("empty entries", lambda v: srd(v).update({"entries": []}), "minItems: got 0, want 1")
+sr_refused("missing entries", lambda v: srd(v).pop("entries"), "missing property 'entries'")
+sr_refused("a wildcard", lambda v: srd(v).update({"entries": ["*"]}), "does not match")
+sr_refused("a slash", lambda v: srd(v).update({"entries": ["a/b"]}), "does not match")
+sr_refused("a duplicate entry", lambda v: srd(v).update({"entries": ["a-key", "a-key"]}), "twice")
+sr_refused("no remoteNamespace", lambda v: srd(v).pop("remoteNamespace"), "missing property 'remoteNamespace'")
+sr_refused("no serviceAccount", lambda v: srd(v).pop("serviceAccount"), "missing property 'serviceAccount'")
+sr_refused("no namespace", lambda v: srd(v).pop("namespace"), "missing property 'namespace'")
+sr_refused("an unknown key", lambda v: srd(v).update({"verbs": ["list"]}), "additional properties 'verbs' not allowed")
+sr_refused("the same reader twice", lambda v: v["secretReaders"].append(copy.deepcopy(srd(v))), "twice")
+# the pair a readable join would confuse: namespace a-b + account c, and namespace a + account b-c
+v = sr_values(); v["secretReaders"] = [dict(namespace="a-b", serviceAccount="c", remoteNamespace="platform-secrets", entries=["key-one"]),
+                                       dict(namespace="a", serviceAccount="b-c", remoteNamespace="platform-secrets", entries=["key-two"])]
+rp = render(v)
+rls = [d for d in docs_of(rp) if d["kind"] == "Role"] if rp.returncode == 0 else []
+check(rp.returncode == 0 and len(rls) == 2 and rls[0]["metadata"]["name"] != rls[1]["metadata"]["name"], "a-b/c and a/b-c get DIFFERENT Role names")
+check(len(rls) == 2 and sorted(r["rules"][0]["resourceNames"][0] for r in rls) == ["key-one", "key-two"], "and each Role holds only its own entry")
+rbs = {d["metadata"]["name"]: d for d in docs_of(rp) if d["kind"] == "RoleBinding"} if rp.returncode == 0 else {}
+check(all(rbs[r["metadata"]["name"]]["subjects"][0]["namespace"] == r["metadata"]["annotations"]["krateo.io/reader"].split("/")[0] for r in rls) and len(rbs) == 2,
+      "each RoleBinding binds the account its Role was made for")
+check(all(len(r["metadata"]["name"]) <= 63 for r in rls) and all(len(r["metadata"]["name"]) <= 63 for r in docs_of(render(path=os.path.join(GOLDEN, "secret-readers.values.yaml")))), "Role names are within the 63-character limit")
+v = sr_values(); srd(v)["serviceAccount"] = "reader.store"
+rd = render(v)
+check(rd.returncode == 0 and skip_schema(v).returncode == 0, "a ServiceAccount name with a dot renders (schema and template agree)")
+v = sr_values(); v["secretReaders"].append(dict(copy.deepcopy(srd(v)), serviceAccount="second", entries=["other-key"]))
+r5 = render(v)
+check(r5.returncode == 0 and len([d for d in docs_of(r5) if d["kind"] == "Role"]) == 2, "two readers render, each with its own Role")
+
 print("FAIL" if failures else "PASS", f"({len(failures)} failures)")
 sys.exit(1 if failures else 0)

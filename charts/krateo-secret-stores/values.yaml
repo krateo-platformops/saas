@@ -3,3 +3,6 @@
 # {name, provider: {<eso-provider>: {...}}, conditions?}: `provider` holds exactly one key, the ESO provider name,
 # and its value is passed through verbatim to the store's spec.provider. No provider is assumed here.
 stores: []
+# Optional readers: [{namespace, serviceAccount, remoteNamespace, entries: [secret names]}]. In remoteNamespace, a Role with get on exactly the
+# listed Secrets and a RoleBinding to that ServiceAccount of `namespace` (it need not exist yet). Nothing else; no ClusterSecretStore is widened.
+secretReaders: []
