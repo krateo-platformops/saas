@@ -132,7 +132,7 @@ spec:
     {{- end }}
     - name: bindings
       expression: >-
-        !variables.blocked && {{ if $ta.machineIdentities.strategies }}!variables.isMachine && {{ end }}variables.role in variables.roles && variables.role != {{ $tr.roleName | toJson }}
+        {{ if $ta.machineIdentities.strategies }}!variables.isMachine && {{ end }}!variables.blocked && variables.role in variables.roles && variables.role != {{ $tr.roleName | toJson }}
         ? [
             {
               "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
