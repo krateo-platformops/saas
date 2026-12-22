@@ -114,8 +114,8 @@ The guard, for an UPDATE of a Namespace by a member of the guard groups
   not have, which is why it is a Kyverno ValidatingPolicy;
 - service accounts (group `system:serviceaccounts`) and every user outside the guard groups, controllers
   included, are not affected;
-- it is admission-only. If Kyverno's webhook is down, its failure policy decides what happens to a guarded
-  group's Namespace updates.
+- it is admission-only. Kyverno copies the policy's group condition onto its webhook (seen live), and the webhook
+  fails closed: if Kyverno is down, Namespace updates by the guard groups are refused, and nobody else is affected.
 
 It guards the group, not the grant. Where members of the guard groups already hold wider rights on namespaces
 through another binding (a cluster-admin binding, for example), the guard holds them to the same rule on UPDATE,
