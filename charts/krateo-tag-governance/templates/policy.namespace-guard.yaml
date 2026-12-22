@@ -55,7 +55,7 @@ spec:
   variables:
     - name: tagKeyLists
       expression: >-
-        resource.List('policies.kyverno.io/v1', 'validatingpolicies', '').items
+        dyn(resource.List('policies.kyverno.io/v1', 'validatingpolicies', '').items)
           .filter(p, p.metadata.?labels['krateo.io/tag-policy'].orValue('') == 'true')
           .map(p, p.metadata.?annotations['krateo.io/tag-keys'].orValue(''))
     - name: oldLabels

@@ -97,7 +97,8 @@ g3 = [d for d in render("governance.remediation.namespaces.enabled=true", "rbac.
 check('["platform-ops","sre"]' in g3["spec"]["matchConditions"][0]["expression"], "with no guardGroups the guard follows rbac.groups")
 r = render("governance.remediation.namespaces.enabled=true", "governance.remediation.namespaces.guardGroups={system:authenticated}", expect_fail=True)
 check(r.returncode != 0, "a broad guard group is refused")
-r = render("governance.remediation.targets[0].group=", "governance.remediation.targets[0].kind=Namespace", "governance.remediation.targets[0].resource=namespaces", expect_fail=True)
+r = subprocess.run(["helm", "template", "tg", CHART, "-n", "krateo-system", "--set-json",
+                    'governance.remediation.targets=[{"group":"","kind":"Namespace","resource":"namespaces"}]'], capture_output=True, text=True)
 check(r.returncode != 0 and "namespaces.enabled" in r.stderr, "a Namespace listed by hand in targets is refused (the grant never ships without the guard)")
 
 # No remediation targets: no remediator role or binding.
