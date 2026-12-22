@@ -231,11 +231,11 @@ expect "$(patchAs 18084 "$PS" guard-t)" "200" "G: a service account holding the 
 expect "$(patchAs 18083 "$TN" guard-t)" "200" "G: a user outside the guard groups holding the grant is not affected"
 kubectl label ns guard-t pod-security.kubernetes.io/enforce- krateo.io/tenant=true --overwrite >/dev/null
 # --- a tag policy that names a forbidden key must not open it (fixed never-allowed list), with the planted control above (cost-center passes)
-gen never-allowed '{"ruleType":"required-tags","tags":["krateo.io/tenant","pod-security.kubernetes.io/enforce","kubernetes.io/metadata.name"],"matchKinds":["Namespace"]}' | kubectl apply -f - >/dev/null
+gen never-allowed '{"ruleType":"required-tags","tags":["krateo.io/tenant","pod-security.kubernetes.io/enforce","node.kubernetes.io/probe"],"matchKinds":["Namespace"]}' | kubectl apply -f - >/dev/null
 sleep 8
 expect "$(refused 18082 "$TN" guard-t)" "refused" "G: a tag policy that names krateo.io/tenant does not open it"
 expect "$(refused 18082 "$PS" guard-t)" "refused" "G: a tag policy that names pod-security.kubernetes.io/enforce does not open it"
-expect "$(refused 18082 '{"metadata":{"labels":{"kubernetes.io/metadata.name":"x"}}}' guard-t)" "refused" "G: a tag policy that names a kubernetes.io/ key does not open it"
+expect "$(refused 18082 '{"metadata":{"labels":{"node.kubernetes.io/probe":"x"}}}' guard-t)" "refused" "G: a tag policy that names a kubernetes.io/ key does not open it"
 expect "$(patchAs 18082 '{"metadata":{"labels":{"cost-center":"cc10"}}}' guard-t)" "200" "G: control - a tag policy's ordinary key still goes through"
 kubectl delete validatingpolicy tag-policy-never-allowed >/dev/null
 
