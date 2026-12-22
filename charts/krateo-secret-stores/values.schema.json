@@ -70,15 +70,15 @@
         "additionalProperties": false
       }
     },
-    "namespacedStores": {
+    "secretReaders": {
       "type": "array",
       "default": [],
-      "description": "Namespaced SecretStores (external-secrets.io/v1, provider kubernetes) for a namespace that must read a few named Secrets of another namespace. Per entry: a ServiceAccount and the SecretStore in `namespace`, and in `remoteNamespace` a Role with `get` on exactly `entries` and a RoleBinding to that ServiceAccount. Nothing existing is widened. `namespace` must exist when the release is applied. An empty `entries` is refused at render; there is no wildcard.",
+      "description": "ServiceAccounts of other namespaces that may read a few named Secrets of `remoteNamespace`. Per item: in `remoteNamespace` a Role with `get` on exactly `entries` and a RoleBinding to the ServiceAccount `serviceAccount` of `namespace` (which need not exist yet). Nothing else is rendered; no ClusterSecretStore is touched or widened. An empty `entries` is refused at render; there is no wildcard.",
       "items": {
         "type": "object",
         "required": [
           "namespace",
-          "name",
+          "serviceAccount",
           "remoteNamespace",
           "entries"
         ],
@@ -86,27 +86,23 @@
         "properties": {
           "namespace": {
             "$ref": "#/$defs/dnsLabel",
-            "description": "Namespace of the SecretStore and its ServiceAccount: the only namespace that can use the store."
+            "description": "Namespace of the ServiceAccount that reads."
           },
-          "name": {
-            "$ref": "#/$defs/dnsLabel",
-            "description": "Name of the SecretStore."
+          "serviceAccount": {
+            "$ref": "#/$defs/dnsName",
+            "description": "Name of the ServiceAccount that reads."
           },
           "remoteNamespace": {
             "$ref": "#/$defs/dnsLabel",
-            "description": "Namespace whose Secrets are read."
+            "description": "Namespace whose Secrets are read; the Role and RoleBinding are made there."
           },
           "entries": {
             "type": "array",
             "minItems": 1,
-            "description": "Secret names of remoteNamespace the store may read (get, resourceNames). Unique; no wildcard; an empty list is refused.",
+            "description": "Secret names of remoteNamespace the account may read (get, resourceNames). Unique; no wildcard; an empty list is refused.",
             "items": {
               "$ref": "#/$defs/dnsName"
             }
-          },
-          "serviceAccountName": {
-            "$ref": "#/$defs/dnsName",
-            "description": "Name of the ServiceAccount (the store's name when omitted)."
           }
         }
       }

@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# End to end for `namespacedStores` on a disposable kind cluster (created and deleted by this script), with External Secrets at the version
-# the platform runs (ESO_CHART_VERSION, default 2.15.0). No Secret value is ever printed: only sha256 prefixes and conditions.
-#   1  the store is Ready and an ExternalSecret in its namespace gets the listed entry, equal to the source (hash)
+# End to end for `secretReaders` on a disposable kind cluster (created and deleted by this script), with External Secrets at the version
+# the platform runs (ESO_CHART_VERSION, default 2.15.0). The consumer's own ServiceAccount and SecretStore (the shape restore-check renders from
+# scratchStore) are applied by this script AFTER the chart. No Secret value is ever printed: only sha256 prefixes and conditions.
+#   0  the chart installs while the consumer's namespace account does not exist yet; the platform's ClusterSecretStore is Ready
+#   1  the consumer's store is Ready and an ExternalSecret in its namespace gets the listed entry, equal to the source (hash)
 #   2  CONTROL: an ExternalSecret for ANOTHER entry of the same remote namespace is refused and creates no Secret
 #   3  CONTROL: another namespace cannot use the store (an ExternalSecret there creates nothing)
-#   4  access reviews: the account reads exactly the listed entry (get), not another, not a list, nothing in its own namespace, and a ServiceAccount of
-#      the same name in ANOTHER namespace has no right at all in the remote namespace
-# usage: SCRATCH=<empty dir> bash e2e-namespaced-store.sh   (kind, helm, kubectl, jq, openssl on PATH)
+#   4  access reviews: the account reads exactly the listed entry (get), not another, not a list, nothing in its own namespace, and a ServiceAccount
+#      of the same name in ANOTHER namespace has no right at all in the remote namespace
+#   5  the consumer's objects removed: the platform's ClusterSecretStore stays Ready; the readers removed from the release: still Ready, and the
+#      account has lost the right
+# usage: SCRATCH=<empty dir> bash e2e-secret-readers.sh   (kind, helm, kubectl, jq, openssl on PATH)
 set -uo pipefail
 : "${SCRATCH:?an empty scratch directory for the kubeconfig}"
 HERE=$(cd "$(dirname "$0")/.." && pwd)
@@ -26,12 +30,45 @@ helm install eso eso/external-secrets --version "$ESO_VERSION" -n external-secre
 for n in platform-secrets scratch-a scratch-b; do kubectl create namespace "$n" >/dev/null; done
 for e in entry-a entry-b; do kubectl -n platform-secrets create secret generic "$e" --from-literal=token="$(openssl rand -hex 16)" >/dev/null; done
 src_a=$(kubectl -n platform-secrets get secret entry-a -o jsonpath='{.data.token}' | sha256sum | cut -c1-16)
-helm install ss "$HERE" -n krateo-system --create-namespace \
-  --set 'namespacedStores[0].namespace=scratch-a' --set 'namespacedStores[0].name=reader-store' \
-  --set 'namespacedStores[0].remoteNamespace=platform-secrets' --set 'namespacedStores[0].entries={entry-a}' >/dev/null 2>&1 \
-  && pass "the chart installed with one namespaced store" || { fail "install the chart"; exit 1; }
+# the platform's own store: a kubernetes-provider ClusterSecretStore with its providerAccess, as the platform has it
+kubectl create namespace krateo-system >/dev/null
+kubectl -n platform-secrets create secret generic entry-main --from-literal=token="$(openssl rand -hex 16)" >/dev/null
+cat > "$SCRATCH/values.yaml" <<YAML
+stores:
+  - name: platform-main
+    conditions: [{namespaces: [krateo-system]}]
+    provider:
+      kubernetes:
+        remoteNamespace: platform-secrets
+        server: {caProvider: {type: ConfigMap, name: kube-root-ca.crt, key: ca.crt, namespace: platform-secrets}}
+        auth: {serviceAccount: {name: eso-main, namespace: platform-secrets}}
+    providerAccess: {manageNamespace: false, secretNames: [entry-main]}
+secretReaders:
+  - {namespace: scratch-a, serviceAccount: reader-store, remoteNamespace: platform-secrets, entries: [entry-a]}
+YAML
+helm install ss "$HERE" -n krateo-system -f "$SCRATCH/values.yaml" >/dev/null 2>&1 \
+  && pass "0: the chart installed with the reader's account not existing yet" || { fail "install the chart"; exit 1; }
+main_ready() { [ "$(kubectl get clustersecretstore platform-main -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
+waitFor 120 main_ready && pass "0: the platform's ClusterSecretStore is Ready" || fail "0: the ClusterSecretStore is not Ready"
+# the consumer's own objects, in its own namespace (what restore-check renders from scratchStore)
+kubectl apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: reader-store, namespace: scratch-a}
+automountServiceAccountToken: false
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata: {name: reader-store, namespace: scratch-a}
+spec:
+  provider:
+    kubernetes:
+      remoteNamespace: platform-secrets
+      server: {caProvider: {type: ConfigMap, name: kube-root-ca.crt, key: ca.crt}}
+      auth: {serviceAccount: {name: reader-store}}
+YAML
 store_ready() { [ "$(kubectl -n scratch-a get secretstore reader-store -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; }
-waitFor 120 store_ready && pass "the SecretStore is Ready" || { fail "the SecretStore is not Ready: $(kubectl -n scratch-a get secretstore reader-store -o jsonpath='{.status.conditions[*].message}')"; }
+waitFor 120 store_ready && pass "1: the consumer's SecretStore is Ready" || { fail "1: the SecretStore is not Ready: $(kubectl -n scratch-a get secretstore reader-store -o jsonpath='{.status.conditions[*].message}')"; }
 es() { # <namespace> <name> <remote entry> <target secret>
   kubectl apply -f - >/dev/null <<YAML
 apiVersion: external-secrets.io/v1
@@ -67,3 +104,9 @@ check "4: CONTROL: not list secrets in the remote namespace" "$(can list secrets
 check "4: CONTROL: not a Secret of its own namespace" "$(can get secret/got-a -n scratch-a --as=$SA)" no
 kubectl -n scratch-b create serviceaccount reader-store >/dev/null
 check "4: CONTROL: a ServiceAccount of the same name in another namespace has no right" "$(can get secret/entry-a -n platform-secrets --as=system:serviceaccount:scratch-b:reader-store)" no
+kubectl -n scratch-a delete secretstore reader-store >/dev/null; kubectl -n scratch-a delete serviceaccount reader-store >/dev/null
+sleep 20
+main_ready && pass "5: the consumer's objects removed: the platform's ClusterSecretStore stays Ready" || fail "5: the ClusterSecretStore lost Ready"
+helm upgrade ss "$HERE" -n krateo-system -f "$SCRATCH/values.yaml" --set-json 'secretReaders=[]' >/dev/null 2>&1 && pass "5: the readers removed from the release" || fail "5: helm upgrade"
+main_ready && pass "5: and the ClusterSecretStore is still Ready" || fail "5: the ClusterSecretStore lost Ready after the upgrade"
+check "5: the account has lost the right" "$(can get secret/entry-a -n platform-secrets --as=$SA)" no

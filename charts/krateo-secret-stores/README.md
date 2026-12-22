@@ -145,31 +145,31 @@ Ready without them), the chart does not render them, and if they were applied by
 ServiceAccount, Role and RoleBinding in it are removed. Nothing reads from it any more. Before the change, copy the Secrets to the new namespace; afterwards,
 check that nothing refers to the old one and delete it by hand.
 
-## `namespacedStores`: one namespace reads a few named Secrets of another
+## `secretReaders`: another namespace's ServiceAccount reads a few named Secrets
 
 A `ClusterSecretStore` serves the namespaces its `conditions` name, and widening those conditions opens every entry the store can read. When a
-single other namespace needs a few named Secrets (for example a scratch namespace of a backup restore check that needs one read-only storage key),
-declare it here instead. Default: empty, nothing rendered. Each item:
+single other namespace needs a few named Secrets (for example the scratch namespace of a backup restore check, which needs one read-only storage
+key), grant exactly those here. Default: empty, nothing rendered. Each item:
 
 ```yaml
-namespacedStores:
-  - namespace: restore-check-scratch      # where the SecretStore and its ServiceAccount live: the ONLY namespace that can use the store
-    name: reader-store                    # SecretStore name
-    remoteNamespace: platform-secrets     # whose Secrets are read
+secretReaders:
+  - namespace: restore-check-scratch      # the namespace of the ServiceAccount that reads (it need not exist yet)
+    serviceAccount: reader-store          # that ServiceAccount's name (it need not exist yet)
+    remoteNamespace: platform-secrets     # whose Secrets are read: where the Role and RoleBinding are made
     entries: [example-reader-key]         # exactly these Secret names, get only
-    # serviceAccountName: reader-store    # optional, the store's name when omitted
 ```
 
-Per item the chart renders, and nothing cluster-scoped: a `ServiceAccount` in `namespace` (no token mounted; External Secrets asks for one), the
-`SecretStore` (`external-secrets.io/v1`, provider `kubernetes`, signing in as that account) in `namespace`, and in `remoteNamespace` a `Role` with
-`get` on exactly `entries` plus a `RoleBinding` to that account. No existing right becomes wider; a `ClusterSecretStore` and `providerAccess` are
-not touched. Refused at render: empty or missing `entries` (an empty list would grant nothing), a wildcard, a slash, a duplicate entry, a missing
-`namespace`, `name` or `remoteNamespace`, an unknown key, the same store twice.
+Per item the chart renders in `remoteNamespace`, and nothing else and nothing cluster-scoped, a `Role` with `get` on exactly `entries` and a
+`RoleBinding` to that account. **No SecretStore, ServiceAccount or Namespace is made here**: the consumer makes its own (restore-check does,
+in its scratch namespace), so this chart never depends on, or fails because of, a namespace it does not own, and the platform's own store
+keeps reconciling whatever happens to the consumer. A binding to an account that does not exist yet is valid; the rights apply when it appears.
+No existing right becomes wider; a `ClusterSecretStore` and `providerAccess` are not touched. Refused at render: empty or missing `entries` (an
+empty list would grant nothing), a wildcard, a slash, a duplicate entry, a missing `namespace`, `serviceAccount` or `remoteNamespace`, an unknown
+key, the same reader twice.
 
-- `namespace` must exist when the release is applied; the chart does not create it (so it cannot clash with whatever owns it).
 - External Secrets' controller must be allowed to create tokens for the account (`serviceaccounts/token`). Its default install is.
-- It is provider-neutral on the consumer side: whoever uses another secret manager declares their own `SecretStore`; consumers only take
-  `storeRef {name, kind}`. This chart does not create Vault or OpenBao roles or policies: for those, grant the store exactly the entries it needs.
+- It applies to the `kubernetes` provider. For another secret manager (Vault, OpenBao, a cloud manager) nothing is rendered: the operator grants
+  the consumer's store exactly the entries it needs, in that manager. Consumers only take `storeRef {name, kind}`.
 
 ## Conditions are required
 
@@ -260,10 +260,12 @@ differ), so no store is recreated or changed on upgrade; CI compares the two.
 
 ## Tests
 
-`tests/e2e-namespaced-store.sh`: `namespacedStores` on a disposable kind cluster with External Secrets 2.15.0. The listed entry reaches an
-ExternalSecret in the store's namespace and equals the source; controls: another entry of the same remote namespace is refused and creates
-no Secret, an ExternalSecret in another namespace cannot use the store, and access reviews show the account reads exactly the listed entry
-(not another, not a list, nothing in its own namespace) and a same-named account in another namespace has no right.
+`tests/e2e-secret-readers.sh`: `secretReaders` on a disposable kind cluster with External Secrets 2.15.0, together with the consumer's own
+SecretStore and ServiceAccount (rendered by the restore-check chart). The Role and RoleBinding are applied BEFORE the account exists; the listed
+entry then reaches an ExternalSecret in the consumer's namespace and equals the source; controls: another entry of the same remote namespace
+is refused and creates no Secret, an ExternalSecret in another namespace cannot use the store, access reviews show the account reads exactly the
+listed entry (not another, not a list, nothing in its own namespace) and a same-named account in another namespace has no right. The platform's
+ClusterSecretStore stays Ready when the consumer's objects are removed, and again when the readers are removed from the release.
 
 `tests/e2e-crd-roundtrip.sh` (CI job `chart-crd-roundtrip-secret-stores`): the chart can be installed as a Krateo
 composition, where the values travel through a CRD generated from `values.schema.json`. The job generates that CRD
