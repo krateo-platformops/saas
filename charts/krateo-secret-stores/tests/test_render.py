@@ -482,6 +482,20 @@ sr_refused("no serviceAccount", lambda v: srd(v).pop("serviceAccount"), "missing
 sr_refused("no namespace", lambda v: srd(v).pop("namespace"), "missing property 'namespace'")
 sr_refused("an unknown key", lambda v: srd(v).update({"verbs": ["list"]}), "additional properties 'verbs' not allowed")
 sr_refused("the same reader twice", lambda v: v["secretReaders"].append(copy.deepcopy(srd(v))), "twice")
+# the pair a readable join would confuse: namespace a-b + account c, and namespace a + account b-c
+v = sr_values(); v["secretReaders"] = [dict(namespace="a-b", serviceAccount="c", remoteNamespace="platform-secrets", entries=["key-one"]),
+                                       dict(namespace="a", serviceAccount="b-c", remoteNamespace="platform-secrets", entries=["key-two"])]
+rp = render(v)
+rls = [d for d in docs_of(rp) if d["kind"] == "Role"] if rp.returncode == 0 else []
+check(rp.returncode == 0 and len(rls) == 2 and rls[0]["metadata"]["name"] != rls[1]["metadata"]["name"], "a-b/c and a/b-c get DIFFERENT Role names")
+check(len(rls) == 2 and sorted(r["rules"][0]["resourceNames"][0] for r in rls) == ["key-one", "key-two"], "and each Role holds only its own entry")
+rbs = {d["metadata"]["name"]: d for d in docs_of(rp) if d["kind"] == "RoleBinding"} if rp.returncode == 0 else {}
+check(all(rbs[r["metadata"]["name"]]["subjects"][0]["namespace"] == r["metadata"]["annotations"]["krateo.io/reader"].split("/")[0] for r in rls) and len(rbs) == 2,
+      "each RoleBinding binds the account its Role was made for")
+check(all(len(r["metadata"]["name"]) <= 63 for r in rls) and all(len(r["metadata"]["name"]) <= 63 for r in docs_of(render(path=os.path.join(GOLDEN, "secret-readers.values.yaml")))), "Role names are within the 63-character limit")
+v = sr_values(); srd(v)["serviceAccount"] = "reader.store"
+rd = render(v)
+check(rd.returncode == 0 and skip_schema(v).returncode == 0, "a ServiceAccount name with a dot renders (schema and template agree)")
 v = sr_values(); v["secretReaders"].append(dict(copy.deepcopy(srd(v)), serviceAccount="second", entries=["other-key"]))
 r5 = render(v)
 check(r5.returncode == 0 and len([d for d in docs_of(r5) if d["kind"] == "Role"]) == 2, "two readers render, each with its own Role")
