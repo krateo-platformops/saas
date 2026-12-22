@@ -16,7 +16,7 @@
 #      is created in `default`; a user outside admins is refused both. The Namespace grant is the opt-in one
 #      (governance.remediation.namespaces.enabled=true), rendered with its admission guard.
 #   G  the guard, with controls: the tag goes through; pod-security.kubernetes.io/enforce, the tenant label, an annotation
-#      and a spec change are refused for a member of admins; planted: without the guard policy the same pod-security
+#      are refused for a member of admins (the API ignores spec changes on the namespaces resource itself, so none is tested); planted: without the guard policy the same pod-security
 #      patch is accepted (so the refusal is the guard, not RBAC); a service account and a user outside the guard groups
 #      holding the same grant are not affected.
 #
@@ -211,30 +211,30 @@ kubectl create ns guard-t >/dev/null; kubectl label ns guard-t krateo.io/tenant=
 PS='{"metadata":{"labels":{"pod-security.kubernetes.io/enforce":"privileged"}}}'
 TN='{"metadata":{"labels":{"krateo.io/tenant":"false"}}}'
 AN='{"metadata":{"annotations":{"example/x":"1"}}}'
-SP='{"spec":{"finalizers":["kubernetes"]}}'
+# a refusal by the guard is an admission denial (400, "denied the request"), not an RBAC 403
+refused() { local c; c=$(patchAs "$@"); if [ "$c" = "400" ] && grep -q "denied the request" "$S/patch.out"; then echo refused; else echo "code $c"; fi; }
 # the guard policy must be live (webhook installed) before the controls mean anything: wait for the first refusal
-for _ in $(seq 1 40); do [ "$(patchAs 18082 "$PS" guard-t)" = "403" ] && break; sleep 3; done
-expect "$(patchAs 18082 "$PS" guard-t)" "403" "G: pod-security.kubernetes.io/enforce is refused for a member of admins"
+for _ in $(seq 1 40); do [ "$(refused 18082 "$PS" guard-t)" = "refused" ] && break; sleep 3; done
+expect "$(refused 18082 "$PS" guard-t)" "refused" "G: pod-security.kubernetes.io/enforce is refused for a member of admins"
 echo "    message: $(head -c 300 "$S/patch.out" | tr -d '\n')"
 grep -q "refused label keys: pod-security.kubernetes.io/enforce" "$S/patch.out" && pass "G: the refusal names the key" || fail "G: the refusal does not name the key"
-expect "$(patchAs 18082 "$TN" guard-t)" "403" "G: the tenant label is refused"
-expect "$(patchAs 18082 "$AN" guard-t)" "403" "G: an annotation is refused"
-expect "$(patchAs 18082 "$SP" guard-t)" "403" "G: a spec change is refused"
+expect "$(refused 18082 "$TN" guard-t)" "refused" "G: the tenant label is refused"
+expect "$(refused 18082 "$AN" guard-t)" "refused" "G: an annotation is refused"
 expect "$(patchAs 18082 '{"metadata":{"labels":{"cost-center":"cc9"}}}' guard-t)" "200" "G: the tag (a key a tag policy names) goes through"
 expect "$(kubectl get ns guard-t -o jsonpath='{.metadata.labels.cost-center}')" "cc9" "G: the tag is on the Namespace"
 expect "$(kubectl get ns guard-t -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')" "" "G: no pod-security label was set"
-expect "$(patchAs 18082 '{"metadata":{"labels":{"cost-center":"cc9","pod-security.kubernetes.io/enforce":"privileged"}}}' guard-t)" "403" "G: the tag together with a forbidden key is refused as a whole"
+expect "$(refused 18082 '{"metadata":{"labels":{"cost-center":"cc9","pod-security.kubernetes.io/enforce":"privileged"}}}' guard-t)" "refused" "G: the tag together with a forbidden key is refused as a whole"
 expect "$(patchAs 18082 '{"metadata":{"labels":{"cost-center":null}}}' guard-t)" "200" "G: removing the tag key is also a tag change"
 expect "$(patchAs 18084 "$PS" guard-t)" "200" "G: a service account holding the grant is not affected"
 expect "$(patchAs 18083 "$TN" guard-t)" "200" "G: a user outside the guard groups holding the grant is not affected"
 kubectl label ns guard-t pod-security.kubernetes.io/enforce- krateo.io/tenant=true --overwrite >/dev/null
+# the guard's webhook: informational (whether Kyverno copies the policy's matchConditions onto it)
+kubectl get validatingwebhookconfiguration -o json | jq -r '[.items[].webhooks[]? | select(.name | contains("namespace-tag-guard")) | .name + " failurePolicy=" + .failurePolicy + " matchConditions=" + ((.matchConditions // []) | tojson)] | join("; ")' | sed 's/^/    guard webhook: /'
 # planted: without the guard policy the same patch is accepted, so the refusal above was the guard and not the RBAC
 kubectl delete validatingpolicy tg-namespace-tag-guard >/dev/null
 for _ in $(seq 1 40); do [ "$(patchAs 18082 "$PS" guard-t)" = "200" ] && break; sleep 3; done
 expect "$(patchAs 18082 "$PS" guard-t)" "200" "G: planted - with no guard policy the admin's pod-security patch is accepted (RBAC alone cannot refuse it)"
 kubectl label ns guard-t pod-security.kubernetes.io/enforce- --overwrite >/dev/null
-# the webhook: informational, Kyverno copies the policy's matchConditions so it is not called for anyone else
-kubectl get validatingwebhookconfiguration -o json | jq -r '[.items[].webhooks[]? | select(.rules[]?.resources[]? == "namespaces") | .failurePolicy + " " + ((.matchConditions // []) | length | tostring) + " conditions"] | unique | join("; ")' | sed 's/^/    webhook for namespaces: /'
 
 echo
 if [ "$FAILS" = 0 ]; then echo "all scope checks passed"; else echo "$FAILS check(s) FAILED"; exit 1; fi

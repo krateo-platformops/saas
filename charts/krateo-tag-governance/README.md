@@ -106,8 +106,7 @@ it is rendered together with an admission guard (`templates/policy.namespace-gua
 The guard, for an UPDATE of a Namespace by a member of the guard groups
 (`governance.remediation.namespaces.guardGroups`, default `rbac.groups`):
 
-- the only change allowed is to label keys that a tag policy names; any other label, any annotation and the
-  spec are refused, and the message lists the refused label keys;
+- the only change allowed is to label keys that a tag policy names; any other label and any annotation are refused (the API itself ignores spec changes on the namespaces resource; the guard checks them too), and the message lists the refused label keys;
 - the allowed keys are read live from the tag policies. The policy form records them in the annotation
   `krateo.io/tag-keys` (required-tags: the listed tags; allowed-values and value-pattern: the tag key;
   naming-pattern: none). A tag policy created before this annotation existed names no key to the guard until it is
@@ -122,7 +121,7 @@ It guards the group, not the grant. Where members of the guard groups already ho
 through another binding (a cluster-admin binding, for example), the guard holds them to the same rule on UPDATE,
 and the chart takes no existing right away from anyone: check the platform's own bindings for that group before
 switching it on. `tests/e2e-scope-kind.sh` step G proves it on Kyverno 3.9.2 with controls: the tag passes,
-`pod-security.kubernetes.io/enforce`, the tenant label, an annotation and a spec change are refused, a service
+`pod-security.kubernetes.io/enforce`, the tenant label and an annotation are refused, a service
 account and a user outside the guard groups holding the same grant pass, and with the guard policy removed the same
 pod-security patch is accepted.
 
