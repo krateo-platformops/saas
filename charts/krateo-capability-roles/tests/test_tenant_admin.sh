@@ -100,7 +100,7 @@ s = s.replace(new1[0], ind(new1[0]) + 'variables.badRoles.map(u, u + "=" + varia
 s = s.replace(new2[0], ind(new2[0]) + 'variables.badUsers.join(", ")')
 open(sys.argv[2], "w").write(s)
 PY
-refusal() { kyverno apply "$1" --resource "$WORK/planted.yaml" --detailed-results 2>&1 || true; }
+refusal() { kyverno apply "$1" --resource "$WORK/planted.yaml" --detailed-results 2>&1 | grep -E '^[0-9]+ - ' || true; }
 refusal "$WORK/policies.yaml" > "$WORK/said-new.txt"
 refusal "$WORK/policies-old.yaml" > "$WORK/said-old.txt"
 if grep -qiE 'planted_user_4711|planted-role-4712' "$WORK/said-new.txt"; then
