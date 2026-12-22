@@ -42,6 +42,7 @@
   },
   "Form/tg-tag-policy-form": {
     "schema.properties.action.descriptionKey": "app.tag-governance.policy-form.action-description",
+    "schema.properties.actionRecommended.descriptionKey": "app.tag-governance.policy-form.action-recommended-description",
     "schema.properties.allowedValues.descriptionKey": "app.tag-governance.policy-form.allowed-values-description",
     "schema.properties.matchKinds.descriptionKey": "app.tag-governance.policy-form.match-kinds-description",
     "schema.properties.message.descriptionKey": "app.tag-governance.policy-form.message-description",
@@ -88,7 +89,10 @@
     "options[2].labelKey": "app.tag-governance.filters.scope-chosen"
   },
   "Statistic/tg-tag-governance-violations": {
-    "titleKey": "app.tag-governance.violations-stat.title"
+    "titleKey": "app.tag-governance.required-violations-stat.title"
+  },
+  "Statistic/tg-tag-governance-violations-recommended": {
+    "titleKey": "app.tag-governance.recommended-violations-stat.title"
   },
   "Table/tg-tag-compliance-table": {
     "columns[0].titleKey": "app.tag-governance.compliance-table.column-policy",

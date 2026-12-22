@@ -206,7 +206,7 @@ check(sizes == {"policies-table": 14, "new-policy": 10}, "policies table 14 of 2
 heads = sorted(d["spec"]["widgetData"]["text"] for d in on if d["kind"] == "Paragraph" and d["spec"]["widgetData"].get("level"))
 check(heads == ["Compliance summary", "Policies", "Violations"], "section headings: Compliance summary, Policies, Violations")
 tiles = [d for d in on if d["kind"] == "Card" and d["metadata"]["name"].endswith("-tile")]
-check(len(tiles) == 2 and all(t["spec"]["widgetData"]["items"] for t in tiles), "each summary Statistic sits in a Card tile")
+check(len(tiles) == 3 and all(t["spec"]["widgetData"]["items"] for t in tiles), "each summary Statistic sits in a Card tile (required violations, recommended violations, policies)")
 pol_stat = next(d for d in on if d["kind"] == "Statistic" and d["metadata"]["name"].endswith("policies"))
 check(pol_stat["spec"]["widgetData"]["title"] == "Policies (tag-policy-*)" and "suffix" not in pol_stat["spec"]["widgetData"], "Policies tile: the prefix is in the title, no suffix")
 for d in on:
