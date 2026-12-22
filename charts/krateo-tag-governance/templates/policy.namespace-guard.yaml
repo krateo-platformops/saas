@@ -1,0 +1,81 @@
+{{- /*
+Admission guard for the opt-in Namespace remediation (governance.remediation.namespaces.enabled).
+
+Why it exists: the grant is `patch` on namespaces, and RBAC cannot limit a patch to one label. The same verb
+changes pod-security.kubernetes.io/* labels, the tenant label (governance.scope.tenantLabel) and the isolation
+labels. So the grant never ships without this policy.
+
+What it does: for an UPDATE of a Namespace by a member of the guard groups (governance.remediation.namespaces.guardGroups,
+default rbac.groups), the only change allowed is to label keys that a tag policy names. Any other change in labels,
+annotations or spec is refused with a message that says which keys. The keys come from the tag policies themselves: the
+policy form records them in the annotation krateo.io/tag-keys (required-tags: the listed tags; allowed-values and
+value-pattern: the tag key; naming-pattern: none), and this policy reads them live, so a new tag policy needs no change here.
+Tag policies created before that annotation existed name no key to this guard until they are saved again.
+
+Who is not affected: service accounts (group system:serviceaccounts) and every user outside the guard groups, which
+includes the controllers. The policy is admission-only (no background scan).
+
+It guards the group, not the grant: a member of the guard groups who also holds wider rights on namespaces through another
+binding (a cluster-admin binding, for example) is held to the same rule on UPDATE. Nothing is taken away from those bindings;
+they are listed in the README so a platform knows its own.
+*/}}
+{{- if .Values.governance.remediation.namespaces.enabled }}
+{{- $groups := .Values.governance.remediation.namespaces.guardGroups | default .Values.rbac.groups }}
+{{- if not $groups }}
+{{- fail "governance.remediation.namespaces.enabled needs guard groups: set governance.remediation.namespaces.guardGroups or rbac.groups" }}
+{{- end }}
+{{- range $groups }}
+{{- if or (hasPrefix "system:" .) (eq . "*") }}
+{{- fail (printf "governance.remediation.namespaces.guardGroups: %q is not a platform administrator group" .) }}
+{{- end }}
+{{- end }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: {{ .Release.Name }}-namespace-tag-guard
+  annotations:
+    krateo.io/title: Namespace tag remediation guard
+spec:
+  validationActions: ["Deny"]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: guarded-group-and-not-a-service-account
+      expression: >-
+        has(request.userInfo.groups)
+        && request.userInfo.groups.exists(g, g in {{ $groups | toJson }})
+        && !request.userInfo.groups.exists(g, g == 'system:serviceaccounts')
+  variables:
+    - name: tagKeyLists
+      expression: >-
+        resource.List('policies.kyverno.io/v1', 'validatingpolicies', '').items
+          .filter(p, p.metadata.?labels['krateo.io/tag-policy'].orValue('') == 'true')
+          .map(p, p.metadata.?annotations['krateo.io/tag-keys'].orValue(''))
+    - name: oldLabels
+      expression: oldObject.metadata.?labels.orValue({})
+    - name: newLabels
+      expression: object.metadata.?labels.orValue({})
+    - name: changedKeys
+      expression: >-
+        variables.newLabels.filter(k, !(k in variables.oldLabels) || variables.oldLabels[k] != variables.newLabels[k])
+        + variables.oldLabels.filter(k, !(k in variables.newLabels))
+    - name: refusedKeys
+      expression: >-
+        variables.changedKeys.filter(k, !variables.tagKeyLists.exists(s, k in s.split(',')))
+  validations:
+    - expression: size(variables.refusedKeys) == 0
+      messageExpression: >-
+        'Namespace ' + object.metadata.name + ': this grant changes only label keys that a tag policy names; refused label keys: '
+        + variables.refusedKeys.join(', ')
+    - expression: object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({})
+      message: "This grant changes only label keys that a tag policy names; annotations cannot be changed through it."
+    - expression: object.?spec.orValue({}) == oldObject.?spec.orValue({})
+      message: "This grant changes only label keys that a tag policy names; the spec cannot be changed through it."
+{{- end }}

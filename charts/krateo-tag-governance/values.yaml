@@ -62,18 +62,28 @@ governance:
   # @schema
   remediation:
     # @schema
-    # description: Resource types remediable from the portal (namespaced, or cluster-scoped with clusterScoped: true), by group, kind and plural resource (never a version: the version is read from the violation's own resource at request time, so a blueprint version bump needs no change here). One remediation Form is rendered per entry. The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. Cluster-scoped kinds cannot be listed here because snowplow's /call only routes namespaced writes - delegate those violations instead.
+    # description: Resource types remediable from the portal by group, kind and plural resource (never a version: the version is read from the violation's own resource at request time, so a blueprint version bump needs no change here). One remediation Form is rendered per entry. The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. Namespace is not listed here: set namespaces.enabled below, which renders the grant together with its admission guard.
     # type: array
     # @schema
     targets:
       - group: apps
         kind: Deployment
         resource: deployments
-      # A cluster-scoped target (clusterScoped: true): the patch is sent with no namespace.
-      - group: ""
-        kind: Namespace
-        resource: namespaces
-        clusterScoped: true
+    # @schema
+    # description: Patching Namespaces from the portal (Apply tag on a Namespace violation). Off by default. The patch verb on namespaces also allows changing pod-security labels, the tenant label and the isolation labels, and RBAC cannot limit it to one label; so when this is on, the grant is rendered together with an admission policy (policy.namespace-guard.yaml) that lets members of the guard groups change only label keys that a tag policy names.
+    # type: object
+    # @schema
+    namespaces:
+      # @schema
+      # description: Render the patch grant on namespaces and its admission guard
+      # type: boolean
+      # @schema
+      enabled: false
+      # @schema
+      # description: Groups the guard applies to. Empty means rbac.groups. Service accounts are never guarded.
+      # type: array
+      # @schema
+      guardGroups: []
     # Additional examples (note the irregular plurals - always set `resource` explicitly; the core
     # group is the empty string). A target never names a version: the form patches the exact
     # apiVersion the failing PolicyReport result carries for the offending object.

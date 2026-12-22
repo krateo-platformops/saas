@@ -27,7 +27,7 @@ does (`message`, which names the assignee and the note) with the target already 
 */}}
 {{- $ns := .Values.portal.namespace }}
 {{- $rel := .Release.Name }}
-{{- $targets := .Values.governance.remediation.targets | toJson }}
+{{- $targets := include "krateo-tag-governance.targets" . }}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Flex
 metadata:

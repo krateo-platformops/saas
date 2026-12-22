@@ -6,7 +6,9 @@ resource the form writes. Nothing here is broader than one form's write:
 
   - tag-policy form:    create validatingpolicies.policies.kyverno.io (cluster-scoped)
   - delegation form:    create events, in the target's namespace
-  - remediation forms:  patch, on exactly the resources in governance.remediation.targets
+  - remediation forms:  patch, on exactly the resources in governance.remediation.targets, plus
+                        namespaces when governance.remediation.namespaces.enabled (opt-in; see
+                        templates/policy.namespace-guard.yaml, which comes with it)
 
 The ClusterRoles are cluster-scoped grants, so they are bound to platform
 administrators only (rbac.groups, default admins). Tenants are never bound. Delete,
@@ -19,7 +21,8 @@ update and read are not granted: no form here needs them.
 {{- end }}
 {{- end }}
 {{- $roles := list "tag-policy-author" "tag-delegator" }}
-{{- if .Values.governance.remediation.targets }}{{ $roles = append $roles "tag-remediator" }}{{ end }}
+{{- $targets := include "krateo-tag-governance.targets" . | fromJsonArray }}
+{{- if $targets }}{{ $roles = append $roles "tag-remediator" }}{{ end }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -37,14 +40,14 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["create"]
-{{- if .Values.governance.remediation.targets }}
+{{- if $targets }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: {{ .Release.Name }}-tag-remediator
 rules:
-{{- range .Values.governance.remediation.targets }}
+{{- range $targets }}
   - apiGroups: [{{ .group | quote }}]
     resources: [{{ .resource | quote }}]
     verbs: ["patch"]

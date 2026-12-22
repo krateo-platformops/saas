@@ -5,7 +5,7 @@ frontend widget CRDs declare (tests/test_portal.py validates them against the pi
 {{- $rel := .Release.Name }}
 {{- $fixKinds := list }}
 {{- $clusterFixKinds := list }}
-{{- range .Values.governance.remediation.targets }}{{ $fixKinds = append $fixKinds .kind }}{{ if .clusterScoped }}{{ $clusterFixKinds = append $clusterFixKinds .kind }}{{ end }}{{ end }}
+{{- range (include "krateo-tag-governance.targets" . | fromJsonArray) }}{{ $fixKinds = append $fixKinds .kind }}{{ if .clusterScoped }}{{ $clusterFixKinds = append $clusterFixKinds .kind }}{{ end }}{{ end }}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: PageHeader
 metadata:

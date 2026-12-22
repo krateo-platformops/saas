@@ -36,9 +36,6 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["patch"]
-  - apiGroups: [""]
-    resources: ["namespaces"]
-    verbs: ["patch"]
 ---
 # Source: krateo-tag-governance/templates/rbac.admin.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -360,6 +357,7 @@ spec:
                     "krateo.io/rule-type": .json.ruleType,
                     "krateo.io/tag-scope": (.json.scope // "all"),
                     "krateo.io/tag-severity": (.json.severity // "required"),
+                    "krateo.io/tag-keys": ((if .json.ruleType == "required-tags" then (.json.tags // []) elif (.json.ruleType == "allowed-values" or .json.ruleType == "value-pattern") then [.json.tagKey] else [] end) | map(select(. != null)) | join(",")),
                     "policies.kyverno.io/severity": (if (.json.severity // "required") == "recommended" then "low" else "high" end)
                   }
                 }

@@ -35,7 +35,7 @@ version bump (the composition CRD's version follows the chart version) therefore
 {{- /* A remediation target must be a governed kind: only governed kinds can have
 violations, so a target outside governance.kinds yields a form that can never offer
 anything. Fail the render instead of shipping it. */}}
-{{- range $t := .Values.governance.remediation.targets }}
+{{- range $t := (include "krateo-tag-governance.targets" . | fromJsonArray) }}
 {{- $governed := false }}
 {{- range $.Values.governance.kinds }}
 {{- $kindGroup := "" }}{{ if contains "/" .apiVersion }}{{ $kindGroup = index (splitList "/" .apiVersion) 0 }}{{ end }}
@@ -46,7 +46,7 @@ anything. Fail the render instead of shipping it. */}}
 {{- end }}
 {{- end }}
 {{- /* A cluster-scoped target (Namespace) has no namespaced form: the portal's Fix tag drawer patches it with no namespace. */}}
-{{- range .Values.governance.remediation.targets }}
+{{- range (include "krateo-tag-governance.targets" . | fromJsonArray) }}
 {{- if not .clusterScoped }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1

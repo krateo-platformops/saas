@@ -63,7 +63,9 @@ remediate or delegate. Kyverno only (never OPA).
    non-compliance list.
    The violation table carries the policy's Scope and Requirement, shows a Namespace under its own name, and has
    two filters above it (scope and namespace, a Filters widget sharing the table's prefix; the filter options for
-   scope are the English words the cells carry).
+   scope are the English words the cells carry). Known limit: the cell words (All namespaces, Tenants only,
+   Chosen tenants, Required, Recommended) are English in every language, because the filter matches the cell's
+   text; only the filter option labels are translated.
 3. **Remediation Forms (act)** — merge-patch the tags (labels) of a non-compliant
    resource picked from the compliance list. One Form is rendered per entry of
    `governance.remediation.targets` (named
@@ -86,11 +88,43 @@ form writes. The chart ships exactly those verbs, as ClusterRoles bound to
 |---|---|
 | Tag policy | `create` `validatingpolicies.policies.kyverno.io` |
 | Delegation | `create` `events` |
-| Remediation | `patch` on each resource in `governance.remediation.targets` (by default Deployments and Namespaces; a Namespace patch sends no namespace, `clusterScoped: true`) |
+| Remediation | `patch` on each resource in `governance.remediation.targets` (by default Deployments; Namespaces only with `governance.remediation.namespaces.enabled`, see below) |
 
 No wildcards, no read/update/delete. The grants are cluster-scoped, so list platform
 administrator groups only: `system:*` groups and `*` are refused at render time, and
 tenants are never bound. `rbac.enabled=false` renders none of it.
+
+### Namespace remediation is opt-in (`governance.remediation.namespaces.enabled`, default `false`)
+
+"Apply tag" on a Namespace violation needs `patch` on `namespaces`. That verb also lets the holder change
+`pod-security.kubernetes.io/*` labels, the tenant label (`governance.scope.tenantLabel`) and the isolation
+labels, and RBAC cannot limit a patch to one label. So the grant is off by default, and when it is switched on
+it is rendered together with an admission guard (`templates/policy.namespace-guard.yaml`, a Kyverno
+`ValidatingPolicy` named `<release>-namespace-tag-guard`). Listing a Namespace by hand in
+`governance.remediation.targets` is refused for the same reason: the grant never ships without the guard.
+
+The guard, for an UPDATE of a Namespace by a member of the guard groups
+(`governance.remediation.namespaces.guardGroups`, default `rbac.groups`):
+
+- the only change allowed is to label keys that a tag policy names; any other label, any annotation and the
+  spec are refused, and the message lists the refused label keys;
+- the allowed keys are read live from the tag policies. The policy form records them in the annotation
+  `krateo.io/tag-keys` (required-tags: the listed tags; allowed-values and value-pattern: the tag key;
+  naming-pattern: none). A tag policy created before this annotation existed names no key to the guard until it is
+  saved again. The guard needs the Kyverno `resource.List` function, which a native ValidatingAdmissionPolicy does
+  not have, which is why it is a Kyverno ValidatingPolicy;
+- service accounts (group `system:serviceaccounts`) and every user outside the guard groups, controllers
+  included, are not affected;
+- it is admission-only. If Kyverno's webhook is down, its failure policy decides what happens to a guarded
+  group's Namespace updates.
+
+It guards the group, not the grant. Where members of the guard groups already hold wider rights on namespaces
+through another binding (a cluster-admin binding, for example), the guard holds them to the same rule on UPDATE,
+and the chart takes no existing right away from anyone: check the platform's own bindings for that group before
+switching it on. `tests/e2e-scope-kind.sh` step G proves it on Kyverno 3.9.2 with controls: the tag passes,
+`pod-security.kubernetes.io/enforce`, the tenant label, an annotation and a spec change are refused, a service
+account and a user outside the guard groups holding the same grant pass, and with the guard policy removed the same
+pod-security patch is accepted.
 
 ## Where the page lives
 

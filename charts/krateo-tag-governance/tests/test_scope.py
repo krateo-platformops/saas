@@ -147,7 +147,7 @@ data2 = copy.deepcopy(data); del data2["validatingPolicies"]
 check(all(x["scope"] == "all" and x["requirement"] == "required" for x in jq(filt, data2)["violations"]), "when policies cannot be read every violation reads as all and required (nothing is hidden)")
 
 # 8. page (portal on)
-pdocs = render("portal.enabled=true")
+pdocs = render("portal.enabled=true", "governance.remediation.namespaces.enabled=true")  # Fix tag on a Namespace is the opt-in
 byname = {(d["kind"], d["metadata"]["name"]): d for d in pdocs}
 vt = byname[("Table", "tg-tag-governance-violations-table")]
 cols = [c["valueKey"] for c in vt["spec"]["widgetData"]["columns"]]

@@ -63,7 +63,7 @@
           "description": "Remediation form settings",
           "properties": {
             "targets": {
-              "description": "Resource types remediable from the portal, by group, kind and plural resource (never a version: the version is read from the violation's own resource at request time, so a blueprint version bump needs no change here). One remediation Form is rendered per entry. The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. A cluster-scoped kind (Namespace) is listed with clusterScoped: true; snowplow's /call routes it when the request carries no namespace.",
+              "description": "Resource types remediable from the portal, by group, kind and plural resource (never a version: the version is read from the violation's own resource at request time, so a blueprint version bump needs no change here). One remediation Form is rendered per entry. The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. Namespace is not listed here: set namespaces.enabled, which renders the grant together with its admission guard.",
               "items": {
                 "additionalProperties": false,
                 "type": "object",
@@ -99,6 +99,30 @@
               },
               "title": "targets",
               "type": "array"
+            },
+            "namespaces": {
+              "type": "object",
+              "additionalProperties": false,
+              "title": "namespaces",
+              "description": "Patching Namespaces from the portal (Apply tag on a Namespace violation). Off by default. The patch verb on namespaces also allows changing pod-security labels, the tenant label and the isolation labels, and RBAC cannot limit it to one label; so when this is on, the grant is rendered together with an admission policy that lets members of the guard groups change only label keys that a tag policy names.",
+              "properties": {
+                "enabled": {
+                  "type": "boolean",
+                  "default": false,
+                  "title": "enabled",
+                  "description": "Render the patch grant on namespaces and its admission guard"
+                },
+                "guardGroups": {
+                  "type": "array",
+                  "default": [],
+                  "title": "guardGroups",
+                  "description": "Groups the guard applies to. Empty means rbac.groups. Service accounts are never guarded.",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
             }
           },
           "title": "remediation",

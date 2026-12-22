@@ -165,6 +165,7 @@ spec:
                     "krateo.io/rule-type": .json.ruleType,
                     "krateo.io/tag-scope": (.json.scope // "all"),
                     "krateo.io/tag-severity": (.json.severity // "required"),
+                    "krateo.io/tag-keys": ((if .json.ruleType == "required-tags" then (.json.tags // []) elif (.json.ruleType == "allowed-values" or .json.ruleType == "value-pattern") then [.json.tagKey] else [] end) | map(select(. != null)) | join(",")),
                     "policies.kyverno.io/severity": (if (.json.severity // "required") == "recommended" then "low" else "high" end)
                   }
                 }

@@ -48,9 +48,9 @@ check(roles["tg-tag-policy-author"] == [{"apiGroups": ["policies.kyverno.io"], "
       "policy author: create validatingpolicies.policies.kyverno.io, nothing else")
 check(roles["tg-tag-delegator"] == [{"apiGroups": [""], "resources": ["events"], "verbs": ["create"]}],
       "delegator: create events, nothing else")
-check(roles["tg-tag-remediator"] == [{"apiGroups": ["apps"], "resources": ["deployments"], "verbs": ["patch"]},
-                                      {"apiGroups": [""], "resources": ["namespaces"], "verbs": ["patch"]}],
-      "remediator: patch on the configured remediation targets only")
+check(roles["tg-tag-remediator"] == [{"apiGroups": ["apps"], "resources": ["deployments"], "verbs": ["patch"]}],
+      "remediator: patch on the configured remediation targets only, and by default not on namespaces (opt-in)")
+check(not [d for d in render() if d["kind"] == "ValidatingPolicy"], "by default no guard policy is rendered")
 check(set(roles) == set(binds), "every ClusterRole has a binding of the same name")
 for name, b in binds.items():
     check(b["subjects"] == [{"apiGroup": "rbac.authorization.k8s.io", "kind": "Group", "name": "admins"}],
@@ -76,9 +76,35 @@ r3, _ = grants(docs)
 check({"apiGroups": ["networking.k8s.io"], "resources": ["ingresses"], "verbs": ["patch"]} in r3["tg-tag-remediator"],
       "remediator follows remediation.targets (the target's group)")
 
+# Namespace remediation is opt-in and never ships without its guard.
+nd = render("governance.remediation.namespaces.enabled=true")
+rn, _ = grants(nd)
+check(rn["tg-tag-remediator"][-1] == {"apiGroups": [""], "resources": ["namespaces"], "verbs": ["patch"]}, "namespaces.enabled adds patch on namespaces to the remediator")
+guards = [d for d in nd if d["kind"] == "ValidatingPolicy"]
+check(len(guards) == 1 and guards[0]["metadata"]["name"] == "tg-namespace-tag-guard", "namespaces.enabled renders the guard policy with the grant")
+g = guards[0]["spec"]
+check(g["validationActions"] == ["Deny"] and g["matchConstraints"]["resourceRules"] == [{"apiGroups": [""], "apiVersions": ["v1"], "operations": ["UPDATE"], "resources": ["namespaces"]}],
+      "the guard denies, on UPDATE of namespaces only")
+cond = g["matchConditions"][0]["expression"]
+check('["admins"]' in cond and "system:serviceaccounts" in cond, "the guard applies to the admin group and exempts service accounts")
+vexpr = " ".join(v["expression"] for v in g["validations"])
+check("annotations" in vexpr and "spec" in vexpr and any("size(variables.refusedKeys) == 0" in v["expression"] for v in g["validations"]),
+      "the guard checks label keys, annotations and spec")
+check("krateo.io/tag-keys" in " ".join(v["expression"] for v in g["variables"]), "the allowed keys are read from the tag policies' krateo.io/tag-keys")
+g2 = [d for d in render("governance.remediation.namespaces.enabled=true", "governance.remediation.namespaces.guardGroups={ops}") if d["kind"] == "ValidatingPolicy"][0]
+check('["ops"]' in g2["spec"]["matchConditions"][0]["expression"], "guardGroups overrides rbac.groups for the guard")
+g3 = [d for d in render("governance.remediation.namespaces.enabled=true", "rbac.groups={platform-ops,sre}") if d["kind"] == "ValidatingPolicy"][0]
+check('["platform-ops","sre"]' in g3["spec"]["matchConditions"][0]["expression"], "with no guardGroups the guard follows rbac.groups")
+r = render("governance.remediation.namespaces.enabled=true", "governance.remediation.namespaces.guardGroups={system:authenticated}", expect_fail=True)
+check(r.returncode != 0, "a broad guard group is refused")
+r = render("governance.remediation.targets[0].group=", "governance.remediation.targets[0].kind=Namespace", "governance.remediation.targets[0].resource=namespaces", expect_fail=True)
+check(r.returncode != 0 and "namespaces.enabled" in r.stderr, "a Namespace listed by hand in targets is refused (the grant never ships without the guard)")
+
 # No remediation targets: no remediator role or binding.
 r4, b4 = grants(render("governance.remediation.targets=null"))
 check("tg-tag-remediator" not in r4 and "tg-tag-remediator" not in b4, "no remediation targets: no remediator grant")
+r4, _ = grants(render("governance.remediation.targets=null", "governance.remediation.namespaces.enabled=true"))
+check(r4["tg-tag-remediator"] == [{"apiGroups": [""], "resources": ["namespaces"], "verbs": ["patch"]}], "namespaces alone: the remediator holds only the namespaces patch")
 
 # Disabled renders nothing.
 docs = render("rbac.enabled=false")

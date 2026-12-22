@@ -13,7 +13,12 @@
 #      internal one; with scope all (planted) it denies the internal one too.
 #   F  Apply tag and Delegate on a customer Namespace, as a user in group admins holding ONLY the chart's grants:
 #      the merge patch the Fix tag drawer sends (cluster path, no namespace) clears the violation, the delegation Event
-#      is created in `default`; a user outside admins is refused both.
+#      is created in `default`; a user outside admins is refused both. The Namespace grant is the opt-in one
+#      (governance.remediation.namespaces.enabled=true), rendered with its admission guard.
+#   G  the guard, with controls: the tag goes through; pod-security.kubernetes.io/enforce, the tenant label, an annotation
+#      and a spec change are refused for a member of admins; planted: without the guard policy the same pod-security
+#      patch is accepted (so the refusal is the guard, not RBAC); a service account and a user outside the guard groups
+#      holding the same grant are not affected.
 #
 #   usage: KUBECONFIG=<disposable kind cluster> tests/e2e-scope-kind.sh
 # Not covered here: snowplow and the portal UI (the request bodies are the form's, sent with kubectl as the person).
@@ -70,7 +75,7 @@ settle() { local last="" cur; for _ in $(seq 1 30); do cur=$(violations | sort |
 
 step "0. Reset, Kyverno 3.9.2 with the platform values"
 kubectl delete validatingpolicy -l krateo.io/tag-policy=true --ignore-not-found >/dev/null 2>&1
-kubectl delete ns cust-bad cust-ok internal-sys cust-new cust-denied internal-new --ignore-not-found --wait=true >/dev/null 2>&1
+kubectl delete ns cust-bad cust-ok internal-sys cust-new cust-denied internal-new guard-t --ignore-not-found --wait=true >/dev/null 2>&1
 if [ "$(helm status kyverno -n kyverno -o json 2>/dev/null | jq -r .info.status)" != "deployed" ]; then
   helm install kyverno kyverno --repo https://kyverno.github.io/kyverno/ --version 3.9.2 -n kyverno --create-namespace \
     -f "$SAAS/policies/kyverno/kyverno-values.yaml" --wait --timeout 10m > "$S/kyverno-install.log" 2>&1 \
@@ -160,7 +165,11 @@ kubectl create ns internal-new >/dev/null 2>&1 && fail "E: planted scope all: th
 kubectl delete validatingpolicy tag-policy-enforce-all-planted >/dev/null
 
 step "F. Apply tag and Delegate on a customer Namespace, with only the chart's grants"
-helm template tg "$CHART" -n krateo-system --show-only templates/rbac.admin.yaml | kubectl apply -f - >/dev/null
+helm template tg "$CHART" -n krateo-system --set governance.remediation.namespaces.enabled=true \
+  --show-only templates/rbac.admin.yaml --show-only templates/policy.namespace-guard.yaml > "$S/ns-grant.yaml"
+grep -q "kind: ValidatingPolicy" "$S/ns-grant.yaml" && pass "F: the opt-in renders the guard with the grant" || fail "F: no guard rendered with the grant"
+[ "$(helm template tg "$CHART" -n krateo-system | grep -c 'namespace-tag-guard')" = 0 ] && pass "F: by default no guard and no namespace grant" || fail "F: the guard is rendered by default"
+kubectl apply -f "$S/ns-grant.yaml" >/dev/null
 alice=(--as alice --as-group admins); bob=(--as bob)
 expect "$(kubectl auth can-i patch namespaces/cust-bad "${alice[@]}")" "yes" "F: an admin may patch a Namespace"
 expect "$(kubectl auth can-i patch namespaces/cust-bad "${bob[@]}")" "no" "F: a user outside admins may not"
@@ -168,12 +177,20 @@ expect "$(kubectl auth can-i delete namespaces/cust-bad "${alice[@]}")" "no" "F:
 has tag-policy-scope-tenants Namespace cust-bad && pass "F: before the fix, cust-bad is reported" || fail "F: cust-bad is not reported before the fix"
 # The Fix tag drawer sends a bare merge PATCH on the cluster path (no namespace, no prior GET), as the person. kubectl
 # patch reads the object first (a GET admins do not hold), so the request is sent through a proxy that impersonates the person.
-patchAs() { # patchAs <proxy-port> -> HTTP status of the merge patch
+DEFBODY='{"metadata":{"labels":{"cost-center":"cc7"}}}'
+patchAs() { # patchAs <proxy-port> [json body] [namespace] -> HTTP status of the merge patch
+  local body=${2:-$DEFBODY}
   curl -s -o "$S/patch.out" -w '%{http_code}' -X PATCH -H 'Content-Type: application/merge-patch+json' \
-    -d '{"metadata":{"labels":{"cost-center":"cc7"}}}' "http://127.0.0.1:$1/api/v1/namespaces/cust-bad"; }
+    -d "$body" "http://127.0.0.1:$1/api/v1/namespaces/${3:-cust-bad}"; }
 kubectl proxy --port=18081 "${bob[@]}" >/dev/null 2>&1 & BOBPROXY=$!
 kubectl proxy --port=18082 "${alice[@]}" >/dev/null 2>&1 & ALICEPROXY=$!
-trap 'kill $BOBPROXY $ALICEPROXY 2>/dev/null; rm -rf "$S"' EXIT
+# carol: outside the guard groups, holding the same remediator grant; the service account likewise. Neither may be guarded.
+kubectl create clusterrolebinding g-carol --clusterrole=tg-tag-remediator --user=carol >/dev/null
+kubectl -n default create serviceaccount ns-editor >/dev/null
+kubectl create clusterrolebinding g-sa --clusterrole=tg-tag-remediator --serviceaccount=default:ns-editor >/dev/null
+kubectl proxy --port=18083 --as carol >/dev/null 2>&1 & CAROLPROXY=$!
+kubectl proxy --port=18084 --as system:serviceaccount:default:ns-editor >/dev/null 2>&1 & SAPROXY=$!
+trap 'kill $BOBPROXY $ALICEPROXY $CAROLPROXY $SAPROXY 2>/dev/null; rm -rf "$S"' EXIT
 sleep 3
 expect "$(patchAs 18081)" "403" "F: a user outside admins is refused the patch (403)"
 code=$(patchAs 18082)
@@ -188,6 +205,36 @@ J
 kubectl create -f "$S/event.json" "${bob[@]}" >/dev/null 2>&1 && fail "F: a user outside admins created the delegation Event" || pass "F: a user outside admins cannot delegate"
 kubectl create -f "$S/event.json" "${alice[@]}" >/dev/null 2>&1 && pass "F: Delegate: the Event is created in default for the cluster-scoped Namespace" || fail "F: Delegate refused"
 expect "$(kubectl -n default get events --field-selector reason=TagRemediationDelegated -o jsonpath='{.items[0].involvedObject.kind}/{.items[0].involvedObject.name}')" "Namespace/cust-bad" "F: the Event names the Namespace"
+
+step "G. The guard: only a tag policy's label key goes through"
+kubectl create ns guard-t >/dev/null; kubectl label ns guard-t krateo.io/tenant=true >/dev/null
+PS='{"metadata":{"labels":{"pod-security.kubernetes.io/enforce":"privileged"}}}'
+TN='{"metadata":{"labels":{"krateo.io/tenant":"false"}}}'
+AN='{"metadata":{"annotations":{"example/x":"1"}}}'
+SP='{"spec":{"finalizers":["kubernetes"]}}'
+# the guard policy must be live (webhook installed) before the controls mean anything: wait for the first refusal
+for _ in $(seq 1 40); do [ "$(patchAs 18082 "$PS" guard-t)" = "403" ] && break; sleep 3; done
+expect "$(patchAs 18082 "$PS" guard-t)" "403" "G: pod-security.kubernetes.io/enforce is refused for a member of admins"
+echo "    message: $(head -c 300 "$S/patch.out" | tr -d '\n')"
+grep -q "refused label keys: pod-security.kubernetes.io/enforce" "$S/patch.out" && pass "G: the refusal names the key" || fail "G: the refusal does not name the key"
+expect "$(patchAs 18082 "$TN" guard-t)" "403" "G: the tenant label is refused"
+expect "$(patchAs 18082 "$AN" guard-t)" "403" "G: an annotation is refused"
+expect "$(patchAs 18082 "$SP" guard-t)" "403" "G: a spec change is refused"
+expect "$(patchAs 18082 '{"metadata":{"labels":{"cost-center":"cc9"}}}' guard-t)" "200" "G: the tag (a key a tag policy names) goes through"
+expect "$(kubectl get ns guard-t -o jsonpath='{.metadata.labels.cost-center}')" "cc9" "G: the tag is on the Namespace"
+expect "$(kubectl get ns guard-t -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}')" "" "G: no pod-security label was set"
+expect "$(patchAs 18082 '{"metadata":{"labels":{"cost-center":"cc9","pod-security.kubernetes.io/enforce":"privileged"}}}' guard-t)" "403" "G: the tag together with a forbidden key is refused as a whole"
+expect "$(patchAs 18082 '{"metadata":{"labels":{"cost-center":null}}}' guard-t)" "200" "G: removing the tag key is also a tag change"
+expect "$(patchAs 18084 "$PS" guard-t)" "200" "G: a service account holding the grant is not affected"
+expect "$(patchAs 18083 "$TN" guard-t)" "200" "G: a user outside the guard groups holding the grant is not affected"
+kubectl label ns guard-t pod-security.kubernetes.io/enforce- krateo.io/tenant=true --overwrite >/dev/null
+# planted: without the guard policy the same patch is accepted, so the refusal above was the guard and not the RBAC
+kubectl delete validatingpolicy tg-namespace-tag-guard >/dev/null
+for _ in $(seq 1 40); do [ "$(patchAs 18082 "$PS" guard-t)" = "200" ] && break; sleep 3; done
+expect "$(patchAs 18082 "$PS" guard-t)" "200" "G: planted - with no guard policy the admin's pod-security patch is accepted (RBAC alone cannot refuse it)"
+kubectl label ns guard-t pod-security.kubernetes.io/enforce- --overwrite >/dev/null
+# the webhook: informational, Kyverno copies the policy's matchConditions so it is not called for anyone else
+kubectl get validatingwebhookconfiguration -o json | jq -r '[.items[].webhooks[]? | select(.rules[]?.resources[]? == "namespaces") | .failurePolicy + " " + ((.matchConditions // []) | length | tostring) + " conditions"] | unique | join("; ")' | sed 's/^/    webhook for namespaces: /'
 
 echo
 if [ "$FAILS" = 0 ]; then echo "all scope checks passed"; else echo "$FAILS check(s) FAILED"; exit 1; fi

@@ -17,3 +17,25 @@ Argument: the group string.
 {{- printf "%s-%s" (default "g" $s) (sha256sum $g | trunc 8) -}}
 {{- end -}}
 {{- end -}}
+
+{{- /*
+The resources the remediation forms may patch: governance.remediation.targets, plus Namespace when
+governance.remediation.namespaces.enabled. Patching a Namespace is opt-in because the verb also allows
+changing pod-security labels, the tenant label and isolation labels, which RBAC cannot limit to one
+label; the opt-in renders the admission guard (policy.namespace-guard.yaml) with the grant.
+A Namespace listed in targets by hand is refused: it would carry the grant without the guard.
+Returns a JSON list.
+*/ -}}
+{{- define "krateo-tag-governance.targets" -}}
+{{- $t := list -}}
+{{- range .Values.governance.remediation.targets -}}
+{{- if and (eq .kind "Namespace") (eq .group "") -}}
+{{- fail "governance.remediation.targets: Namespace is not listed by hand; set governance.remediation.namespaces.enabled=true, which renders the grant together with its admission guard" -}}
+{{- end -}}
+{{- $t = append $t . -}}
+{{- end -}}
+{{- if .Values.governance.remediation.namespaces.enabled -}}
+{{- $t = append $t (dict "group" "" "kind" "Namespace" "resource" "namespaces" "clusterScoped" true) -}}
+{{- end -}}
+{{- toJson $t -}}
+{{- end -}}
