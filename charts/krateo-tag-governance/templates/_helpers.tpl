@@ -58,3 +58,10 @@ Returns a JSON list.
 {{- end -}}
 {{- toJson $groups -}}
 {{- end -}}
+
+{{- /* Label keys never allowed beyond the fixed prefixes: the tenant label and namespaceGuard.neverAllowedKeys, lower-cased, as a JSON list. Used by the guard policy and the tag-policy form. */ -}}
+{{- define "krateo-tag-governance.neverKeys" -}}
+{{- $k := list (lower .Values.governance.scope.tenantLabel.key) -}}
+{{- range .Values.governance.namespaceGuard.neverAllowedKeys }}{{ $k = append $k (lower .) }}{{ end -}}
+{{- toJson $k -}}
+{{- end -}}

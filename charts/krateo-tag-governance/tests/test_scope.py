@@ -95,6 +95,28 @@ check(r.returncode != 0 and "Unknown scope" in r.stderr, "an unknown scope is re
 meta, spec = gen(ov, scope="chosen", scopeNamespaces=['x"; true; "'])
 check(spec["matchConstraints"]["namespaceSelector"]["matchExpressions"][0]["values"] == ['x"; true; "'], "a quote in a namespace name stays data (no expression injection)")
 
+# 3b. platform keys cannot be tag keys on Namespaces (Apply tag would always be refused); Deployments may use them
+def tagrule(ovx, **kw):
+    inp = {"json": {"name": "t", "ruleType": "required-tags", "tags": ["cost-center"], "action": "Audit", "matchKinds": ["Namespace"], **kw}}
+    return jq(ovx["spec"], inp, raw_error=True)
+
+
+for key in ("krateo.io/tenant", "pod-security.kubernetes.io/enforce", "node.kubernetes.io/x", "Krateo.IO/Tenant", "foo.k8s.io/x", "team.krateo.io/y"):
+    r = tagrule(ov, tags=["cost-center", key])
+    check(r.returncode != 0 and "belong to the platform" in r.stderr and key in r.stderr, f"a tag policy on Namespaces naming {key} is refused, with the reason")
+r = tagrule(ov, ruleType="allowed-values", tagKey="krateo.io/tenant", allowedValues=["a"])
+check(r.returncode != 0, "allowed-values with a platform tagKey is refused")
+r = tagrule(ov, tags=["app.kubernetes.io/name"], matchKinds=["Deployment"])
+check(r.returncode == 0, "the same kind of key on a Deployment-only policy is fine (Apply tag on a Namespace is not involved)")
+r = tagrule(ov, tags=["cost-center", "environment", "owner"])
+check(r.returncode == 0, "ordinary tag keys are fine")
+ovt = overrides(form_of(render("governance.scope.tenantLabel.key=area", "governance.scope.tenantLabel.value=x")))
+r = tagrule(ovt, tags=["Area"])
+check(r.returncode != 0 and "Area" in r.stderr, "an unprefixed tenant label key is refused, whatever its case")
+ovx = overrides(form_of(render("governance.namespaceGuard.neverAllowedKeys={Billing-Id}")))
+r = tagrule(ovx, tags=["billing-id"])
+check(r.returncode != 0, "neverAllowedKeys extends the list (case-insensitive)")
+
 # 4. requirement level and action
 _, s = gen(ov, action="Enforce", severity="required"); check(s["validationActions"] == ["Deny"], "required + Enforce denies")
 _, s = gen(ov, action="Enforce", severity="recommended"); check(s["validationActions"] == ["Audit"], "recommended + Enforce still only audits (a recommendation never blocks)")

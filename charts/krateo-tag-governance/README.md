@@ -109,9 +109,11 @@ For an UPDATE of a Namespace by a member of the guard groups, the only changes a
 
 - label keys that a tag policy names, and only when `remediation.namespaces.enabled`. The policy form records its keys
   in the annotation `krateo.io/tag-keys` (required-tags: the listed tags; allowed-values and value-pattern: the tag key;
-  naming-pattern: none) and the guard reads them live. Whatever a tag policy says, these keys are never allowed:
-  `kubernetes.io/` and `k8s.io/` keys (`pod-security.kubernetes.io/` among them), the `krateo.io/` prefix, and the tenant
-  label. A tag policy created before the annotation existed names no key until it is saved again. The guard needs
+  naming-pattern: none) and the guard reads them live. Tag policies cannot open platform keys: whatever a tag policy says
+  (even an annotation written by hand), these keys are never allowed, compared case-insensitively: any key containing
+  `kubernetes.io/` (`pod-security.kubernetes.io/` among them), `k8s.io/` or `krateo.io/`, the tenant label, and
+  `governance.namespaceGuard.neverAllowedKeys`. The tag-policy form refuses such a key at once when the policy matches
+  Namespaces, with the reason. A tag policy created before the annotation existed names no key until it is saved again. The guard needs
   Kyverno's `resource.List`, which a native ValidatingAdmissionPolicy does not have (and several params are
   all-must-pass), which is why it is a Kyverno policy;
 - the annotations listed in `governance.namespaceGuard.allowedAnnotations`, by exact name, each with an optional RE2

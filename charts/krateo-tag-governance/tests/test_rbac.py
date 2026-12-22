@@ -103,8 +103,11 @@ cond = g["matchConditions"][0]["expression"]
 check('["admins"]' in cond and "system:serviceaccounts" in cond, "the guard applies to the admin group and exempts service accounts")
 vars_ = {v["name"]: v["expression"] for v in g["variables"]}
 check("krateo.io/tag-keys" in vars_["tagKeyLists"], "with Apply tag on, the allowed keys are read from the tag policies' krateo.io/tag-keys")
-for needle in ("krateo.io/", "kubernetes.io/", "k8s.io/", '"krateo.io/tenant"'):
-    check(needle in vars_["refusedKeys"], f"never-allowed label keys: {needle}")
+for needle in ("krateo.io/", "kubernetes.io/", "k8s.io/", '"krateo.io/tenant"', "lowerAscii"):
+    check(needle in vars_["neverKeys"], f"never-allowed label keys: {needle}")
+check("k in variables.neverKeys" in vars_["refusedKeys"], "a never-allowed key is refused whatever the tag policies say")
+gx = [d for d in render("governance.namespaceGuard.enabled=true", "governance.namespaceGuard.neverAllowedKeys={Billing-Id}") if d["kind"] == "ValidatingPolicy"][0]["spec"]
+check('"billing-id"' in {v["name"]: v["expression"] for v in gx["variables"]}["neverKeys"], "neverAllowedKeys extends the never list (lower-cased)")
 check(any("size(variables.refusedAnnotations) == 0" in v["expression"] for v in g["validations"]) and any("spec" in v["expression"] for v in g["validations"]), "the guard checks annotations and spec")
 gr = [d for d in render("governance.namespaceGuard.enabled=true") if d["kind"] == "ValidatingPolicy"][0]["spec"]
 check({v["name"]: v["expression"] for v in gr["variables"]}["tagKeyLists"] == "['']", "rename only (Apply tag off): no tag policy opens any label key")

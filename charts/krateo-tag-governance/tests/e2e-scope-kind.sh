@@ -231,12 +231,28 @@ expect "$(patchAs 18084 "$PS" guard-t)" "200" "G: a service account holding the 
 expect "$(patchAs 18083 "$TN" guard-t)" "200" "G: a user outside the guard groups holding the grant is not affected"
 kubectl label ns guard-t pod-security.kubernetes.io/enforce- krateo.io/tenant=true --overwrite >/dev/null
 # --- a tag policy that names a forbidden key must not open it (fixed never-allowed list), with the planted control above (cost-center passes)
-gen never-allowed '{"ruleType":"required-tags","tags":["krateo.io/tenant","pod-security.kubernetes.io/enforce","node.kubernetes.io/probe"],"matchKinds":["Namespace"]}' | kubectl apply -f - >/dev/null
+# the form itself refuses these keys on Namespaces (test_scope), so the policy is made with an ordinary tag and then given the keys by hand,
+# as an administrator who writes the annotation directly would
+gen never-allowed '{"matchKinds":["Namespace"]}' | kubectl apply -f - >/dev/null
+kubectl annotate validatingpolicy tag-policy-never-allowed krateo.io/tag-keys="krateo.io/tenant,pod-security.kubernetes.io/enforce,node.kubernetes.io/probe,KRATEO.io/x" --overwrite >/dev/null
 sleep 8
 expect "$(refused 18082 "$TN" guard-t)" "refused" "G: a tag policy that names krateo.io/tenant does not open it"
 expect "$(refused 18082 "$PS" guard-t)" "refused" "G: a tag policy that names pod-security.kubernetes.io/enforce does not open it"
 expect "$(refused 18082 '{"metadata":{"labels":{"node.kubernetes.io/probe":"x"}}}' guard-t)" "refused" "G: a tag policy that names a kubernetes.io/ key does not open it"
 expect "$(patchAs 18082 '{"metadata":{"labels":{"cost-center":"cc10"}}}' guard-t)" "200" "G: control - a tag policy's ordinary key still goes through"
+# planted: the same guard WITHOUT the never-allowed list lets the tag policy open the key, so the refusals above are the list
+helm template tg "$CHART" -n krateo-system --set governance.remediation.namespaces.enabled=true --show-only templates/policy.namespace-guard.yaml \
+  | python3 -I -c "
+import sys, yaml
+d = yaml.safe_load(sys.stdin)
+for v in d['spec']['variables']:
+    if v['name'] == 'neverKeys': v['expression'] = '[]'
+yaml.safe_dump(d, sys.stdout)" | kubectl apply -f - >/dev/null
+for _ in $(seq 1 60); do [ "$(patchAs 18082 "$TN" guard-t)" = "200" ] && break; sleep 3; done
+expect "$(patchAs 18082 "$TN" guard-t)" "200" "G: planted - without the never-allowed list the tag policy that names krateo.io/tenant opens it"
+kubectl label ns guard-t krateo.io/tenant=true --overwrite >/dev/null
+helm template tg "$CHART" -n krateo-system --set governance.remediation.namespaces.enabled=true --show-only templates/policy.namespace-guard.yaml | kubectl apply -f - >/dev/null
+for _ in $(seq 1 60); do [ "$(refused 18082 "$TN" guard-t)" = "refused" ] && break; sleep 3; done
 kubectl delete validatingpolicy tag-policy-never-allowed >/dev/null
 
 # --- the display-name annotation: value rule, removal, empty, mixed with a label, unchanged legacy values

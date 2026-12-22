@@ -13,8 +13,8 @@ default rbac.groups), the only changes allowed are
   - label keys that a tag policy names, and only when remediation.namespaces.enabled. The keys come from the tag
     policies themselves: the policy form records them in the annotation krateo.io/tag-keys (required-tags: the listed
     tags; allowed-values and value-pattern: the tag key; naming-pattern: none), and this policy reads them live.
-    Whatever a policy says, these keys are NEVER allowed: kubernetes.io/ and k8s.io/ keys (pod-security.kubernetes.io/
-    among them), the krateo.io/ prefix, and the tenant label. Tag policies created before the annotation existed name
+    Whatever a policy says, these keys are NEVER allowed (compared case-insensitively): keys containing kubernetes.io/
+    (pod-security.kubernetes.io/ among them), k8s.io/ or krateo.io/, the tenant label, and governance.namespaceGuard.neverAllowedKeys. Tag policies created before the annotation existed name
     no key until they are saved again.
   - the annotations listed in governance.namespaceGuard.allowedAnnotations, by exact name. A value is checked against
     that entry's pattern only when it changed (an older value never locks its namespace); removing the annotation is
@@ -74,11 +74,15 @@ spec:
       expression: >-
         variables.newLabels.filter(k, !(k in variables.oldLabels) || variables.oldLabels[k] != variables.newLabels[k])
         + variables.oldLabels.filter(k, !(k in variables.newLabels))
-    - name: refusedKeys
+    - name: neverKeys
       expression: >-
         variables.changedKeys.filter(k,
-          k.startsWith('krateo.io/') || k.contains('kubernetes.io/') || k.contains('k8s.io/') || k == {{ .Values.governance.scope.tenantLabel.key | toJson }}
-          || !variables.tagKeyLists.exists(s, k in s.split(',')))
+          k.lowerAscii().contains('krateo.io/') || k.lowerAscii().contains('kubernetes.io/') || k.lowerAscii().contains('k8s.io/')
+          || k.lowerAscii() == {{ .Values.governance.scope.tenantLabel.key | lower | toJson }}
+          || k.lowerAscii() in {{ include "krateo-tag-governance.neverKeys" . }})
+    - name: refusedKeys
+      expression: >-
+        variables.changedKeys.filter(k, k in variables.neverKeys || !variables.tagKeyLists.exists(s, k in s.split(',')))
     - name: oldAnnotations
       expression: oldObject.metadata.?annotations.orValue({})
     - name: newAnnotations
@@ -92,7 +96,7 @@ spec:
   validations:
     - expression: size(variables.refusedKeys) == 0
       messageExpression: >-
-        'Namespace ' + object.metadata.name + ': this grant changes only label keys that a tag policy names (never kubernetes.io/, k8s.io/, krateo.io/ or the tenant label); refused label keys: '
+        'Namespace ' + object.metadata.name + ': this grant changes only label keys that a tag policy names (never kubernetes.io/, k8s.io/, krateo.io/ or the tenant label, whatever a tag policy says; a tag policy made before krateo.io/tag-keys existed must be saved again to name its key); refused label keys: '
         + variables.refusedKeys.join(', ')
     - expression: size(variables.refusedAnnotations) == 0
       messageExpression: >-

@@ -66,6 +66,11 @@ governance:
     # @schema
     groups: []
     # @schema
+    # description: Label keys that are NEVER allowed through the guard or in a tag policy that matches Namespaces, exact names compared case-insensitively. Added to the fixed list (keys containing krateo.io/, kubernetes.io/ or k8s.io/, and governance.scope.tenantLabel.key), which cannot be reduced.
+    # type: array
+    # @schema
+    neverAllowedKeys: []
+    # @schema
     # description: Annotations the guard lets a guarded group change, by exact name. A value must match `pattern` (RE2) when one is given; it is checked only when the value is changed, so an older value never locks its namespace; removing the annotation is always allowed; an empty value is refused.
     # type: array
     # @schema
