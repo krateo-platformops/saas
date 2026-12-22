@@ -65,19 +65,24 @@ spec:
             }
         ] | sort_by(.name)
       ) as $policies
+    | ($policies | map({ key: .name, value: .requirement }) | from_entries) as $requirementOf
     | (
         [
           ((.policyReports.items // []) + (.clusterPolicyReports.items // []))[]
           | (.results // [])[]
           | select(.result == "fail")
           | select(.policy | startswith($prefix))
-        ] | length
-      ) as $violationCount
+        ]
+      ) as $failed
+    | ($failed | length) as $violationCount
+    | ([ $failed[] | select(($requirementOf[.policy] // "required") == "recommended") ] | length) as $recommendedCount
     | {
         policies: $policies,
         policyCount: ($policies | length),
         notReady: [ $policies[] | select(.ready | not) ],
         notReadyCount: ([ $policies[] | select(.ready | not) ] | length),
-        violationCount: $violationCount
+        violationCount: $violationCount,
+        requiredViolationCount: ($violationCount - $recommendedCount),
+        recommendedViolationCount: $recommendedCount
       }
 {{- end }}

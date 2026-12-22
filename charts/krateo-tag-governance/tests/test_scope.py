@@ -183,6 +183,37 @@ body = next(t for t in fix["spec"]["widgetDataTemplate"] if t["forPath"] == "act
 check(jq(unwrap(body), {"rowNamespace": "", "rowKind": "Namespace", "rowName": "cust-a"}) == {"metadata": {"name": "cust-a"}}, "the Namespace patch body names the Namespace only")
 check(jq(unwrap(body), {"rowNamespace": "team", "rowKind": "Deployment", "rowName": "web"}) == {"metadata": {"name": "web", "namespace": "team"}}, "a Deployment patch body is unchanged")
 
+# 4b. the form says why Enforce is not selectable for a recommended policy
+wd = form["spec"]["widgetData"]
+props = wd["schema"]["properties"]
+check(list(props).index("severity") < list(props).index("action"), "the form asks the requirement level before the action")
+check(props["actionRecommended"]["enum"] == ["Audit"] and "never blocks" in props["actionRecommended"]["description"], "a recommended policy's only action is Audit, and the form says why")
+dd = {d["name"]: d["dependsOn"] for d in wd["displayingDependencies"]}
+want = lambda v: {"name": "severity", "conditionType": "value", "value": {"type": "string", "stringValue": v}}
+check(dd == {"action": want("required"), "actionRecommended": want("recommended")}, "Audit/Enforce shows for required, the Audit-only field for recommended")
+check(props["action"]["enum"] == ["Audit", "Enforce"], "a required policy may be Audit or Enforce")
+
+# 4c. the counters at the top show required and recommended separately
+pol = next(d for d in render("portal.enabled=true") if d["kind"] == "RESTAction" and d["metadata"]["name"].endswith("-tag-policies"))
+reports = {"policyReports": {"items": [{"metadata": {"namespace": "n"}, "results": [
+    {"policy": "tag-policy-a", "result": "fail"}, {"policy": "tag-policy-a", "result": "fail"}, {"policy": "tag-policy-b", "result": "fail"},
+    {"policy": "tag-policy-b", "result": "pass"}, {"policy": "other", "result": "fail"}]}]},
+    "clusterPolicyReports": {"items": []},
+    "validatingPolicies": {"items": [{"metadata": {"name": "tag-policy-a"}}, {"metadata": {"name": "tag-policy-b", "annotations": {"krateo.io/tag-severity": "recommended"}}}]}}
+out = jq(pol["spec"]["filter"], reports)
+check((out["violationCount"], out["requiredViolationCount"], out["recommendedViolationCount"]) == (3, 2, 1), "counters: 3 violations, 2 required and 1 recommended (other policies and passes not counted)")
+pdocs_ = render("portal.enabled=true")
+stat = {d["metadata"]["name"]: d for d in pdocs_ if d["kind"] == "Statistic"}
+check(jq(unwrap(stat["tg-tag-governance-violations"]["spec"]["widgetDataTemplate"][0]["expression"]), out) == 2, "the Required violations tile shows the required count")
+check(jq(unwrap(stat["tg-tag-governance-violations-recommended"]["spec"]["widgetDataTemplate"][0]["expression"]), out) == 1, "the Recommended violations tile shows the recommended count")
+check(jq(unwrap(stat["tg-tag-governance-violations"]["spec"]["widgetDataTemplate"][1]["expression"]), {"requiredViolationCount": 0}) == "inherit", "no required violation: the tile is not red, even when recommended ones exist")
+
+# 4d. the demo rule: Tenants only, required, Audit, key cost-center
+m, sp = gen(ov, name="cost-center", scope="tenants", severity="required", action="Audit", tags=["cost-center"])
+check(m["name"] == "tag-policy-cost-center", "demo rule: the policy is named tag-policy-cost-center")
+check(sp["validationActions"] == ["Audit"] and sp["matchConstraints"]["namespaceSelector"] == {"matchLabels": {"krateo.io/tenant": "true"}}
+      and "cost-center" in sp["validations"][0]["expression"], "demo rule: Tenants only, required, Audit, key cost-center")
+
 # 9. planted controls: the same checks must fail on a form that ignores scope, and a filter that drops scope
 ov_bad = dict(ov)
 ov_bad["spec"] = ov["spec"].replace("+ $selector", "")

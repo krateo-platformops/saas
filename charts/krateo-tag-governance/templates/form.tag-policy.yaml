@@ -65,6 +65,14 @@ spec:
             - allowed-values
             - value-pattern
             - naming-pattern
+        severity:
+          type: string
+          description: Required (mandatory tags) or Recommended (reported, never blocks)
+          descriptionKey: app.tag-governance.policy-form.severity-description
+          default: required
+          enum:
+            - required
+            - recommended
         action:
           type: string
           description: Audit (report only) or Enforce (block at admission)
@@ -73,6 +81,13 @@ spec:
           enum:
             - Audit
             - Enforce
+        actionRecommended:
+          type: string
+          description: "A recommended policy is reported and never blocks, so its action is always Audit"
+          descriptionKey: app.tag-governance.policy-form.action-recommended-description
+          default: Audit
+          enum:
+            - Audit
         scope:
           type: string
           description: "Where the policy applies: all namespaces, tenants only, or a chosen list of tenants"
@@ -89,14 +104,6 @@ spec:
           items:
             type: string
             enum: []
-        severity:
-          type: string
-          description: Required (mandatory tags) or Recommended (reported, never blocks)
-          descriptionKey: app.tag-governance.policy-form.severity-description
-          default: required
-          enum:
-            - required
-            - recommended
         matchKinds:
           type: array
           description: Resource kinds the policy applies to
@@ -132,6 +139,13 @@ spec:
           type: string
           description: Violation message shown in reports
           descriptionKey: app.tag-governance.policy-form.message-description
+    # A required policy chooses Audit or Enforce; a recommended one shows only Audit, with the reason (it never blocks).
+    # The jq below forces Audit for a recommended policy whatever the UI sent.
+    displayingDependencies:
+      - name: action
+        dependsOn: {name: severity, conditionType: value, value: {type: string, stringValue: required}}
+      - name: actionRecommended
+        dependsOn: {name: severity, conditionType: value, value: {type: string, stringValue: recommended}}
     submitActionId: create-tag-policy
     actions:
       rest:
