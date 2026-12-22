@@ -1,0 +1,109 @@
+{{- /*
+The NATIVE limit on Namespace updates: a ValidatingAdmissionPolicy and its binding, rendered under the same condition as the grant
+(governance.namespaceGuard.enabled or governance.remediation.namespaces.enabled). It is evaluated by the API server itself,
+failurePolicy Fail, with no webhook and no other component to run, and it covers EVERY namespace. The grant (rbac.admin.yaml,
+`patch` on namespaces) is rendered only once this policy and its binding exist in the cluster (krateo-tag-governance.nativeGuardPresent):
+the limit first, then the grant.
+
+For an UPDATE of a Namespace by a member of the guard groups (governance.namespaceGuard.groups, default rbac.groups; service accounts
+excluded), the only changes allowed are
+  - label keys that are NOT protected, and only when governance.remediation.namespaces.enabled. Protected, never allowed (compared
+    case-insensitively): keys containing kubernetes.io/ (pod-security.kubernetes.io/ among them), k8s.io/ or krateo.io/, the tenant
+    label, and governance.namespaceGuard.neverAllowedKeys. Which of the other keys a tag policy names is the finer rule of the
+    Kyverno policy (policy.namespace-guard.yaml), which this one does not replace;
+  - the annotations listed in governance.namespaceGuard.allowedAnnotations, by exact name, with the same value rules as that policy;
+  - nothing in the spec.
+*/}}
+{{- if include "krateo-tag-governance.guardOn" . }}
+{{- $groups := include "krateo-tag-governance.guardGroups" . }}
+{{- $tags := .Values.governance.remediation.namespaces.enabled }}
+{{- $allowed := list }}
+{{- range .Values.governance.namespaceGuard.allowedAnnotations }}{{ $allowed = append $allowed .name }}{{ end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "krateo-tag-governance.nativeGuardName" . }}
+  annotations:
+    krateo.io/title: Namespace guard (native)
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: guarded-group-and-not-a-service-account
+      expression: >-
+        has(request.userInfo.groups)
+        && request.userInfo.groups.exists(g, g in {{ $groups }})
+        && !request.userInfo.groups.exists(g, g == 'system:serviceaccounts')
+  variables:
+    - name: oldLabels
+      expression: oldObject.metadata.?labels.orValue({})
+    - name: newLabels
+      expression: object.metadata.?labels.orValue({})
+    - name: changedKeys
+      expression: >-
+        variables.newLabels.filter(k, !(k in variables.oldLabels) || variables.oldLabels[k] != variables.newLabels[k])
+        + variables.oldLabels.filter(k, !(k in variables.newLabels))
+    - name: neverKeys
+      expression: >-
+        variables.changedKeys.filter(k,
+          k.lowerAscii().contains('krateo.io/') || k.lowerAscii().contains('kubernetes.io/') || k.lowerAscii().contains('k8s.io/')
+          || k.lowerAscii() == {{ .Values.governance.scope.tenantLabel.key | lower | toJson }}
+          || k.lowerAscii() in {{ include "krateo-tag-governance.neverKeys" . }})
+    - name: refusedKeys
+{{- if $tags }}
+      expression: variables.neverKeys
+{{- else }}
+      expression: variables.changedKeys
+{{- end }}
+    - name: oldAnnotations
+      expression: oldObject.metadata.?annotations.orValue({})
+    - name: newAnnotations
+      expression: object.metadata.?annotations.orValue({})
+    - name: changedAnnotations
+      expression: >-
+        variables.newAnnotations.filter(k, !(k in variables.oldAnnotations) || variables.oldAnnotations[k] != variables.newAnnotations[k])
+        + variables.oldAnnotations.filter(k, !(k in variables.newAnnotations))
+    - name: refusedAnnotations
+      expression: variables.changedAnnotations.filter(k, !(k in {{ $allowed | toJson }}))
+  validations:
+    - expression: size(variables.refusedKeys) == 0
+      messageExpression: >-
+{{- if $tags }}
+        'Namespace ' + object.metadata.name + ': this grant never changes a platform label (kubernetes.io/, k8s.io/, krateo.io/ or the tenant label); refused label keys: ' + variables.refusedKeys.join(', ')
+{{- else }}
+        'Namespace ' + object.metadata.name + ': this grant changes no label; refused label keys: ' + variables.refusedKeys.join(', ')
+{{- end }}
+    - expression: size(variables.refusedAnnotations) == 0
+      messageExpression: >-
+        'Namespace ' + object.metadata.name + ': only these annotations may be changed through this grant: '
+        + {{ $allowed | toJson }}.join(', ') + '; refused: ' + variables.refusedAnnotations.join(', ')
+{{- range .Values.governance.namespaceGuard.allowedAnnotations }}
+{{- if .pattern }}
+    - expression: >-
+        !({{ .name | toJson }} in variables.changedAnnotations) || !({{ .name | toJson }} in variables.newAnnotations)
+        || variables.newAnnotations[{{ .name | toJson }}].matches({{ .pattern | toJson }})
+      messageExpression: >-
+        variables.newAnnotations[{{ .name | toJson }}] == ''
+        ? 'the annotation ' + {{ .name | toJson }} + ' must not be empty: remove the annotation instead'
+        : {{ (.message | default (printf "the annotation %s has a value that is not allowed" .name)) | toJson }}
+{{- end }}
+{{- end }}
+    - expression: object.?spec.orValue({}) == oldObject.?spec.orValue({})
+      message: "This grant changes only what the Namespace guard allows; the spec cannot be changed through it."
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "krateo-tag-governance.nativeGuardName" . }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  policyName: {{ include "krateo-tag-governance.nativeGuardName" . }}
+  validationActions: ["Deny"]
+{{- end }}

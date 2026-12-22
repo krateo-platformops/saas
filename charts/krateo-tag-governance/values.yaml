@@ -61,6 +61,12 @@ governance:
     # @schema
     enabled: false
     # @schema
+    # description: The grant (patch on namespaces) is rendered only once the native guard's binding has existed this many seconds: the API server enforces a new binding about a second after it exists (measured). Not read when there is no cluster to ask (helm template).
+    # type: integer
+    # minimum: 0
+    # @schema
+    enforceAfterSeconds: 10
+    # @schema
     # description: Groups the guard applies to and the grant is bound to. Empty means rbac.groups.
     # type: array
     # @schema

@@ -27,3 +27,8 @@ annotations:
   krateo.io/requires-frontend-crd: ">= 1.8.193"
   krateo.io/requires-frontend-crd-reason: "(a) silently pruned field: below 1.8.193 the Table CRD does not declare extras on the openDrawer action, so the apiserver drops it and the table stays Ready but loses the row-to-drawer mapping"
   # The sibling <field>Key fields are declared by frontend-crds 1.8.133 and later (this chart already needs 1.8.193 above).
+  # The Namespace guard (off by default): the native policy needs ValidatingAdmissionPolicy v1 and CEL optional types (Kubernetes 1.30); the Kyverno rule needs ValidatingPolicy (Kyverno 1.19).
+  krateo.io/requires-kubernetes: ">= 1.30"
+  krateo.io/requires-kubernetes-reason: "(b) loud failure: below 1.30 the ValidatingAdmissionPolicy v1 API is not served, the install of the guard is refused by the API server and no grant is created"
+  krateo.io/requires-kyverno: ">= 1.19"
+  krateo.io/requires-kyverno-reason: "(c) the tag rule of the Namespace guard is a Kyverno ValidatingPolicy (policies.kyverno.io/v1), first served in Kyverno 1.19 (chart 3.9.2); the native policy next to it does not need Kyverno"

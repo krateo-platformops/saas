@@ -1,5 +1,6 @@
 {{- /*
-Admission guard on Namespace updates: the ONE guard, and with tag-namespace-patcher (rbac.admin.yaml) the ONE place
+Kyverno part of the admission guard on Namespace updates (the finer tag rule). The native
+ValidatingAdmissionPolicy next to it (policy.namespace-guard-native.yaml) is the limit on the protected keys, the annotations and the spec. With tag-namespace-patcher (rbac.admin.yaml) the ONE place
 that grants `patch` on namespaces. Rendered when governance.namespaceGuard.enabled OR
 governance.remediation.namespaces.enabled (Apply tag on a Namespace) is true; with neither, nothing here is rendered
 and this chart grants nobody a patch on namespaces.

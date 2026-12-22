@@ -99,8 +99,12 @@ tenants are never bound. `rbac.enabled=false` renders none of it.
 This chart grants nobody `patch` on namespaces unless the Namespace guard is on: `governance.namespaceGuard.enabled`
 (for example to rename a tenant) or `governance.remediation.namespaces.enabled` (Apply tag on a Namespace
 violation), both `false` by default. When on, the grant is ONE ClusterRole, `<release>-tag-namespace-patcher`, bound to
-the guard groups (`governance.namespaceGuard.groups`, default `rbac.groups`), and it comes with a Kyverno
-`ValidatingPolicy`, `<release>-namespace-tag-guard` (`templates/policy.namespace-guard.yaml`). Reason: `patch` on
+the guard groups (`governance.namespaceGuard.groups`, default `rbac.groups`), and it comes with two admission policies: a native
+`ValidatingAdmissionPolicy` and its binding, `<release>-namespace-guard-native`
+(`templates/policy.namespace-guard-native.yaml`, `failurePolicy: Fail`, every namespace), and a Kyverno `ValidatingPolicy`,
+`<release>-namespace-tag-guard` (`templates/policy.namespace-guard.yaml`) with the finer tag rule. The grant is rendered only once
+the native policy and its binding exist in the cluster: the first install creates the policy and prints a note in NOTES.txt, and one more
+`helm upgrade` (or the platform's next render) adds the grant. Reason: `patch` on
 namespaces also lets the holder change `pod-security.kubernetes.io/*` labels, the tenant label
 (`governance.scope.tenantLabel`) and the isolation labels, and RBAC cannot limit a patch to one label. Listing a
 Namespace by hand in `governance.remediation.targets` is refused: the grant never ships without the guard.
@@ -113,9 +117,9 @@ For an UPDATE of a Namespace by a member of the guard groups, the only changes a
   (even an annotation written by hand), these keys are never allowed, compared case-insensitively: any key containing
   `kubernetes.io/` (`pod-security.kubernetes.io/` among them), `k8s.io/` or `krateo.io/`, the tenant label, and
   `governance.namespaceGuard.neverAllowedKeys`. The tag-policy form refuses such a key at once when the policy matches
-  Namespaces, with the reason. A tag policy created before the annotation existed names no key until it is saved again. The guard needs
-  Kyverno's `resource.List`, which a native ValidatingAdmissionPolicy does not have (and several params are
-  all-must-pass), which is why it is a Kyverno policy;
+  Namespaces, with the reason. A tag policy created before the annotation existed names no key until it is saved again. Which keys a tag policy names needs
+  Kyverno's `resource.List`, which a native ValidatingAdmissionPolicy does not have: so the native policy refuses the keys above and,
+  when `remediation.namespaces.enabled` is on, leaves the choice among the remaining keys to the Kyverno policy;
 - the annotations listed in `governance.namespaceGuard.allowedAnnotations`, by exact name, each with an optional RE2
   `pattern` and `message`. The default entry is `krateo.io/display-name` (1 to 64 characters: letters, digits, spaces and
   `. , & ' ’ ( ) / -`, starting with a letter or digit, ending with a letter, digit, dot or `)`). A value is checked only
@@ -124,13 +128,13 @@ For an UPDATE of a Namespace by a member of the guard groups, the only changes a
 
 Anything else is refused with a message, and a patch that mixes an allowed and a refused change is refused as a whole.
 Service accounts (group `system:serviceaccounts`) and every user outside the guard groups, controllers included, are
-not affected. The policy is admission-only. Kyverno copies its group condition onto its webhook (seen live), and the
-webhook fails closed: if Kyverno is down, Namespace updates by the guard groups are refused, and nobody else is affected.
+not affected. The native policy is evaluated by the API server and applies to every namespace; the Kyverno policy adds the finer tag rule
+and is admission-only.
 
 It guards the group, not the grant. Where members of the guard groups already hold wider rights on namespaces through
 another binding (a cluster-admin binding, for example), the guard holds them to the same rule on UPDATE; the chart takes no
 existing right away from anyone, so check the platform's own bindings for that group before switching it on.
-`tests/e2e-scope-kind.sh` step G proves it on Kyverno 3.9.2 with controls (the tag passes; pod-security, the tenant label,
+`tests/e2e-scope-kind.sh` step G proves the Kyverno policy on Kyverno 3.9.2 with controls (the tag passes; pod-security, the tenant label,
 other annotations and a forbidden key named by a tag policy are refused; a service account and a user outside the groups
 pass; without the guard policy the same pod-security patch is accepted; the display-name cases; rename-only mode).
 

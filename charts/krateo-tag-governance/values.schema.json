@@ -167,6 +167,13 @@
               "title": "enabled",
               "description": "Render the guard and the patch grant"
             },
+            "enforceAfterSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 10,
+              "title": "enforceAfterSeconds",
+              "description": "The grant (patch on namespaces) is rendered only once the native guard's binding has existed this many seconds: the API server enforces a new binding about a second after it exists (measured). Not read when there is no cluster to ask (helm template)."
+            },
             "groups": {
               "type": "array",
               "default": [],

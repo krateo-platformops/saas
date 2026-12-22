@@ -65,3 +65,23 @@ Returns a JSON list.
 {{- range .Values.governance.namespaceGuard.neverAllowedKeys }}{{ $k = append $k (lower .) }}{{ end -}}
 {{- toJson $k -}}
 {{- end -}}
+
+{{- /* The name of the native Namespace guard (ValidatingAdmissionPolicy and its binding). */ -}}
+{{- define "krateo-tag-governance.nativeGuardName" -}}
+{{ .Release.Name }}-namespace-guard-native
+{{- end -}}
+
+{{- /* "true" when the grant may be rendered: the native guard AND its binding already exist in the cluster, and the binding is at least
+       .Values.governance.namespaceGuard.enforceAfterSeconds old (the limit first, then the grant: measured, the API server enforces a new binding
+       about a second after it exists), or there is no cluster to ask (helm template: kube-system is not found), where everything is rendered
+       and both carry a sync wave. */ -}}
+{{- define "krateo-tag-governance.nativeGuardPresent" -}}
+{{- $n := include "krateo-tag-governance.nativeGuardName" . -}}
+{{- $p := lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" $n -}}
+{{- $b := lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicyBinding" "" $n -}}
+{{- if and $p $b -}}
+{{- $age := 0 -}}
+{{- with $b.metadata.creationTimestamp }}{{ $age = sub (now).Unix (toDate "2006-01-02T15:04:05Z" .).Unix }}{{ end -}}
+{{- if ge (int $age) (int .Values.governance.namespaceGuard.enforceAfterSeconds) }}true{{ end -}}
+{{- else if not (lookup "v1" "Namespace" "" "kube-system") }}true{{ end -}}
+{{- end -}}
