@@ -17,6 +17,19 @@ remediate or delegate. Kyverno only (never OPA).
 
    `action: Audit | Enforce` maps to `validationActions: [Audit] | [Deny]`, with
    background evaluation on.
+   - **Scope:** where the policy applies, a field of the form (`scope`), recorded on the policy as
+     `krateo.io/tag-scope`: `all` (every namespace, the default, and what a policy without the field means: its
+     rendering is unchanged), `tenants` (only namespaces carrying the tenant label, `governance.scope.tenantLabel`,
+     default `krateo.io/tenant=true`) or `chosen` (a list of namespaces the person picks from the namespaces that carry
+     the tenant label, read as that person). It is rendered as `matchConstraints.namespaceSelector` of the
+     ValidatingPolicy: a Namespace object is judged by its own labels and a Deployment by the namespace it is in, so
+     "every customer area carries `cost-center`" does not report `krateo-system`, `kyverno` or `cert-manager`.
+     `tests/e2e-scope-kind.sh` proves this on Kyverno 3.9.2, including a planted policy with the scope ignored.
+     An empty list for `chosen` is refused by the form.
+   - **Requirement level:** `severity` is `required` (the default) or `recommended`, recorded as
+     `krateo.io/tag-severity` and as the Kyverno severity annotation (`high` or `low`). Before this field a policy
+     was mandatory or not only through its action; now the list shows Required or Recommended per policy and per
+     violation. A recommended policy never denies: its action is always Audit, whatever is chosen.
    - **Governed kinds:** the form offers the kinds in `governance.kinds`, each with
      its API group, version and plural. A ValidatingPolicy resource rule needs all
      three, so a free-text Kind is not enough.
@@ -48,6 +61,9 @@ remediate or delegate. Kyverno only (never OPA).
 2. **Compliance RESTAction + Table** — flattens failed results from Kyverno
    `PolicyReports` / `ClusterPolicyReports` (tag policies selected by name prefix) into a
    non-compliance list.
+   The violation table carries the policy's Scope and Requirement, shows a Namespace under its own name, and has
+   two filters above it (scope and namespace, a Filters widget sharing the table's prefix; the filter options for
+   scope are the English words the cells carry).
 3. **Remediation Forms (act)** — merge-patch the tags (labels) of a non-compliant
    resource picked from the compliance list. One Form is rendered per entry of
    `governance.remediation.targets` (named
@@ -70,7 +86,7 @@ form writes. The chart ships exactly those verbs, as ClusterRoles bound to
 |---|---|
 | Tag policy | `create` `validatingpolicies.policies.kyverno.io` |
 | Delegation | `create` `events` |
-| Remediation | `patch` on each resource in `governance.remediation.targets` |
+| Remediation | `patch` on each resource in `governance.remediation.targets` (by default Deployments and Namespaces; a Namespace patch sends no namespace, `clusterScoped: true`) |
 
 No wildcards, no read/update/delete. The grants are cluster-scoped, so list platform
 administrator groups only: `system:*` groups and `*` are refused at render time, and
