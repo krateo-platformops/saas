@@ -76,3 +76,38 @@ for c in "$HERE"/tenant-admin/*/; do
   cp "$WORK/policies.yaml" "$WORK/cases/$name/"
 done
 kyverno test "$WORK/cases"
+
+# 4. The refusal texts name the field and the reason, never a value. A roles ConfigMap with a planted user name and a planted
+#    role is refused, and neither planted string is in what the guard says. Control: the previous texts (rendered back in) do
+#    print them, so this check can fail.
+cat > "$WORK/planted.yaml" <<'YAML'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tenant-roles
+  namespace: krateo-system
+data:
+  Planted_User_4711: planted-role-4712
+YAML
+python3 -I - "$WORK/policies.yaml" "$WORK/policies-old.yaml" <<'PY'
+import sys
+s = open(sys.argv[1]).read()
+new1 = [l for l in s.split("\n") if "entries have a value that is not one of" in l]
+new2 = [l for l in s.split("\n") if "entry keys are not a tenant user name" in l]
+assert len(new1) == 1 and len(new2) == 1, "FAIL  the new refusal texts are not rendered once each"
+ind = lambda l: l[:len(l) - len(l.lstrip())]
+s = s.replace(new1[0], ind(new1[0]) + 'variables.badRoles.map(u, u + "=" + variables.data[u]).join(", ")')
+s = s.replace(new2[0], ind(new2[0]) + 'variables.badUsers.join(", ")')
+open(sys.argv[2], "w").write(s)
+PY
+refusal() { kyverno apply "$1" --resource "$WORK/planted.yaml" --detailed-results 2>&1 || true; }
+refusal "$WORK/policies.yaml" > "$WORK/said-new.txt"
+refusal "$WORK/policies-old.yaml" > "$WORK/said-old.txt"
+if grep -qiE 'planted_user_4711|planted-role-4712' "$WORK/said-new.txt"; then
+  echo "FAIL  a planted value is in the refusal text"; cat "$WORK/said-new.txt"; exit 1
+fi
+grep -q 'tenant-roles' "$WORK/said-new.txt" && grep -qiE 'entries have a value|entry keys are not' "$WORK/said-new.txt" \
+  || { echo "FAIL  the refusal does not carry the new text"; cat "$WORK/said-new.txt"; exit 1; }
+grep -qiE 'planted_user_4711|planted-role-4712' "$WORK/said-old.txt" \
+  || { echo "FAIL  control: the previous texts did not print the planted values, so this check cannot fail"; cat "$WORK/said-old.txt"; exit 1; }
+echo "PASS  refusal texts carry no planted value (control: the previous texts do)"
