@@ -84,6 +84,11 @@ spec:
     - name: has-tenant-user
       expression: {{ printf "%s != \"\" || %s != \"\"" $annotation $label | quote }}
   variables:
+    # A namespace carrying identity.krateo.io/access=none gets no generated access: the binding is applied as an empty list,
+    # which removes the one this policy generated. Read from the trigger itself; any other value, or no label, leaves access
+    # as before.
+    - name: blocked
+      expression: 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'
     - name: binding
       expression: >-
         [
@@ -109,7 +114,7 @@ spec:
           }
         ]
   generate:
-    - expression: generator.Apply(object.metadata.name, variables.binding)
+    - expression: 'generator.Apply(object.metadata.name, variables.blocked ? [] : variables.binding)'
 ---
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy

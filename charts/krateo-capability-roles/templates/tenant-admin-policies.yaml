@@ -102,6 +102,11 @@ spec:
     - name: has-tenant-user
       expression: '{{ $ann }} != "" || {{ $lbl }} != ""'
   variables:
+    # A namespace carrying identity.krateo.io/access=none gets no generated access: the binding is applied as an empty list,
+    # which removes the one this policy generated. Read from the trigger itself; any other value, or no label, leaves access
+    # as before.
+    - name: blocked
+      expression: 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'
     - name: user
       expression: '({{ $ann }} != "" ? {{ $ann }} : {{ $lbl }})'
     - name: roles
@@ -127,7 +132,7 @@ spec:
     {{- end }}
     - name: bindings
       expression: >-
-        {{ if $ta.machineIdentities.strategies }}!variables.isMachine && {{ end }}variables.role in variables.roles && variables.role != {{ $tr.roleName | toJson }}
+        !variables.blocked && {{ if $ta.machineIdentities.strategies }}!variables.isMachine && {{ end }}variables.role in variables.roles && variables.role != {{ $tr.roleName | toJson }}
         ? [
             {
               "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
