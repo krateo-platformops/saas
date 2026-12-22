@@ -1,0 +1,5 @@
+namespacedStores:
+  - namespace: scratch-a
+    name: reader-store
+    remoteNamespace: platform-secrets
+    entries: [example-bucket-s3]

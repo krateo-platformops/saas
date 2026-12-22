@@ -1,0 +1,79 @@
+---
+# Source: krateo-secret-stores/templates/namespacedstores.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: reader-store
+  namespace: scratch-a
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+automountServiceAccountToken: false
+---
+# Source: krateo-secret-stores/templates/namespacedstores.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eso-scratch-a-reader-store-read
+  namespace: platform-secrets
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+    resourceNames:
+      - example-bucket-s3
+---
+# Source: krateo-secret-stores/templates/namespacedstores.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eso-scratch-a-reader-store-read
+  namespace: platform-secrets
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: eso-scratch-a-reader-store-read
+subjects:
+  - kind: ServiceAccount
+    name: reader-store
+    namespace: scratch-a
+---
+# Source: krateo-secret-stores/templates/namespacedstores.yaml
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: reader-store
+  namespace: scratch-a
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+spec:
+  provider:
+    kubernetes:
+      remoteNamespace: platform-secrets
+      server:
+        caProvider:
+          type: ConfigMap
+          name: kube-root-ca.crt
+          key: ca.crt
+      auth:
+        serviceAccount:
+          name: reader-store

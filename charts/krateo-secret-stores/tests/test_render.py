@@ -437,5 +437,62 @@ nsd = [d for d in docs_of(render(v)) if d["kind"] == "Namespace"][0]
 check(nsd["metadata"]["labels"]["team"] == "platform" and nsd["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "baseline",
       "namespaceLabels merge over the default and win")
 
+# ---- namespacedStores: a SecretStore in one namespace that reads exactly the named Secrets of another ----
+def ns_values():
+    return copy.deepcopy(yaml.safe_load(open(os.path.join(GOLDEN, "namespaced-stores.values.yaml"))))
+
+
+r = render(path=os.path.join(GOLDEN, "namespaced-stores.values.yaml"))
+check(r.returncode == 0, "namespacedStores golden renders on its own (no ClusterSecretStore needed)" + (f": {r.stderr}" if r.returncode else ""))
+with open(os.path.join(GOLDEN, "namespaced-stores.rendered.yaml")) as f:
+    check(r.stdout == f.read().replace("CHART_VERSION", ver), "namespacedStores golden: output equals tests/golden/namespaced-stores.rendered.yaml")
+nds = docs_of(r)
+check(sorted(d["kind"] for d in nds) == ["Role", "RoleBinding", "SecretStore", "ServiceAccount"], "namespacedStores: exactly SecretStore, ServiceAccount, Role, RoleBinding")
+check(not any(d["kind"] in ("ClusterRole", "ClusterRoleBinding", "ClusterSecretStore", "Namespace") for d in nds), "namespacedStores: nothing cluster-scoped, no Namespace")
+role = [d for d in nds if d["kind"] == "Role"][0]
+check(role["metadata"]["namespace"] == "platform-secrets" and role["rules"] == [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"], "resourceNames": ["example-bucket-s3"]}],
+      "the Role is in the REMOTE namespace and is get on exactly the listed names")
+rb = [d for d in nds if d["kind"] == "RoleBinding"][0]
+check(rb["subjects"] == [{"kind": "ServiceAccount", "name": "reader-store", "namespace": "scratch-a"}], "the RoleBinding names the ServiceAccount of the store's own namespace")
+sa = [d for d in nds if d["kind"] == "ServiceAccount"][0]
+check(sa["metadata"]["namespace"] == "scratch-a" and sa.get("automountServiceAccountToken") is False, "the ServiceAccount is in the store's namespace and mounts no token")
+ss = [d for d in nds if d["kind"] == "SecretStore"][0]
+check(ss["apiVersion"] == "external-secrets.io/v1" and ss["metadata"]["namespace"] == "scratch-a", "the store is external-secrets.io/v1 SecretStore in its namespace")
+as_cluster = copy.deepcopy(ss); as_cluster["kind"] = "ClusterSecretStore"
+check(crd_errors(as_cluster) == [], "the SecretStore's spec validates against the real ESO CRD")
+# the two kinds together: neither changes the other
+v = ns_values(); v["stores"] = yaml.safe_load(open(os.path.join(GOLDEN, "gcpsm.values.yaml")))["stores"]
+both = render(v)
+check(both.returncode == 0 and sorted(d["kind"] for d in docs_of(both)) == ["ClusterSecretStore", "Role", "RoleBinding", "SecretStore", "ServiceAccount"],
+      "with a ClusterSecretStore too: both render, the ClusterSecretStore unchanged")
+
+
+def ns_refused(label, mutate, expect, schema_only=False):
+    v = ns_values()
+    check(render(v).returncode == 0, f"control for '{label}': the valid variant renders")
+    mutate(v)
+    r3 = render(v)
+    check(r3.returncode != 0 and expect in r3.stderr and r3.stdout.strip() == "", f"refused: namespacedStores {label}" + ("" if expect in r3.stderr else f" (stderr: {r3.stderr.strip()[:200]})"))
+    if not schema_only:
+        r4 = skip_schema(v)
+        check(r4.returncode != 0, f"template refusal without the schema: namespacedStores {label}")
+
+
+def nst(v): return v["namespacedStores"][0]
+
+
+ns_refused("empty entries", lambda v: nst(v).update({"entries": []}), "minItems: got 0, want 1")
+ns_refused("missing entries", lambda v: nst(v).pop("entries"), "missing property 'entries'")
+ns_refused("a wildcard", lambda v: nst(v).update({"entries": ["*"]}), "does not match")
+ns_refused("a slash", lambda v: nst(v).update({"entries": ["a/b"]}), "does not match")
+ns_refused("a duplicate entry", lambda v: nst(v).update({"entries": ["a-key", "a-key"]}), "twice")
+ns_refused("no remoteNamespace", lambda v: nst(v).pop("remoteNamespace"), "missing property 'remoteNamespace'")
+ns_refused("no namespace", lambda v: nst(v).pop("namespace"), "missing property 'namespace'")
+ns_refused("an unknown key", lambda v: nst(v).update({"verbs": ["list"]}), "additional properties 'verbs' not allowed")
+ns_refused("the same store twice", lambda v: v["namespacedStores"].append(copy.deepcopy(nst(v))), "twice")
+v = ns_values(); v["namespacedStores"].append(dict(copy.deepcopy(nst(v)), name="second-store", entries=["other-key"]))
+r5 = render(v)
+check(r5.returncode == 0 and len([d for d in docs_of(r5) if d["kind"] == "Role"]) == 2, "two stores in one namespace pair render, each with its own Role")
+
 print("FAIL" if failures else "PASS", f"({len(failures)} failures)")
 sys.exit(1 if failures else 0)

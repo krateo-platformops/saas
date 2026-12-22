@@ -1,0 +1,101 @@
+{{- /*
+Optional `namespacedStores`: one namespaced SecretStore (external-secrets.io/v1) per entry, for a namespace that must read a few named Secrets of
+another namespace without the platform's ClusterSecretStore being widened. Per entry it renders, and nothing cluster-scoped:
+  - a ServiceAccount in `namespace` (the identity the store signs in with; no token is mounted anywhere, External Secrets asks for one),
+  - the SecretStore `name` in `namespace`, provider `kubernetes`, reading `remoteNamespace` as that ServiceAccount,
+  - in `remoteNamespace`: a Role with `get` on exactly the Secret names in `entries` (no wildcard, no list) and a RoleBinding to that ServiceAccount.
+No existing right is widened; a ClusterSecretStore and `providerAccess` are untouched. The namespace of the store must exist when the release is
+applied (this chart does not create it, so it cannot clash with whatever owns it). An empty or invalid `entries` list is refused at render.
+Other secret managers (Vault, OpenBao, a cloud manager): this chart does not create their roles or policies; declare the SecretStore yourself and
+grant it exactly the entries it needs.
+*/ -}}
+{{- $root := . }}
+{{- $dnsName := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" }}
+{{- $dnsLabel := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }}
+{{- $seenStore := dict }}
+{{- range $i, $s := .Values.namespacedStores }}
+{{- $label := printf "namespacedStores[%d]" $i }}
+{{- if not (kindIs "map" $s) }}{{ fail (printf "krateo-secret-stores: %s must be an object {namespace, name, remoteNamespace, entries}" $label) }}{{ end }}
+{{- range $k, $_ := $s }}
+{{- if not (has $k (list "namespace" "name" "remoteNamespace" "entries" "serviceAccountName")) }}{{ fail (printf "krateo-secret-stores: %s: unknown key %q; it accepts only namespace, name, remoteNamespace, entries and serviceAccountName" $label $k) }}{{ end }}
+{{- end }}
+{{- range $k := (list "namespace" "name" "remoteNamespace") }}
+{{- $v := get $s $k }}
+{{- if not (and (kindIs "string" $v) (regexMatch $dnsLabel $v)) }}{{ fail (printf "krateo-secret-stores: %s: %s is required and must be a Kubernetes name (lower-case letters, digits, '-')" $label $k) }}{{ end }}
+{{- end }}
+{{- $saName := get $s "serviceAccountName" | default $s.name }}
+{{- if not (and (kindIs "string" $saName) (regexMatch $dnsName $saName)) }}{{ fail (printf "krateo-secret-stores: %s: serviceAccountName is not a valid name" $label) }}{{ end }}
+{{- $list := get $s "entries" }}
+{{- if not (and (kindIs "slice" $list) (gt (len $list) 0)) }}{{ fail (printf "krateo-secret-stores: %s (%s/%s): entries must be a non-empty list of Secret names (an empty list would grant nothing; there is no wildcard)" $label $s.namespace $s.name) }}{{ end }}
+{{- $seenEntry := dict }}
+{{- range $list }}
+{{- if not (and (kindIs "string" .) (regexMatch $dnsName .)) }}{{ fail (printf "krateo-secret-stores: %s: entries item %q is not a valid Secret name (lower-case letters, digits, '-' and '.'; no slash, no wildcard)" $label (toString .)) }}{{ end }}
+{{- if hasKey $seenEntry . }}{{ fail (printf "krateo-secret-stores: %s: entries lists %q twice" $label .) }}{{ end }}
+{{- $_ := set $seenEntry . true }}
+{{- end }}
+{{- $key := printf "%s/%s" $s.namespace $s.name }}
+{{- if hasKey $seenStore $key }}{{ fail (printf "krateo-secret-stores: namespacedStores lists the store %s twice" $key) }}{{ end }}
+{{- $_ := set $seenStore $key true }}
+{{- $roleName := printf "eso-%s-%s-read" $s.namespace $s.name }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $saName }}
+  namespace: {{ $s.namespace }}
+  labels:
+    {{- include "secret-stores.labels" $root | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $roleName }}
+  namespace: {{ $s.remoteNamespace }}
+  labels:
+    {{- include "secret-stores.labels" $root | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+    resourceNames:
+    {{- range $list }}
+      - {{ . }}
+    {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $roleName }}
+  namespace: {{ $s.remoteNamespace }}
+  labels:
+    {{- include "secret-stores.labels" $root | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $roleName }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $saName }}
+    namespace: {{ $s.namespace }}
+---
+apiVersion: external-secrets.io/v1
+kind: SecretStore
+metadata:
+  name: {{ $s.name }}
+  namespace: {{ $s.namespace }}
+  labels:
+    {{- include "secret-stores.labels" $root | nindent 4 }}
+spec:
+  provider:
+    kubernetes:
+      remoteNamespace: {{ $s.remoteNamespace }}
+      server:
+        caProvider:
+          type: ConfigMap
+          name: kube-root-ca.crt
+          key: ca.crt
+      auth:
+        serviceAccount:
+          name: {{ $saName }}
+{{- end }}
