@@ -178,7 +178,7 @@ for missing in ("endpoint", "region", "bucket"):
 # Control: the previous script (the first 300 bytes of the answer) is caught by the same check.
 import shutil
 PLANT = "PLANTED-BILLING-ROW-4711"
-OLD_LINE = ('    [ "$CODE" = 200 ] || fail "snowplow /export returned HTTP ${CODE}: $(head -c 300 "$OUT" 2>/dev/null | tr -d \'\\n\')"\n')
+OLD_LINE = ('[ "$CODE" = 200 ] || fail "snowplow /export returned HTTP ${CODE}: $(head -c 300 "$OUT" 2>/dev/null | tr -d \'\\n\')"\n')
 def run_export(script_text):
     d = tempfile.mkdtemp()
     try:
@@ -212,7 +212,7 @@ if shutil.which("jq"):
     check(rc == 1 and PLANT not in seen and "HTTP 502" in seen and "application/json" in seen and "E_BILLING" in seen,
           "a failing /export reports status, content type, length and an error code, and never the answer's text (Event and log)")
     ctl = script.replace(
-        script[script.index('    if [ "$CODE" != 200 ]; then'):script.index("    if grep -qi")], OLD_LINE)
+        script[script.index('if [ "$CODE" != 200 ]; then'):script.index("if grep -qi")], OLD_LINE)
     rc2, seen2 = run_export(ctl)
     check(PLANT in seen2, "control: the previous script (first 300 bytes of the answer) does put the planted value in the Event and the log")
 else:
