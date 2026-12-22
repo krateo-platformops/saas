@@ -193,6 +193,9 @@ jobs:
       - name: krateo-capability-roles end to end on kind
         run: charts/krateo-capability-roles/tests/e2e-kind.sh
 
+      - name: krateo-capability-roles access mark end to end on kind
+        run: charts/krateo-capability-roles/tests/e2e-no-access.sh
+
   # Tag-policy scope on Kyverno 3.9.2: an untagged customer area is reported, an internal one is not (planted: scope
   # ignored), chosen tenants, recommended never blocks, admission by scope, Apply tag and Delegate on a Namespace.
   chart-e2e-tag-scope:

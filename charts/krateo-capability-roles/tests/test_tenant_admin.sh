@@ -54,6 +54,12 @@ for s in vals["tenantAdmin"]["machineIdentities"]["strategies"]:
 assert ".data" not in bvars["isMachine"] and "authn.krateo.io/strategy" in bvars["isMachine"], \
     "FAIL  isMachine must read the strategy annotation and never the Secret's data"
 print("PASS  the binding skips machines, by the strategy annotation only")
+# the access label is a mandatory part of the AND chain, next to the machine condition, and the match is exact (no case folding)
+assert "&& !variables.blocked &&" in bvars["bindings"] and bvars["bindings"].lstrip().startswith("!variables.isMachine && !variables.blocked &&"), \
+    "FAIL  tenant-admin-binding: the access label is not part of the AND chain after the machine condition"
+assert bvars["blocked"].endswith('== "none"') and "lowerAscii" not in bvars["blocked"] and "upperAscii" not in bvars["blocked"], \
+    "FAIL  tenant-admin-binding: the access label match must be exact, value none"
+print("PASS  the admin binding reads the access label exactly (none)")
 assert "ClusterRoleBinding" not in allk, "FAIL  the chart renders a ClusterRoleBinding; tenant grants must be namespaced"
 print("PASS  chart renders no ClusterRoleBinding")
 PY
