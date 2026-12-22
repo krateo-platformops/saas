@@ -1,0 +1,104 @@
+{{- /*
+Optional, per store: the protected namespace and the narrow rights the External Secrets `kubernetes` provider needs to read
+named Secrets from it. Off unless a store carries `providerAccess`. Renders Namespace (optional), ServiceAccount, Role (get on
+the listed Secret names only) and RoleBinding, and nothing cluster-scoped.
+
+helm.sh/resource-policy: keep is fixed in this template on the Namespace, and ONLY on the Namespace, with no value that turns it
+off: deleting the namespace deletes every Secret in it, so the keys always stay. The ServiceAccount, Role and RoleBinding carry no
+keep on purpose: whoever removes the option or deletes the release expects the access to end, and a reinstall brings it back.
+Do not make the Namespace annotation conditional and do not add the annotation to the others.
+*/ -}}
+{{- $root := . }}
+{{- $names := dict }}
+{{- $dnsName := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$" }}
+{{- $dnsLabel := "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" }}
+{{- range $i, $s := .Values.stores }}
+{{- if and (kindIs "map" $s) (hasKey $s "providerAccess") }}
+{{- $label := printf "stores[%d] (%v)" $i $s.name }}
+{{- $pa := $s.providerAccess }}
+{{- if not (kindIs "map" $pa) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess must be an object with secretNames" $label) }}{{ end }}
+{{- range $k, $_ := $pa }}
+{{- if not (has $k (list "secretNames" "manageNamespace" "namespaceLabels")) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess has unknown key %q; it accepts only secretNames, manageNamespace and namespaceLabels (the keep policy is fixed, not a setting)" $label $k) }}{{ end }}
+{{- end }}
+{{- if not (and (kindIs "map" $s.provider) (hasKey $s.provider "kubernetes")) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess applies only to a store whose provider is `kubernetes`" $label) }}{{ end }}
+{{- $k8s := $s.provider.kubernetes }}
+{{- if not (kindIs "map" $k8s) }}{{ fail (printf "krateo-secret-stores: %s: provider.kubernetes must be an object" $label) }}{{ end }}
+{{- $ns := get $k8s "remoteNamespace" }}
+{{- if not (and (kindIs "string" $ns) (regexMatch $dnsLabel $ns)) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess needs provider.kubernetes.remoteNamespace, a namespace name" $label) }}{{ end }}
+{{- $auth := get $k8s "auth" }}
+{{- $sa := dict }}
+{{- if kindIs "map" $auth }}{{ $sa = (get $auth "serviceAccount") | default dict }}{{ end }}
+{{- if not (kindIs "map" $sa) }}{{ $sa = dict }}{{ end }}
+{{- $saName := get $sa "name" }}
+{{- $saNs := get $sa "namespace" }}
+{{- if not (and (kindIs "string" $saName) (regexMatch $dnsName $saName) (kindIs "string" $saNs) (regexMatch $dnsLabel $saNs)) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess needs provider.kubernetes.auth.serviceAccount with a name and a namespace" $label) }}{{ end }}
+{{- if ne $saNs $ns }}{{ fail (printf "krateo-secret-stores: %s: the ServiceAccount namespace (%s) must equal remoteNamespace (%s): the account that reads the Secrets lives in the protected namespace" $label $saNs $ns) }}{{ end }}
+{{- $list := get $pa "secretNames" }}
+{{- if not (and (kindIs "slice" $list) (gt (len $list) 0)) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess.secretNames must be a non-empty list of Secret names (an empty list would grant nothing; there is no wildcard)" $label) }}{{ end }}
+{{- $seenName := dict }}
+{{- range $list }}
+{{- if not (and (kindIs "string" .) (regexMatch $dnsName .)) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess.secretNames entry %q is not a valid Secret name (lower-case letters, digits, '-' and '.'; no slash, no wildcard)" $label (toString .)) }}{{ end }}
+{{- if hasKey $seenName . }}{{ fail (printf "krateo-secret-stores: %s: providerAccess.secretNames lists %q twice" $label .) }}{{ end }}
+{{- $_ := set $seenName . true }}
+{{- end }}
+{{- if hasKey $names $ns }}{{ fail (printf "krateo-secret-stores: %s: namespace %q already has providerAccess from another store" $label $ns) }}{{ end }}
+{{- $_ := set $names $ns true }}
+{{- $manage := true }}
+{{- if hasKey $pa "manageNamespace" }}{{ if not (kindIs "bool" $pa.manageNamespace) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess.manageNamespace must be true or false" $label) }}{{ end }}{{ $manage = $pa.manageNamespace }}{{ end }}
+{{- $nsLabels := dict "pod-security.kubernetes.io/enforce" "restricted" }}
+{{- if hasKey $pa "namespaceLabels" }}{{ if not (kindIs "map" $pa.namespaceLabels) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess.namespaceLabels must be an object of strings" $label) }}{{ end }}{{ $nsLabels = merge (dict) $pa.namespaceLabels $nsLabels }}{{ end }}
+{{- if $manage }}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    {{- toYaml $nsLabels | nindent 4 }}
+    {{- include "secret-stores.labels" $root | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $saName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "secret-stores.labels" $root | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $saName }}-read
+  namespace: {{ $ns }}
+  labels:
+    {{- include "secret-stores.labels" $root | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+    resourceNames:
+    {{- range $list }}
+      - {{ . }}
+    {{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $saName }}-read
+  namespace: {{ $ns }}
+  labels:
+    {{- include "secret-stores.labels" $root | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $saName }}-read
+subjects:
+  - kind: ServiceAccount
+    name: {{ $saName }}
+    namespace: {{ $ns }}
+{{- end }}
+{{- end }}

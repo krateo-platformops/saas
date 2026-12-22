@@ -36,6 +36,35 @@
               "minProperties": 1,
               "additionalProperties": true
             }
+          },
+          "providerAccess": {
+            "type": "object",
+            "description": "Optional, only for a store whose provider is `kubernetes`. Creates the protected namespace (optional), the ServiceAccount named in provider.kubernetes.auth.serviceAccount, a Role that allows `get` on exactly the listed Secret names, and a RoleBinding. The ServiceAccount namespace must equal provider.kubernetes.remoteNamespace. The objects are always kept when the release is deleted or the option removed (fixed, not a setting). Absent: nothing is created.",
+            "required": [
+              "secretNames"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "secretNames": {
+                "type": "array",
+                "minItems": 1,
+                "description": "Secret names (unique; the chart refuses a duplicate at render) the account may read (verb get, resourceNames). No wildcard, no slash; an empty list is refused.",
+                "items": {
+                  "$ref": "#/$defs/dnsName"
+                }
+              },
+              "manageNamespace": {
+                "type": "boolean",
+                "description": "Create the namespace too (true when omitted). Set false when something else creates it."
+              },
+              "namespaceLabels": {
+                "type": "object",
+                "description": "Labels on the namespace, merged over pod-security.kubernetes.io/enforce: restricted.",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "additionalProperties": false

@@ -1,0 +1,99 @@
+---
+# Source: krateo-secret-stores/templates/provideraccess.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: protected-secrets
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+  annotations:
+    helm.sh/resource-policy: keep
+---
+# Source: krateo-secret-stores/templates/provideraccess.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: eso-protected
+  namespace: protected-secrets
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+automountServiceAccountToken: false
+---
+# Source: krateo-secret-stores/templates/provideraccess.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: eso-protected-read
+  namespace: protected-secrets
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get]
+    resourceNames:
+      - example-bucket-s3
+      - example-app-key
+---
+# Source: krateo-secret-stores/templates/provideraccess.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: eso-protected-read
+  namespace: protected-secrets
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: eso-protected-read
+subjects:
+  - kind: ServiceAccount
+    name: eso-protected
+    namespace: protected-secrets
+---
+# Source: krateo-secret-stores/templates/clustersecretstore.yaml
+apiVersion: external-secrets.io/v1
+kind: ClusterSecretStore
+metadata:
+  name: app-secrets
+  labels:
+    helm.sh/chart: krateo-secret-stores-CHART_VERSION
+    app.kubernetes.io/name: krateo-secret-stores
+    app.kubernetes.io/instance: ss
+    app.kubernetes.io/managed-by: Helm
+    app.kubernetes.io/part-of: krateo-saas
+spec:
+  conditions:
+    - namespaces:
+      - app-system
+  provider:
+    kubernetes:
+      auth:
+        serviceAccount:
+          name: eso-protected
+          namespace: protected-secrets
+      remoteNamespace: protected-secrets
+      server:
+        caProvider:
+          key: ca.crt
+          name: kube-root-ca.crt
+          namespace: protected-secrets
+          type: ConfigMap

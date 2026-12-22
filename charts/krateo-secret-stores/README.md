@@ -19,9 +19,10 @@ declare in the block.
 |---|---|---|
 | `stores[].name` | yes | ClusterSecretStore name (DNS subdomain), unique across `stores` |
 | `stores[].provider` | yes | object with exactly one key (the ESO provider name, for example `vault`, `ovh`, `gcpsm`, `aws`) whose value is a non-empty object, passed to `spec.provider` unchanged |
+| `stores[].providerAccess` | no | only for the `kubernetes` provider: renders the protected namespace and its narrow rights. See `providerAccess` below |
 | `stores[].conditions` | **yes** | at least one condition, passed to `spec.conditions`; each is `namespaces`, `namespaceRegexes` or `namespaceSelector`, none empty. See below |
 
-A store accepts no other keys. Refusals at render time: empty `stores`, a `provider` that is not
+A store accepts no other keys than those above and `providerAccess` (below). Refusals at render time: empty `stores`, a `provider` that is not
 an object or has zero or several keys, an empty provider value, an unknown store key, a duplicate
 name, the removed shape (below) and inline credentials (below).
 
@@ -83,6 +84,66 @@ AWS Secrets Manager (service account token, no key material): see `tests/golden/
 The Secrets referenced are created out of band; this chart does not manage them. A `ClusterSecretStore`
 reference must name its `namespace`. An `ExternalSecret` then uses a store with
 `secretStoreRef: {kind: ClusterSecretStore, name: <name>}`.
+
+## `providerAccess`: the protected namespace for the `kubernetes` provider
+
+The External Secrets `kubernetes` provider reads Secrets from one namespace. A store of that provider may carry
+`providerAccess`, and the chart then also renders what the provider needs, so the whole store is declared in one place:
+
+| Field | Required | Notes |
+|---|---|---|
+| `stores[].providerAccess.secretNames` | yes | the Secret names the account may read: a non-empty list of Secret names, unique, lower-case letters, digits, `-` and `.`; no slash, no wildcard |
+| `stores[].providerAccess.manageNamespace` | no | create the namespace too (`true` when omitted); `false` when something else creates it |
+| `stores[].providerAccess.namespaceLabels` | no | labels on the namespace, merged over `pod-security.kubernetes.io/enforce: restricted` |
+
+It renders the Namespace (`provider.kubernetes.remoteNamespace`), the ServiceAccount named in
+`provider.kubernetes.auth.serviceAccount` (no token mounted), a Role `<serviceaccount>-read` that allows **only `get`** on the
+listed Secret names, and a RoleBinding. Nothing cluster-scoped is rendered. Without `providerAccess` none of it is rendered, and
+the option is off by default. The service account's namespace must equal `remoteNamespace`. A store without a
+`kubernetes` provider, an empty or duplicate list, a name with a slash or `*`, a missing `remoteNamespace` or service account, or
+two stores on one namespace are refused at render and by the schema, each with a test.
+
+```yaml
+stores:
+  - name: app-secrets
+    conditions: [{namespaces: [app-system]}]
+    provider:
+      kubernetes:
+        remoteNamespace: protected-secrets
+        server:
+          caProvider: {type: ConfigMap, name: kube-root-ca.crt, key: ca.crt, namespace: protected-secrets}
+        auth:
+          serviceAccount: {name: eso-protected, namespace: protected-secrets}
+    providerAccess:
+      secretNames: [example-bucket-s3, example-app-key]
+```
+
+**The keys always stay; the rights go with the option.** `helm.sh/resource-policy: keep` is written in the template on the
+Namespace and on nothing else, and no value turns it off, because deleting the namespace deletes every Secret in it. The
+ServiceAccount, Role and RoleBinding carry no keep on purpose: deleting the release or removing `providerAccess` ends the access,
+as whoever does it expects, and putting the option back (or reinstalling) brings it back within seconds, with the Secrets
+unchanged. A test fails if the namespace lacks the annotation or if one of the other three has it. The ClusterSecretStore carries
+no keep either. Copies that a store already synced into other namespaces stay there, with their last value, but are not
+refreshed any more once the access is gone (CI checks this). With `manageNamespace: false` nothing carries keep: the namespace
+is then somebody else's to protect.
+
+**Adding a name** means adding it to `secretNames` and rolling the values: the Role changes, with no restart, and a store that
+lacked the name can read it as soon as the Role has it. Removing a name removes the right the same way.
+
+**Taking over objects applied by hand.** If the namespace, service account, Role and RoleBinding already exist with the same
+names, the composition controller adopts them: no object is deleted or recreated (same UIDs), a Secret in the namespace is
+untouched, and Helm ownership is set. **A keep annotation that the existing ServiceAccount, Role or RoleBinding already carries (applied by
+hand, or by an earlier version) is NOT removed by Helm** (measured): the template renders none, so there is nothing to change. With it
+still there, removing the option or deleting the release leaves the rights behind. Remove it by hand before relying on the option:
+`kubectl -n <namespace> annotate serviceaccount/<name> role/<name>-read rolebinding/<name>-read helm.sh/resource-policy-` (CI job `chart-e2e-secret-stores-provider-access`, which also
+checks that deleting the composition and removing the option keep the namespace and its Secrets and remove the access, and that
+reinstalling brings the access back). Objects the chart does not render are not touched: in particular, the provider needs **no ClusterRole**. A
+ClusterRole and ClusterRoleBinding that only let the service account review its own rights are not needed (the store stays
+Ready without them), the chart does not render them, and if they were applied by hand they may be deleted afterwards.
+
+**Changing `remoteNamespace` later leaves the old namespace behind**, with its Secrets, because the namespace is kept; the
+ServiceAccount, Role and RoleBinding in it are removed. Nothing reads from it any more. Before the change, copy the Secrets to the new namespace; afterwards,
+check that nothing refers to the old one and delete it by hand.
 
 ## Conditions are required
 
@@ -177,6 +238,13 @@ differ), so no store is recreated or changed on upgrade; CI compares the two.
 composition, where the values travel through a CRD generated from `values.schema.json`. The job generates that CRD
 with core-provider's own generator, applies it on kind, and requires deep `ovh`, `vault` and `aws` provider blocks to
 read back identical, and the removed shape, two providers, an empty provider and a scalar provider value to be refused.
+
+`tests/e2e-provider-access.py` (CI job `chart-e2e-secret-stores-provider-access`): the chart installed as a composition under
+core-provider with External Secrets on kind. Arms: first install; adoption of hand-applied objects with a Secret in the namespace
+(same UIDs, same rules, Helm owner, keep on the namespace only, a hand-applied keep on the rights dropped, the Secret unchanged and read by a store); adding a name (a store that lacked it reads it);
+deleting the composition (the namespace and the Secret survive with the same UIDs, the ServiceAccount, Role and RoleBinding and the
+ClusterSecretStore are gone, the service account can no longer read, a copy synced earlier stays but is not refreshed, a reinstall brings
+the access back); removing and restoring the option.
 
 `python tests/test_render.py` (needs `helm`, PyYAML, jsonschema): defaults fail; each golden in `tests/golden/`
 (`gcpsm`, `ovh`, `vault`, `aws`) matches byte for byte and validates against the real ESO `ClusterSecretStore`
