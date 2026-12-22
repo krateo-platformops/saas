@@ -14,6 +14,7 @@ Requires: helm, python3 + PyYAML + jsonschema.
 """
 import copy
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -318,6 +319,123 @@ check(render(v).returncode == 0, "references, ids and a public caBundle are acce
 v = good()
 v["stores"][0]["provider"]["vault"]["auth"]["appRole"] = {"roleId": "r", "path": "approle", "hint": "plain-text-secret-value"}
 check(render(v).returncode == 0, "known limit: a literal under an innocuously named key is not detected")
+
+
+# ---- providerAccess: protected namespace, service account, Role (get on named Secrets), RoleBinding ----
+KEEP = "helm.sh/resource-policy"
+
+
+def access_values():
+    return copy.deepcopy(yaml.safe_load(open(os.path.join(GOLDEN, "kubernetes-access.values.yaml"))))
+
+
+def access_problems(r):
+    """What the fixed rules demand of a render: the four kinds, the keep annotation on the Namespace and its ABSENCE on the
+    ServiceAccount, Role and RoleBinding (the keys stay, the rights go with the option), exactly get on the listed names, no
+    cluster-scoped RBAC. Returns a list of problems, empty when the render is right."""
+    out = []
+    ds = docs_of(r)
+    kinds = sorted(d["kind"] for d in ds)
+    if kinds != sorted(["ClusterSecretStore", "Namespace", "Role", "RoleBinding", "ServiceAccount"]):
+        out.append(f"kinds {kinds}")
+    for d in ds:
+        ann = (d["metadata"].get("annotations") or {}).get(KEEP)
+        if d["kind"] == "Namespace" and ann != "keep":
+            out.append(f"Namespace lacks {KEEP}: keep")
+        if d["kind"] in ("ServiceAccount", "Role", "RoleBinding") and ann is not None:
+            out.append(f"{d['kind']} carries {KEEP}: the access must end with the option")
+    role = [d for d in ds if d["kind"] == "Role"]
+    if role and role[0]["rules"] != [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["get"],
+                                     "resourceNames": ["example-bucket-s3", "example-app-key"]}]:
+        out.append(f"rules {role[0]['rules']}")
+    return out
+
+
+r = render(path=os.path.join(GOLDEN, "kubernetes-access.values.yaml"))
+check(r.returncode == 0, "providerAccess golden renders" + (f": {r.stderr}" if r.returncode else ""))
+with open(os.path.join(GOLDEN, "kubernetes-access.rendered.yaml")) as f:
+    check(r.stdout == f.read().replace("CHART_VERSION", ver), "providerAccess golden: output equals tests/golden/kubernetes-access.rendered.yaml")
+check(access_problems(r) == [], f"providerAccess render: four kinds, keep on the namespace only, get on the listed names only ({access_problems(r)})")
+for d in docs_of(r):
+    if d["kind"] == "ClusterSecretStore":
+        check(crd_errors(d) == [], "providerAccess golden: the ClusterSecretStore validates against the real ESO CRD")
+ns_doc = [d for d in docs_of(r) if d["kind"] == "Namespace"][0]
+check(ns_doc["metadata"]["labels"].get("pod-security.kubernetes.io/enforce") == "restricted", "the namespace is restricted by default")
+sa_doc = [d for d in docs_of(r) if d["kind"] == "ServiceAccount"][0]
+check(sa_doc.get("automountServiceAccountToken") is False, "the ServiceAccount mounts no token")
+check(not any(d["kind"] in ("ClusterRole", "ClusterRoleBinding") for d in docs_of(r)), "no cluster-scoped RBAC is rendered")
+check(render(good()).returncode == 0 and "providerAccess" not in render(good()).stdout and
+      not any(k in render(good()).stdout for k in ("kind: Namespace", "kind: Role")), "without providerAccess nothing of it is rendered")
+
+# keep is fixed on the namespace: no value switches it off, and the check really depends on the annotations (mutations)
+for label, mut in (("keep: false", lambda v: v["stores"][0]["providerAccess"].update({"keep": False})),
+                   ("resourcePolicy: delete", lambda v: v["stores"][0]["providerAccess"].update({"resourcePolicy": "delete"}))):
+    v = access_values(); mut(v)
+    r2 = render(v)
+    check(r2.returncode != 0 and "not allowed" in r2.stderr, f"refused: providerAccess {label}: keep is not a setting")
+mut_dir = tempfile.mkdtemp()
+mut_chart = os.path.join(mut_dir, "chart")
+shutil.copytree(CHART, mut_chart)
+tpl = os.path.join(mut_chart, "templates", "provideraccess.yaml")
+src = open(tpl).read()
+MUT_ARGS = ["helm", "template", "ss", mut_chart, "-n", "krateo-system", "-f", os.path.join(GOLDEN, "kubernetes-access.values.yaml")]
+open(tpl, "w").write("\n".join(l for l in src.splitlines() if l.strip() != "helm.sh/resource-policy: keep") + "\n")
+m = subprocess.run(MUT_ARGS, capture_output=True, text=True)
+check(m.returncode == 0 and access_problems(m) != [], "MUTATION: with the keep annotation removed from the Namespace the check fails")
+open(tpl, "w").write(src.replace("  name: {{ $saName }}-read\n  namespace: {{ $ns }}\n  labels:", "  name: {{ $saName }}-read\n  namespace: {{ $ns }}\n  annotations:\n    helm.sh/resource-policy: keep\n  labels:", 1))
+m = subprocess.run(MUT_ARGS, capture_output=True, text=True)
+check(m.returncode == 0 and access_problems(m) != [], "MUTATION: with keep added to the Role the check fails")
+open(tpl, "w").write(src.replace("verbs: [get]", "verbs: [get, list]"))
+m = subprocess.run(MUT_ARGS, capture_output=True, text=True)
+check(m.returncode == 0 and access_problems(m) != [], "MUTATION: with a wider verb in the template the check fails")
+shutil.rmtree(mut_dir)
+
+
+def access_refused(label, mutate, expect):
+    v = access_values()
+    ctl = render(v)
+    check(ctl.returncode == 0, f"control for '{label}': the valid variant renders")
+    mutate(v)
+    r3 = render(v)
+    check(r3.returncode != 0 and expect in r3.stderr and r3.stdout.strip() == "", f"refused: providerAccess {label}" + ("" if expect in r3.stderr else f" (stderr: {r3.stderr.strip()[:200]})"))
+
+
+def st(v): return v["stores"][0]
+
+
+# the template says it too when the schema is skipped (a render path that does not validate)
+for label, names, expect in (("empty secretNames", [], "non-empty list of Secret names"), ("duplicate names", ["a-key", "a-key"], "twice"),
+                             ("a slash", ["x/y"], "not a valid Secret name"), ("a wildcard", ["*"], "not a valid Secret name")):
+    v = access_values(); v["stores"][0]["providerAccess"]["secretNames"] = names
+    r4 = skip_schema(v)
+    check(r4.returncode != 0 and expect in r4.stderr, f"template refusal without the schema: {label}")
+access_refused("empty secretNames", lambda v: st(v)["providerAccess"].update({"secretNames": []}), "minItems: got 0, want 1")
+access_refused("missing secretNames", lambda v: st(v)["providerAccess"].pop("secretNames"), "missing property 'secretNames'")
+access_refused("a name with a slash", lambda v: st(v)["providerAccess"].update({"secretNames": ["team/app-key"]}), "does not match")
+access_refused("a wildcard name", lambda v: st(v)["providerAccess"].update({"secretNames": ["*"]}), "does not match")
+access_refused("an upper-case name", lambda v: st(v)["providerAccess"].update({"secretNames": ["Bad_Name"]}), "does not match")
+access_refused("duplicate names", lambda v: st(v)["providerAccess"].update({"secretNames": ["a-key", "a-key"]}), "twice")
+access_refused("an unknown key", lambda v: st(v)["providerAccess"].update({"verbs": ["list"]}), "additional properties 'verbs' not allowed")
+access_refused("wrong provider", lambda v: st(v).update({"provider": {"vault": {"server": "https://v.example"}}}), "applies only to a store whose provider is `kubernetes`")
+access_refused("no remoteNamespace", lambda v: st(v)["provider"]["kubernetes"].pop("remoteNamespace"), "remoteNamespace")
+access_refused("no serviceAccount", lambda v: st(v)["provider"]["kubernetes"]["auth"].pop("serviceAccount"), "auth.serviceAccount")
+access_refused("service account in another namespace", lambda v: st(v)["provider"]["kubernetes"]["auth"]["serviceAccount"].update({"namespace": "elsewhere"}), "must equal remoteNamespace")
+
+
+def second_store(v):
+    t = copy.deepcopy(st(v)); t["name"] = "other"; v["stores"].append(t)
+
+
+access_refused("two stores on one namespace", second_store, "already has providerAccess")
+v = access_values()
+st(v)["providerAccess"]["manageNamespace"] = False
+check(render(v).returncode == 0 and "kind: Namespace" not in render(v).stdout and "resource-policy" not in render(v).stdout,
+      "manageNamespace: false renders no Namespace, and nothing carries keep")
+v = access_values()
+st(v)["providerAccess"]["namespaceLabels"] = {"team": "platform", "pod-security.kubernetes.io/enforce": "baseline"}
+nsd = [d for d in docs_of(render(v)) if d["kind"] == "Namespace"][0]
+check(nsd["metadata"]["labels"]["team"] == "platform" and nsd["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "baseline",
+      "namespaceLabels merge over the default and win")
 
 print("FAIL" if failures else "PASS", f"({len(failures)} failures)")
 sys.exit(1 if failures else 0)
