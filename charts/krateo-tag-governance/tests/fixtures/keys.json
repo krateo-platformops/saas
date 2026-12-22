@@ -47,6 +47,9 @@
     "schema.properties.message.descriptionKey": "app.tag-governance.policy-form.message-description",
     "schema.properties.pattern.descriptionKey": "app.tag-governance.policy-form.pattern-description",
     "schema.properties.ruleType.descriptionKey": "app.tag-governance.policy-form.rule-type-description",
+    "schema.properties.scope.descriptionKey": "app.tag-governance.policy-form.scope-description",
+    "schema.properties.scopeNamespaces.descriptionKey": "app.tag-governance.policy-form.scope-namespaces-description",
+    "schema.properties.severity.descriptionKey": "app.tag-governance.policy-form.severity-description",
     "schema.properties.tagKey.descriptionKey": "app.tag-governance.policy-form.tag-key-description",
     "schema.properties.tags.descriptionKey": "app.tag-governance.policy-form.tags-description",
     "schema.properties.title.descriptionKey": "app.tag-governance.policy-form.title-description"
@@ -75,6 +78,15 @@
   "Result/tg-tag-governance-no-violations": {
     "titleKey": "app.tag-governance.no-violations.title"
   },
+  "Select/tg-tag-governance-filter-namespace": {
+    "labelKey": "app.tag-governance.filters.namespace-label"
+  },
+  "Select/tg-tag-governance-filter-scope": {
+    "labelKey": "app.tag-governance.filters.scope-label",
+    "options[0].labelKey": "app.tag-governance.filters.scope-all",
+    "options[1].labelKey": "app.tag-governance.filters.scope-tenants",
+    "options[2].labelKey": "app.tag-governance.filters.scope-chosen"
+  },
   "Statistic/tg-tag-governance-violations": {
     "titleKey": "app.tag-governance.violations-stat.title"
   },
@@ -92,7 +104,9 @@
     "columns[1].titleKey": "app.tag-governance.policies-table.column-rule-type",
     "columns[2].titleKey": "app.tag-governance.policies-table.column-action",
     "columns[3].titleKey": "app.tag-governance.policies-table.column-governed-kinds",
-    "columns[4].titleKey": "app.tag-governance.policies-table.column-status"
+    "columns[4].titleKey": "app.tag-governance.policies-table.column-scope",
+    "columns[5].titleKey": "app.tag-governance.policies-table.column-requirement",
+    "columns[6].titleKey": "app.tag-governance.policies-table.column-status"
   },
   "Table/tg-tag-governance-violations-table": {
     "actions.openDrawer[0].titleKey": "app.tag-governance.violations-table.drawer-fix-tag-title",
@@ -101,8 +115,10 @@
     "columns[1].titleKey": "app.tag-governance.violations-table.column-kind",
     "columns[2].titleKey": "app.tag-governance.violations-table.column-name",
     "columns[3].titleKey": "app.tag-governance.violations-table.column-namespace",
-    "columns[4].titleKey": "app.tag-governance.violations-table.column-severity",
-    "columns[5].titleKey": "app.tag-governance.violations-table.column-message",
+    "columns[4].titleKey": "app.tag-governance.violations-table.column-scope",
+    "columns[5].titleKey": "app.tag-governance.violations-table.column-requirement",
+    "columns[6].titleKey": "app.tag-governance.violations-table.column-severity",
+    "columns[7].titleKey": "app.tag-governance.violations-table.column-message",
     "rowActions[0].labelKey": "app.tag-governance.violations-table.action-fix-tag",
     "rowActions[1].labelKey": "app.tag-governance.violations-table.action-delegate"
   }

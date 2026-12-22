@@ -170,13 +170,13 @@ check(para["spec"]["widgetData"]["text"] == "Creates a cluster-scoped policy nam
 check(any(r["name"].endswith("tag-policy-form") for r in card["spec"]["resourcesRefs"]["items"]), "the Card holds the existing form unchanged")
 vt = next(d for d in on if d["kind"] == "Table" and d["metadata"]["name"].endswith("violations-table"))
 cf = json.dumps(vt["spec"]["widgetDataTemplate"])
-check('valueKey:\\"canFix\\"' in cf and '[\\"Deployment\\"]' in cf, "violations rows carry a canFix cell derived from governance.remediation.targets")
+check('valueKey:\\"canFix\\"' in cf and '[\\"Deployment\\",\\"Namespace\\"]' in cf, "violations rows carry a canFix cell derived from governance.remediation.targets")
 vt_expr = vt["spec"]["widgetDataTemplate"][0]["expression"].strip()[2:-1]
 cells = json.loads(run(["jq", "-c", vt_expr], input=json.dumps({"violations": [
     {"resourceKind": "Deployment", "resourceNamespace": "a"}, {"resourceKind": "Namespace", "resourceNamespace": ""},
     {"resourceKind": "Deployment", "resourceNamespace": ""}]})).stdout)
-check([[c["stringValue"] for c in r if c["valueKey"] == "canFix"][0] for r in cells] == ["true", "false", "false"],
-      "canFix is true only for a namespaced row of a remediable kind")
+check([[c["stringValue"] for c in r if c["valueKey"] == "canFix"][0] for r in cells] == ["true", "true", "false"],
+      "canFix is true for a namespaced row of a remediable kind and for a cluster-scoped remediable kind (Namespace), false for a namespaced kind with no namespace")
 
 # ---- human values, layout, styling ------------------------------------------------------------------
 pt = next(d for d in on if d["kind"] == "Table" and d["metadata"]["name"].endswith("policies-table"))

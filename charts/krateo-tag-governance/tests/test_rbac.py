@@ -48,7 +48,8 @@ check(roles["tg-tag-policy-author"] == [{"apiGroups": ["policies.kyverno.io"], "
       "policy author: create validatingpolicies.policies.kyverno.io, nothing else")
 check(roles["tg-tag-delegator"] == [{"apiGroups": [""], "resources": ["events"], "verbs": ["create"]}],
       "delegator: create events, nothing else")
-check(roles["tg-tag-remediator"] == [{"apiGroups": ["apps"], "resources": ["deployments"], "verbs": ["patch"]}],
+check(roles["tg-tag-remediator"] == [{"apiGroups": ["apps"], "resources": ["deployments"], "verbs": ["patch"]},
+                                      {"apiGroups": [""], "resources": ["namespaces"], "verbs": ["patch"]}],
       "remediator: patch on the configured remediation targets only")
 check(set(roles) == set(binds), "every ClusterRole has a binding of the same name")
 for name, b in binds.items():

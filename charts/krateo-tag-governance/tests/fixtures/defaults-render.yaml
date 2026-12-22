@@ -36,6 +36,9 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["patch"]
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["patch"]
 ---
 # Source: krateo-tag-governance/templates/rbac.admin.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -266,6 +269,30 @@ spec:
           enum:
             - Audit
             - Enforce
+        scope:
+          type: string
+          description: "Where the policy applies: all namespaces, tenants only, or a chosen list of tenants"
+          descriptionKey: app.tag-governance.policy-form.scope-description
+          default: all
+          enum:
+            - all
+            - tenants
+            - chosen
+        scopeNamespaces:
+          type: array
+          description: Tenants the policy applies to when the scope is Chosen tenants
+          descriptionKey: app.tag-governance.policy-form.scope-namespaces-description
+          items:
+            type: string
+            enum: []
+        severity:
+          type: string
+          description: Required (mandatory tags) or Recommended (reported, never blocks)
+          descriptionKey: app.tag-governance.policy-form.severity-description
+          default: required
+          enum:
+            - required
+            - recommended
         matchKinds:
           type: array
           description: Resource kinds the policy applies to
@@ -314,7 +341,13 @@ spec:
                 {
                   name: ("tag-policy-" + .json.name),
                   labels: { "krateo.io/tag-policy": "true" },
-                  annotations: { "krateo.io/title": (.json.title // .json.name), "krateo.io/rule-type": .json.ruleType }
+                  annotations: {
+                    "krateo.io/title": (.json.title // .json.name),
+                    "krateo.io/rule-type": .json.ruleType,
+                    "krateo.io/tag-scope": (.json.scope // "all"),
+                    "krateo.io/tag-severity": (.json.severity // "required"),
+                    "policies.kyverno.io/severity": (if (.json.severity // "required") == "recommended" then "low" else "high" end)
+                  }
                 }
               }
           - name: spec
@@ -322,10 +355,22 @@ spec:
               ${
                 ([{"apiVersion":"v1","kind":"Namespace","resource":"namespaces"},{"apiVersion":"apps/v1","kind":"Deployment","resource":"deployments"}]) as $kinds
                 | .json.ruleType as $type
+                | ("krateo.io/tenant") as $tenantKey
+                | ("true") as $tenantValue
+                | (.json.scope // "all") as $scope
+                | (.json.scopeNamespaces // []) as $chosen
+                | (.json.severity // "required") as $severity
+                | (if $scope == "tenants" then
+                     { namespaceSelector: { matchLabels: { ($tenantKey): $tenantValue } } }
+                   elif $scope == "chosen" then
+                     (if ($chosen | length) == 0 then error("Choose at least one namespace for the scope Chosen tenants.")
+                      else { namespaceSelector: { matchExpressions: [ { key: "kubernetes.io/metadata.name", operator: "In", values: $chosen } ] } } end)
+                   elif $scope == "all" then {}
+                   else error("Unknown scope " + $scope) end) as $selector
                 | {
-                    validationActions: (if .json.action == "Enforce" then ["Deny"] else ["Audit"] end),
+                    validationActions: (if .json.action == "Enforce" and $severity != "recommended" then ["Deny"] else ["Audit"] end),
                     evaluation: { background: { enabled: true } },
-                    matchConstraints: {
+                    matchConstraints: ({
                       resourceRules: [
                         (.json.matchKinds // [])[] as $m
                         | $kinds[] | select(.kind == $m)
@@ -336,7 +381,7 @@ spec:
                             resources: [ .resource ]
                           }
                       ]
-                    },
+                    } + $selector),
                     validations: [
                       if $type == "required-tags" then
                         {
@@ -364,6 +409,12 @@ spec:
               }
           headers:
           - "Content-Type: application/json"
+  widgetDataTemplate:
+    - forPath: schema.properties.scopeNamespaces.items.enum
+      expression: ${ .namespaces // [] }
+  apiRef:
+    name: tg-tag-scope-namespaces
+    namespace: krateo-tag-governance
   resourcesRefs:
     items:
       - id: validatingpolicy-to-post
@@ -455,6 +506,14 @@ spec:
     verb: GET
     continueOnError: true
     errorKey: clusterPolicyReportsError
+  # The policies themselves: each violation carries its policy's scope and requirement level, read from the
+  # policy annotations. A policy without them (created before scope and severity existed) is "all" and
+  # "required", so an older policy reads exactly as before.
+  - name: validatingPolicies
+    path: "/apis/policies.kyverno.io/v1/validatingpolicies"
+    verb: GET
+    continueOnError: true
+    errorKey: validatingPoliciesError
   # The offending resource is read from the result's own `resources` (aggregated
   # reports) or, failing that, from the report's `scope`. Kyverno's current
   # per-resource reports carry the identity ONLY in `scope` and omit
@@ -462,6 +521,14 @@ spec:
   # kind/name, which also left every remediation form's target list empty.
   filter: >
     (
+      [ (.validatingPolicies.items // [])[]
+        | { key: .metadata.name,
+            value: {
+              scope: (.metadata.annotations["krateo.io/tag-scope"] // "all"),
+              requirement: (.metadata.annotations["krateo.io/tag-severity"] // "required") } } ]
+      | from_entries
+    ) as $policyMeta
+    | (
       [
         ((.policyReports.items // []) + (.clusterPolicyReports.items // []))[]
         | (.metadata.namespace // "") as $reportNs
@@ -472,12 +539,15 @@ spec:
         | ((.resources // [])[0] // $scope) as $res
         | {
             policy: .policy,
+            scope: ($policyMeta[.policy].scope // "all"),
+            requirement: ($policyMeta[.policy].requirement // "required"),
             rule: (.rule // ""),
             severity: (.severity // ""),
             message: (.message // ""),
             resourceKind: ($res.kind // ""),
             resourceName: ($res.name // ""),
             resourceNamespace: ($res.namespace // $reportNs),
+            area: (if ($res.kind // "") == "Namespace" then ($res.name // "") else ($res.namespace // $reportNs) end),
             resourceApiVersion: ($res.apiVersion // "v1")
           }
       ]
@@ -486,6 +556,22 @@ spec:
         violations: $violations,
         targets: [ $violations[] | (.resourceNamespace + "/" + .resourceKind + "/" + .resourceName) ] | unique
       }
+---
+# Source: krateo-tag-governance/templates/restaction.tag-scope.yaml
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: tg-tag-scope-namespaces
+  namespace: krateo-tag-governance
+spec:
+  api:
+  - name: tenantNamespaces
+    path: "/api/v1/namespaces?labelSelector=krateo.io%2Ftenant%3Dtrue"
+    verb: GET
+    continueOnError: true
+    errorKey: tenantNamespacesError
+  filter: >
+    { namespaces: [ (.tenantNamespaces.items // [])[] | .metadata.name ] | sort }
 ---
 # Source: krateo-tag-governance/templates/table.tag-compliance.yaml
 apiVersion: widgets.templates.krateo.io/v1beta1
