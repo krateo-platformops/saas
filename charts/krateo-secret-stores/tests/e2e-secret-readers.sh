@@ -23,7 +23,7 @@ check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (want '$3', got '$2'
 cleanup() { rc=$?; kind delete cluster --name "$NAME" >/dev/null 2>&1; echo; echo "$N checks, $FAILS failed"; [ "$FAILS" = 0 ] || rc=1; exit "$rc"; }
 trap cleanup EXIT
 waitFor() { local t=$1; shift; local end=$((SECONDS+t)); while [ $SECONDS -lt $end ]; do "$@" && return 0; sleep 3; done; return 1; }
-kind create cluster --name "$NAME" --kubeconfig "$KC" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 180s >/dev/null 2>&1 || { echo "kind failed"; exit 1; }
+kind create cluster --name "$NAME" --kubeconfig "$KC" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 180s > "$SCRATCH/kind.log" 2>&1 || { tail -15 "$SCRATCH/kind.log"; echo "kind failed"; exit 1; }
 helm repo add eso https://charts.external-secrets.io >/dev/null 2>&1
 helm install eso eso/external-secrets --version "$ESO_VERSION" -n external-secrets --create-namespace --set installCRDs=true --wait --timeout 5m >/dev/null 2>&1 \
   && pass "External Secrets $ESO_VERSION installed" || { fail "install External Secrets"; exit 1; }
