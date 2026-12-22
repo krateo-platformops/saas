@@ -280,6 +280,8 @@ Secrets, and must never hold a cluster-scoped grant. With `tenantReader.enabled`
 | GeneratingPolicy `krateo-tenant-reader-binding` | `policies.kyverno.io/v1`. In every Namespace labeled `krateo.io/tenant: "true"` it creates the RoleBinding `krateo-tenant-reader` for `User:<krateo.io/tenant-user>`. It applies to existing tenants too (`generateExisting`), recreates the binding every time it is deleted (`synchronize`), and sees namespaces that Kyverno's background controller creates or updates, as tenant onboarding does (`skipBackgroundRequests: false`; Kyverno's default skips them). |
 | ValidatingPolicy `krateo-tenant-reader-guard` | `policies.kyverno.io/v1`, `Deny`. Rejects any ClusterRole aggregated into the tenant reader unless it only grants `get`/`list`/`watch`. Secrets, wildcard resources or API groups, `nonResourceURLs` and nested aggregation are all rejected. Background evaluation reports existing ClusterRoles too. |
 
+**Access label.** A tenant namespace carrying `identity.krateo.io/access: none` (exact value) gets no generated tenant reader and no generated tenant role binding, and the ones generated earlier are removed; any other value, or no label, leaves access as it was. The bindings are removed because `synchronize` is on for both policies: the policy applies an empty list for that namespace. A policy with `synchronize` off cannot remove what it generated, so there the label only stops new objects.
+
 Both policies use the `policies.kyverno.io/v1` API. The legacy `kyverno.io/v1`
 ClusterPolicy is deprecated from Kyverno 1.19 and is being removed (kyverno#17493).
 
