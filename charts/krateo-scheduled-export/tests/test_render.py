@@ -173,6 +173,51 @@ for missing in ("endpoint", "region", "bucket"):
     sk = {k: v for k, v in SINK.items() if k != missing}
     check(render({**VALUES, "sink": sk}).returncode != 0, f"schema rejects externalSecret enabled without sink.{missing}")
 
+# A failing /export is reported WITHOUT the answer's own text: the run.sh, run against a fake curl that answers 502 with a
+# planted body, must not put the body in its Event or its log, and must still name the status, the type and a short error code.
+# Control: the previous script (the first 300 bytes of the answer) is caught by the same check.
+import shutil
+PLANT = "PLANTED-BILLING-ROW-4711"
+OLD_LINE = ('[ "$CODE" = 200 ] || fail "snowplow /export returned HTTP ${CODE}: $(head -c 300 "$OUT" 2>/dev/null | tr -d \'\\n\')"\n')
+def run_export(script_text):
+    d = tempfile.mkdtemp()
+    try:
+        os.makedirs(f"{d}/sa"); os.makedirs(f"{d}/authn"); os.makedirs(f"{d}/work"); os.makedirs(f"{d}/bin")
+        open(f"{d}/sa/token", "w").write("t"); open(f"{d}/sa/ca.crt", "w").write("c"); open(f"{d}/authn/token", "w").write("t")
+        text = (script_text.replace("/var/run/secrets/kubernetes.io/serviceaccount", f"{d}/sa").replace("/var/run/secrets/authn", f"{d}/authn")
+                .replace("W=/work", f"W={d}/work").replace("/opt/jq/jq", "jq"))
+        open(f"{d}/run.sh", "w").write(text)
+        open(f"{d}/bin/curl", "w").write(f"""#!/bin/sh
+# fake curl: records every argument; the /export call writes a 502 answer holding a planted value
+echo "$*" >> {d}/curl.log
+case "$*" in
+  *serviceaccount/login*) echo '{{"accessToken":"x"}}'; exit 0;;
+  *"/export?"*) out=""; dump=""; prev=""
+    for a in "$@"; do [ "$prev" = -o ] && out="$a"; [ "$prev" = -D ] && dump="$a"; prev="$a"; done
+    printf '{{"code":"E_BILLING","detail":"%s"}}' "{PLANT}" > "$out"
+    printf 'HTTP/1.1 502\r\nContent-Type: application/json\r\n\r\n' > "$dump"; printf 502; exit 0;;
+esac
+exit 0
+""")
+        os.chmod(f"{d}/bin/curl", 0o755)
+        env = {"PATH": f"{d}/bin:" + os.environ["PATH"], "POD_NAMESPACE": "krateo-system", "CRONJOB": "cj", "FORMAT": "csv", "AUTHN_URL": "http://a",
+               "SNOWPLOW_URL": "http://s", "QUERY": "x=1", "S3_PREFIX": "p/", "EXPORT_NAME": "e", "S3_ACCESS_KEY": "k", "S3_SECRET_KEY": "s",
+               "S3_REGION": "r", "S3_ENDPOINT": "http://e", "S3_BUCKET": "b"}
+        r = subprocess.run(["sh", f"{d}/run.sh"], capture_output=True, text=True, env=env)
+        return r.returncode, r.stderr + open(f"{d}/curl.log").read()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+if shutil.which("jq"):
+    rc, seen = run_export(script)
+    check(rc == 1 and PLANT not in seen and "HTTP 502" in seen and "application/json" in seen and "E_BILLING" in seen,
+          "a failing /export reports status, content type, length and an error code, and never the answer's text (Event and log)")
+    ctl = script.replace(
+        script[script.index('if [ "$CODE" != 200 ]; then'):script.index("if grep -qi")], OLD_LINE)
+    rc2, seen2 = run_export(ctl)
+    check(PLANT in seen2, "control: the previous script (first 300 bytes of the answer) does put the planted value in the Event and the log")
+else:
+    check(False, "jq is needed for the failing-export check")
+
 print()
 if failures:
     print(f"{len(failures)} check(s) failed")

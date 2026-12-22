@@ -51,6 +51,11 @@ for p in gpols:
         sys.exit("FAIL  GeneratingPolicy %s: evaluation.orphanDownstreamOnPolicyDelete.enabled is %r, want true "
                  "(deleting the policy must not delete the generated RoleBindings)" % (p["metadata"]["name"], orphan))
     print("PASS  GeneratingPolicy %s orphans its RoleBindings on policy delete" % p["metadata"]["name"])
+    # the access label: read exactly (none), applied as an empty list
+    bl = {v["name"]: v["expression"] for v in p["spec"]["variables"]}.get("blocked", "")
+    if not bl.endswith('== "none"') or "lowerAscii" in bl or "upperAscii" in bl or "variables.blocked ? [] :" not in p["spec"]["generate"][0]["expression"]:
+        sys.exit("FAIL  GeneratingPolicy %s: the access label is not read exactly (none) or not applied as an empty list" % p["metadata"]["name"])
+    print("PASS  GeneratingPolicy %s reads the access label exactly (none)" % p["metadata"]["name"])
 PY
 # The orphan setting is a chart value: off renders false.
 off=$(helm template cr "$CHART" --set tenantReader.orphanDownstreamOnPolicyDelete=false \
