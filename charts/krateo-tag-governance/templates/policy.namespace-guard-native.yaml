@@ -12,7 +12,7 @@ excluded), the only changes allowed are
     label, and governance.namespaceGuard.neverAllowedKeys. Which of the other keys a tag policy names is the finer rule of the
     Kyverno policy (policy.namespace-guard.yaml), which this one does not replace;
   - the annotations listed in governance.namespaceGuard.allowedAnnotations, by exact name, with the same value rules as that policy;
-  - nothing in the spec.
+  - nothing in the spec, and no change to the owner references or the finalizers.
 */}}
 {{- if include "krateo-tag-governance.guardOn" . }}
 {{- $groups := include "krateo-tag-governance.guardGroups" . }}
@@ -96,6 +96,10 @@ spec:
 {{- end }}
     - expression: object.?spec.orValue({}) == oldObject.?spec.orValue({})
       message: "This grant changes only what the Namespace guard allows; the spec cannot be changed through it."
+    - expression: object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])
+      message: "This grant changes only what the Namespace guard allows; the owner references cannot be changed through it."
+    - expression: object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])
+      message: "This grant changes only what the Namespace guard allows; the finalizers cannot be changed through it."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

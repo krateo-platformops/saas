@@ -20,7 +20,7 @@ default rbac.groups), the only changes allowed are
   - the annotations listed in governance.namespaceGuard.allowedAnnotations, by exact name. A value is checked against
     that entry's pattern only when it changed (an older value never locks its namespace); removing the annotation is
     allowed; an empty value is refused ("remove the annotation instead").
-Anything else (any other label or annotation, the spec) is refused with a message. A patch that mixes an allowed and a
+Anything else (any other label or annotation, the spec, the owner references, the finalizers) is refused with a message. A patch that mixes an allowed and a
 refused change is refused as a whole.
 
 Who is not affected: service accounts (group system:serviceaccounts) and every user outside the guard groups, which
@@ -116,4 +116,8 @@ spec:
 {{- end }}
     - expression: object.?spec.orValue({}) == oldObject.?spec.orValue({})
       message: "This grant changes only what the Namespace guard allows; the spec cannot be changed through it."
+    - expression: object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])
+      message: "This grant changes only what the Namespace guard allows; the owner references cannot be changed through it."
+    - expression: object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])
+      message: "This grant changes only what the Namespace guard allows; the finalizers cannot be changed through it."
 {{- end }}

@@ -36,7 +36,7 @@ tests:
         "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicybindings}, namespaced: false}
       objects:
         - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
-        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicy, metadata: {name: t-namespace-guard-native}}
+        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicy, metadata: {name: t-namespace-guard-native, creationTimestamp: "2020-01-01T00:00:00Z"}}
         - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicyBinding, metadata: {name: t-namespace-guard-native, creationTimestamp: "2020-01-01T00:00:00Z"}}
     asserts:
       - hasDocuments: {count: 8}
@@ -65,7 +65,7 @@ tests:
         "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicybindings}, namespaced: false}
       objects:
         - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
-        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicy, metadata: {name: t-namespace-guard-native}}
+        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicy, metadata: {name: t-namespace-guard-native, creationTimestamp: "2020-01-01T00:00:00Z"}}
     asserts:
       # six documents without the grant (three roles, three bindings), eight with it (the grant is one ClusterRole and one ClusterRoleBinding)
       - hasDocuments: {count: 6}
@@ -96,3 +96,22 @@ tests:
       - matchRegex: {path: "spec.variables[3].expression", pattern: "kubernetes\\.io/"}
         template: templates/policy.namespace-guard-native.yaml
         documentIndex: 0
+  - it: a policy younger than the binding (replaced while the binding stayed) - no grant yet
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicybindings}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicy, metadata: {name: t-namespace-guard-native, creationTimestamp: "2999-01-01T00:00:00Z"}}
+        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicyBinding, metadata: {name: t-namespace-guard-native, creationTimestamp: "2020-01-01T00:00:00Z"}}
+    asserts:
+      - hasDocuments: {count: 6}
+        template: templates/rbac.admin.yaml
+  - it: the policy refuses a change to the owner references and to the finalizers
+    template: templates/policy.namespace-guard-native.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: "spec.validations[4].expression", value: "object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])"}
+      - equal: {path: "spec.validations[5].expression", value: "object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])"}

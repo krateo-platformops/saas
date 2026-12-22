@@ -4,10 +4,11 @@
 #
 #   - install 1 creates the ValidatingAdmissionPolicy and its binding and NOT the grant; its NOTES say to upgrade once more;
 #   - install 2 adds the grant;
-#   - planted: without the policy's binding the same forbidden patches are accepted (so the refusals are the policy, not RBAC);
-#   - the refusals: a pod-security label on kube-system and on another namespace, the tenant label, another annotation, a mixed patch;
-#   - the admissions: the display-name annotation (set, change, removal, null), and a service account and a user outside the guard
-#     groups holding the same grant;
+#   - control: without the policy's binding the same patches are accepted (so the refusals are the policy, not RBAC);
+#   - the refusals: a pod-security label on kube-system and on another namespace, the tenant label, another annotation, a mixed patch,
+#     a change to the owner references or the finalizers, the access label of identity-lifecycle;
+#   - the admissions: the display-name annotation (set, change, removal, null), and a service account (the access label, set and removed)
+#     and a user outside the guard groups holding the same grant;
 #   - the grant is dropped by the next render when the policy is gone (the limit first, then the grant).
 # The CRDs of the portal kinds and of Kyverno's ValidatingPolicy are stubs: Kyverno is not installed, so only the native policy acts.
 #
@@ -60,18 +61,18 @@ helm install "$REL" "$CHART" -n "$NS" "${VALUES[@]}" > "$S/install1.txt" 2>&1 ||
 kubectl get validatingadmissionpolicy "$POL" >/dev/null 2>&1 && pass "1: the native policy exists" || fail "1: no native policy"
 kubectl get validatingadmissionpolicybinding "$POL" >/dev/null 2>&1 && pass "1: its binding exists" || fail "1: no binding"
 kubectl get clusterrolebinding "$REL-tag-namespace-patcher" >/dev/null 2>&1 && fail "1: the grant exists before the policy was there" || pass "1: the grant is NOT rendered at the first install"
-grep -q "Run the upgrade once more" "$S/install1.txt" && pass "1: NOTES say to run the upgrade once more" || fail "1: NOTES do not say so"
+grep -q "run the upgrade once more" "$S/install1.txt" && pass "1: NOTES say to run the upgrade once more" || fail "1: NOTES do not say so"
 expect "$(kubectl get validatingadmissionpolicy "$POL" -o jsonpath='{.spec.failurePolicy}')" "Fail" "1: failurePolicy is Fail"
 expect "$(kubectl get validatingadmissionpolicybinding "$POL" -o jsonpath='{.spec.validationActions[0]}')" "Deny" "1: the binding denies"
 
 step "2. Second render, after the binding is old enough (enforceAfterSeconds, default 10): the grant"
 helm upgrade "$REL" "$CHART" -n "$NS" "${VALUES[@]}" > "$S/install1b.txt" 2>&1
 kubectl get clusterrolebinding "$REL-tag-namespace-patcher" >/dev/null 2>&1 && fail "2: the grant was rendered while the binding was younger than the minimum age" || pass "2: an upgrade right away does not render the grant yet"
-grep -q "Run the upgrade once more" "$S/install1b.txt" && pass "2: and NOTES still say so" || fail "2: NOTES say nothing"
+grep -q "run the upgrade once more" "$S/install1b.txt" && pass "2: and NOTES still say so" || fail "2: NOTES say nothing"
 sleep 12
 helm upgrade "$REL" "$CHART" -n "$NS" "${VALUES[@]}" > "$S/install2.txt" 2>&1 || { cat "$S/install2.txt"; fail "2: helm upgrade failed"; }
 kubectl get clusterrolebinding "$REL-tag-namespace-patcher" >/dev/null 2>&1 && pass "2: the grant exists" || fail "2: no grant"
-grep -q "Run the upgrade once more" "$S/install2.txt" && fail "2: NOTES still say to upgrade" || pass "2: NOTES are silent once the policy exists"
+grep -q "run the upgrade once more" "$S/install2.txt" && fail "2: NOTES still say to upgrade" || pass "2: NOTES are silent once the policy exists"
 
 alice=(--as alice --as-group admins); carol=(--as carol); sa=(--as system:serviceaccount:default:ns-editor)
 kubectl proxy --port=18092 "${alice[@]}" >/dev/null 2>&1 &
@@ -88,11 +89,19 @@ PS='{"metadata":{"labels":{"pod-security.kubernetes.io/enforce":"privileged"}}}'
 TN='{"metadata":{"labels":{"krateo.io/tenant":"false"}}}'
 AN='{"metadata":{"annotations":{"example/x":"1"}}}'
 
-step "3. Planted control: without the binding the same patches are accepted"
+step "3. Control: without the native binding the request is accepted"
 kubectl get validatingadmissionpolicybinding "$POL" -o yaml > "$S/binding.yaml"
 kubectl delete validatingadmissionpolicybinding "$POL" >/dev/null
 for _ in $(seq 1 60); do c=$(patchAs 18092 "$PS" kube-system); revert kube-system; [ "$c" = "200" ] && break; sleep 1; done
-expect "$c" "200" "3: planted - with no binding the pod-security patch on kube-system is accepted (RBAC alone cannot refuse it)"
+expect "$c" "200" "3: control: without the native binding the request is accepted (pod-security label on kube-system)"
+kubectl create clusterrole nsg-owner --verb=get --resource=namespaces >/dev/null
+OWNUID=$(kubectl get clusterrole nsg-owner -o jsonpath='{.metadata.uid}')
+OWN="{\"metadata\":{\"ownerReferences\":[{\"apiVersion\":\"rbac.authorization.k8s.io/v1\",\"kind\":\"ClusterRole\",\"name\":\"nsg-owner\",\"uid\":\"$OWNUID\"}]}}"
+FIN='{"metadata":{"finalizers":["example.com/probe"]}}'
+expect "$(patchAs 18092 "$FIN" plain-b)" "200" "3: control: without the native binding a finalizer is accepted (removed again below)"
+expect "$(patchAs 18092 '{"metadata":{"finalizers":null}}' plain-b)" "200" "3: control: ... and removed"
+expect "$(patchAs 18092 "$OWN" plain-b)" "200" "3: control: without the native binding an owner reference (to an existing owner) is accepted (removed again below)"
+expect "$(patchAs 18092 '{"metadata":{"ownerReferences":null}}' plain-b)" "200" "3: control: ... and removed"
 python3 -I - "$S/binding.yaml" <<'PY' | kubectl apply -f - >/dev/null
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
@@ -117,6 +126,9 @@ expect "$(refused 18092 "$AN" plain-b)" "refused" "4: another annotation elsewhe
 expect "$(refused 18092 '{"metadata":{"labels":{"node.kubernetes.io/probe":"x"}}}' plain-b)" "refused" "4: a kubernetes.io/ key"
 expect "$(refused 18092 '{"metadata":{"labels":{"krateo.io/x":"x"}}}' plain-b)" "refused" "4: a krateo.io/ key"
 expect "$(refused 18092 '{"metadata":{"annotations":{"krateo.io/display-name":"Ok","example/x":"1"}}}' plain-b)" "refused" "4: an allowed and a forbidden annotation in one patch"
+expect "$(refused 18092 "$FIN" plain-b)" "refused" "4: a finalizer added"
+expect "$(refused 18092 "$OWN" plain-b)" "refused" "4: an owner reference added"
+expect "$(refused 18092 '{"metadata":{"labels":{"identity.krateo.io/access":"none"}}}' plain-b)" "refused" "4: the access label of identity-lifecycle, set by a member of the guard groups"
 kubectl annotate ns plain-b example/x=1 >/dev/null
 expect "$(refused 18092 '{"metadata":{"annotations":null}}' plain-b)" "refused" "4: annotations: null while another annotation exists"
 for k in "" "$(printf 'a%.0s' $(seq 65))" "<script>"; do
@@ -136,6 +148,10 @@ expect "$(patchAs 18092 '{"spec":{"finalizers":["x"]}}' plain-b)" "200" "5: spec
 expect "$(kubectl get ns plain-b -o jsonpath='{.spec.finalizers[0]}')" "kubernetes" "5: ... and nothing changed"
 expect "$(patchAs 18094 "$PS" plain-b)" "200" "5: a service account holding the grant is not affected"
 kubectl label ns plain-b pod-security.kubernetes.io/enforce- >/dev/null
+AL='{"metadata":{"labels":{"identity.krateo.io/access":"none"}}}'
+expect "$(patchAs 18094 "$AL" plain-b)" "200" "5: a service account (identity-lifecycle) sets the access label"
+expect "$(refused 18092 '{"metadata":{"labels":{"identity.krateo.io/access":null}}}' plain-b)" "refused" "5: a member of the guard groups cannot remove it"
+expect "$(patchAs 18094 '{"metadata":{"labels":{"identity.krateo.io/access":null}}}' plain-b)" "200" "5: the service account removes it again"
 expect "$(patchAs 18093 "$PS" plain-b)" "200" "5: a user outside the guard groups holding the same grant is not in the guard"
 kubectl label ns plain-b pod-security.kubernetes.io/enforce- >/dev/null
 
@@ -147,6 +163,23 @@ sleep 12
 kubectl get clusterrolebinding "$REL-tag-namespace-patcher" >/dev/null 2>&1 && fail "6: the grant stays although the binding was missing at render" || pass "6: the grant was dropped by that render (the binding was missing)"
 helm upgrade "$REL" "$CHART" -n "$NS" "${VALUES[@]}" >/dev/null 2>&1
 kubectl get clusterrolebinding "$REL-tag-namespace-patcher" >/dev/null 2>&1 && pass "6: and returned at the next render" || fail "6: the grant did not return"
+# the age counts from the younger of the policy and the binding: the policy replaced while the binding stays
+sleep 12
+kubectl get validatingadmissionpolicy "$POL" -o yaml > "$S/policy.yaml"
+kubectl delete validatingadmissionpolicy "$POL" >/dev/null
+python3 -I - "$S/policy.yaml" <<'PY' | kubectl apply -f - >/dev/null
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+for k in ("uid", "resourceVersion", "creationTimestamp", "generation", "managedFields"):
+    d["metadata"].pop(k, None)
+d.pop("status", None)
+yaml.safe_dump(d, sys.stdout)
+PY
+helm upgrade "$REL" "$CHART" -n "$NS" "${VALUES[@]}" >/dev/null 2>&1
+kubectl get clusterrolebinding "$REL-tag-namespace-patcher" >/dev/null 2>&1 && fail "6: the grant stays although the policy is younger than the minimum age" || pass "6: a replaced policy (old binding) holds the grant back until the policy is old enough"
+sleep 12
+helm upgrade "$REL" "$CHART" -n "$NS" "${VALUES[@]}" >/dev/null 2>&1
+kubectl get clusterrolebinding "$REL-tag-namespace-patcher" >/dev/null 2>&1 && pass "6: and the grant returns once both are old enough" || fail "6: the grant did not return"
 
 step "7. Rename only (Apply tag off): no label at all"
 helm upgrade "$REL" "$CHART" -n "$NS" --set governance.namespaceGuard.enabled=true > "$S/rename.txt" 2>&1 || { echo "    helm upgrade (rename only) failed:"; tail -5 "$S/rename.txt"; }
@@ -160,6 +193,6 @@ kubectl get validatingadmissionpolicy "$POL" >/dev/null 2>&1 && fail "8: the pol
 kubectl get clusterrolebinding "$REL-tag-namespace-patcher" >/dev/null 2>&1 && fail "8: the grant remains" || pass "8: the grant is gone"
 
 helm uninstall "$REL" -n "$NS" >/dev/null 2>&1
-kubectl delete clusterrolebinding nsg-carol nsg-sa >/dev/null 2>&1; kubectl delete ns tenant-a plain-b >/dev/null 2>&1
+kubectl delete clusterrolebinding nsg-carol nsg-sa >/dev/null 2>&1; kubectl delete clusterrole nsg-owner >/dev/null 2>&1; kubectl delete ns tenant-a plain-b >/dev/null 2>&1
 echo
 if [ "$FAILS" = 0 ]; then echo "all native guard checks passed"; else echo "$FAILS check(s) FAILED"; exit 1; fi

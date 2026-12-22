@@ -104,7 +104,7 @@ the guard groups (`governance.namespaceGuard.groups`, default `rbac.groups`), an
 (`templates/policy.namespace-guard-native.yaml`, `failurePolicy: Fail`, every namespace), and a Kyverno `ValidatingPolicy`,
 `<release>-namespace-tag-guard` (`templates/policy.namespace-guard.yaml`) with the finer tag rule. The grant is rendered only once
 the native policy and its binding exist in the cluster: the first install creates the policy and prints a note in NOTES.txt, and one more
-`helm upgrade` (or the platform's next render) adds the grant. Reason: `patch` on
+`helm upgrade` (or the next render by whatever controller installs the chart) adds the grant. A policy binding has no readiness signal in the API; measured with ONE API server, it is enforced 0.85 to 1.04 s after it exists, so the grant waits until the younger of the policy and the binding is `governance.namespaceGuard.enforceAfterSeconds` (default 10) old. A managed control plane may run several API servers, each with its own delay. Reason: `patch` on
 namespaces also lets the holder change `pod-security.kubernetes.io/*` labels, the tenant label
 (`governance.scope.tenantLabel`) and the isolation labels, and RBAC cannot limit a patch to one label. Listing a
 Namespace by hand in `governance.remediation.targets` is refused: the grant never ships without the guard.
