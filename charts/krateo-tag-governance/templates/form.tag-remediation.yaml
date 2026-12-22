@@ -45,7 +45,9 @@ anything. Fail the render instead of shipping it. */}}
 {{- fail (printf "governance.remediation.targets: %s %s (%s) is not in governance.kinds; only governed kinds can have violations to remediate" $t.group $t.kind $t.resource) }}
 {{- end }}
 {{- end }}
+{{- /* A cluster-scoped target (Namespace) has no namespaced form: the portal's Fix tag drawer patches it with no namespace. */}}
 {{- range .Values.governance.remediation.targets }}
+{{- if not .clusterScoped }}
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Form
@@ -111,4 +113,5 @@ spec:
   apiRef:
     name: {{ $.Release.Name }}-tag-compliance
     namespace: {{ $.Values.portal.namespace }}
+{{- end }}
 {{- end }}

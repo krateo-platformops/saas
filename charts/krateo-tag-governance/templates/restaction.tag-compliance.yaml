@@ -27,6 +27,14 @@ spec:
     verb: GET
     continueOnError: true
     errorKey: clusterPolicyReportsError
+  # The policies themselves: each violation carries its policy's scope and requirement level, read from the
+  # policy annotations. A policy without them (created before scope and severity existed) is "all" and
+  # "required", so an older policy reads exactly as before.
+  - name: validatingPolicies
+    path: "/apis/policies.kyverno.io/v1/validatingpolicies"
+    verb: GET
+    continueOnError: true
+    errorKey: validatingPoliciesError
   # The offending resource is read from the result's own `resources` (aggregated
   # reports) or, failing that, from the report's `scope`. Kyverno's current
   # per-resource reports carry the identity ONLY in `scope` and omit
@@ -34,6 +42,14 @@ spec:
   # kind/name, which also left every remediation form's target list empty.
   filter: >
     (
+      [ (.validatingPolicies.items // [])[]
+        | { key: .metadata.name,
+            value: {
+              scope: (.metadata.annotations["krateo.io/tag-scope"] // "all"),
+              requirement: (.metadata.annotations["krateo.io/tag-severity"] // "required") } } ]
+      | from_entries
+    ) as $policyMeta
+    | (
       [
         ((.policyReports.items // []) + (.clusterPolicyReports.items // []))[]
         | (.metadata.namespace // "") as $reportNs
@@ -44,12 +60,15 @@ spec:
         | ((.resources // [])[0] // $scope) as $res
         | {
             policy: .policy,
+            scope: ($policyMeta[.policy].scope // "all"),
+            requirement: ($policyMeta[.policy].requirement // "required"),
             rule: (.rule // ""),
             severity: (.severity // ""),
             message: (.message // ""),
             resourceKind: ($res.kind // ""),
             resourceName: ($res.name // ""),
             resourceNamespace: ($res.namespace // $reportNs),
+            area: (if ($res.kind // "") == "Namespace" then ($res.name // "") else ($res.namespace // $reportNs) end),
             resourceApiVersion: ($res.apiVersion // "v1")
           }
       ]

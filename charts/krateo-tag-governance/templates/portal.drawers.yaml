@@ -130,15 +130,15 @@ spec:
     - forPath: actions.rest[0].payload
       expression: >-
         ${
-          (.rowNamespace // "") as $ns | (.rowName // "") as $n
-          | select($ns != "" and $n != "")
-          | { metadata: { name: $n, namespace: $ns } }
+          (.rowNamespace // "") as $ns | (.rowName // "") as $n | (.rowKind // "") as $k
+          | select($n != "" and ($ns != "" or ({{ $targets }} | map(select(.kind == $k and (.clusterScoped // false))) | length) > 0))
+          | { metadata: ({ name: $n } + (if $ns != "" then { namespace: $ns } else {} end)) }
         }
   resourcesRefsTemplate:
     - iterator: >-
         ${ (.rowKind // "") as $k | (.rowNamespace // "") as $ns | (.rowName // "") as $n | (.rowApiVersion // "") as $av
            | {{ $targets }}
-           | map(select(.kind == $k and $ns != "" and $n != "" and $av != "") | . + { ns: $ns, name: $n, version: $av }) }
+           | map(select(.kind == $k and ($ns != "" or (.clusterScoped // false)) and $n != "" and $av != "") | . + { ns: $ns, name: $n, version: $av }) }
       template:
         id: resource-to-patch
         apiVersion: ${ .version }

@@ -63,7 +63,7 @@
           "description": "Remediation form settings",
           "properties": {
             "targets": {
-              "description": "Namespaced resource types remediable from the portal, by group, kind and plural resource (never a version: the version is read from the violation's own resource at request time, so a blueprint version bump needs no change here). One remediation Form is rendered per entry. The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. Cluster-scoped kinds cannot be listed here because snowplow's /call only routes namespaced writes - delegate those violations instead.",
+              "description": "Resource types remediable from the portal, by group, kind and plural resource (never a version: the version is read from the violation's own resource at request time, so a blueprint version bump needs no change here). One remediation Form is rendered per entry. The plural `resource` is explicit - it is never inferred from the Kind, so irregular plurals (Ingress -> ingresses, NetworkPolicy -> networkpolicies) stay correct. A cluster-scoped kind (Namespace) is listed with clusterScoped: true; snowplow's /call routes it when the request carries no namespace.",
               "items": {
                 "additionalProperties": false,
                 "type": "object",
@@ -88,6 +88,12 @@
                     "type": "string",
                     "default": "deployments",
                     "title": "resource"
+                  },
+                  "clusterScoped": {
+                    "type": "boolean",
+                    "default": false,
+                    "title": "clusterScoped",
+                    "description": "The kind is cluster-scoped: its patch is sent with no namespace."
                   }
                 }
               },
@@ -103,6 +109,37 @@
           "description": "Page size for the non-compliance table",
           "title": "reportPageSize",
           "type": "integer"
+        },
+        "scope": {
+          "additionalProperties": false,
+          "description": "Scope of a tag policy. The policy form offers \"All namespaces\", \"Tenants only\" (namespaces carrying the tenant label below) and \"Chosen tenants\" (a list picked from the namespaces that carry it). A policy with no scope behaves as \"All namespaces\".",
+          "title": "scope",
+          "type": "object",
+          "properties": {
+            "tenantLabel": {
+              "additionalProperties": false,
+              "description": "The label that marks a tenant namespace. \"Tenants only\" selects namespaces carrying it (a Namespace is judged by its own labels, a Deployment by the namespace it is in), and the \"Chosen tenants\" picker lists the namespaces that carry it.",
+              "title": "tenantLabel",
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?/)?[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$",
+                  "default": "krateo.io/tenant",
+                  "title": "key",
+                  "description": "Label key"
+                },
+                "value": {
+                  "type": "string",
+                  "pattern": "^([A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?)?$",
+                  "default": "true",
+                  "title": "value",
+                  "description": "Label value"
+                }
+              }
+            }
+          }
         }
       },
       "title": "governance",

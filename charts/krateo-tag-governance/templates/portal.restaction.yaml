@@ -57,6 +57,9 @@ spec:
               kinds: ([ (.spec.matchConstraints.resourceRules // [])[] | (.resources // [])[] ]
                       | reduce .[] as $r ([]; if index($r) != null then . else . + [$r] end)
                       | map($kindOf[.] // .) | join(", ")),
+              scope: (.metadata.annotations["krateo.io/tag-scope"] // "all"),
+              scopeNamespaces: (([ (.spec.matchConstraints.namespaceSelector.matchExpressions // [])[] | select(.key == "kubernetes.io/metadata.name") | .values[] ]) | join(", ")),
+              requirement: (.metadata.annotations["krateo.io/tag-severity"] // "required"),
               ready: $ready,
               message: (.status.conditionStatus.message // "")
             }

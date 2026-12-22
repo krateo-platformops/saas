@@ -4,7 +4,8 @@ frontend widget CRDs declare (tests/test_portal.py validates them against the pi
 {{- $ns := .Values.portal.namespace }}
 {{- $rel := .Release.Name }}
 {{- $fixKinds := list }}
-{{- range .Values.governance.remediation.targets }}{{ $fixKinds = append $fixKinds .kind }}{{ end }}
+{{- $clusterFixKinds := list }}
+{{- range .Values.governance.remediation.targets }}{{ $fixKinds = append $fixKinds .kind }}{{ if .clusterScoped }}{{ $clusterFixKinds = append $clusterFixKinds .kind }}{{ end }}{{ end }}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: PageHeader
 metadata:
@@ -139,6 +140,14 @@ spec:
       titleKey: app.tag-governance.policies-table.column-governed-kinds
       valueKey: kinds
       width: 120
+    - title: Scope
+      titleKey: app.tag-governance.policies-table.column-scope
+      valueKey: scope
+      width: 110
+    - title: Requirement
+      titleKey: app.tag-governance.policies-table.column-requirement
+      valueKey: requirement
+      width: 100
     - title: Status
       titleKey: app.tag-governance.policies-table.column-status
       valueKey: status
@@ -156,6 +165,8 @@ spec:
               { valueKey:"ruleType", kind:"jsonSchemaType", type:"string", stringValue:(({"required-tags":"Required tags","allowed-values":"Allowed values","value-pattern":"Value pattern","naming-pattern":"Naming pattern"})[.ruleType // ""] // (.ruleType // "")) },
               { valueKey:"action", kind:"tag", type:"string", stringValue:.action, color:(if .action == "Enforce" then "orange" else "blue" end) },
               { valueKey:"kinds",  kind:"jsonSchemaType", type:"string", stringValue:(.kinds // "") },
+              { valueKey:"scope", kind:"jsonSchemaType", type:"string", stringValue:(({"all":"All namespaces","tenants":"Tenants only","chosen":"Chosen tenants"})[.scope // "all"] // "All namespaces"), secondaryText:(.scopeNamespaces // "") },
+              { valueKey:"requirement", kind:"tag", type:"string", stringValue:(if (.requirement // "required") == "recommended" then "Recommended" else "Required" end), color:(if (.requirement // "required") == "recommended" then "gray" else "blue" end) },
               { valueKey:"status", kind:"tag", type:"string",
                 stringValue:(if .ready then "Ready" else "NotReady" end),
                 color:(if .ready then "success" else "error" end),
@@ -178,6 +189,8 @@ spec:
     - {id: delegate-drawer, apiVersion: widgets.templates.krateo.io/v1beta1, resource: flexes, verb: GET, name: {{ $rel }}-tag-delegate-drawer, namespace: {{ $ns }}}
   widgetData:
     allowedResources: []
+    # The filters above the table (scope and namespace) share this prefix and filter its rows by valueKey.
+    prefix: {{ $rel }}-tag-violations
     columns:
     - title: Policy
       titleKey: app.tag-governance.violations-table.column-policy
@@ -191,6 +204,12 @@ spec:
     - title: Namespace
       titleKey: app.tag-governance.violations-table.column-namespace
       valueKey: resourceNamespace
+    - title: Scope
+      titleKey: app.tag-governance.violations-table.column-scope
+      valueKey: scope
+    - title: Requirement
+      titleKey: app.tag-governance.violations-table.column-requirement
+      valueKey: requirement
     - title: Severity
       titleKey: app.tag-governance.violations-table.column-severity
       valueKey: severity
@@ -234,13 +253,15 @@ spec:
               { valueKey:"policy",            kind:"jsonSchemaType", type:"string", stringValue:(.policy // "") },
               { valueKey:"resourceKind",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceKind // "") },
               { valueKey:"resourceName",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceName // "") },
-              { valueKey:"resourceNamespace", kind:"jsonSchemaType", type:"string", stringValue:(if (.resourceNamespace // "") == "" then "—" else .resourceNamespace end) },
+              { valueKey:"resourceNamespace", kind:"jsonSchemaType", type:"string", stringValue:(if (.area // "") == "" then "—" else .area end) },
+              { valueKey:"scope",             kind:"jsonSchemaType", type:"string", stringValue:(({"all":"All namespaces","tenants":"Tenants only","chosen":"Chosen tenants"})[.scope // "all"] // "All namespaces") },
+              { valueKey:"requirement",       kind:"tag", type:"string", stringValue:(if (.requirement // "required") == "recommended" then "Recommended" else "Required" end), color:(if (.requirement // "required") == "recommended" then "gray" else "blue" end) },
               { valueKey:"severity",          kind:"tag", type:"string", stringValue:(.severity // ""), color:(({"critical":"error","high":"error","medium":"warning","low":"gray"})[(.severity // "") | ascii_downcase] // "gray") },
               { valueKey:"message",           kind:"jsonSchemaType", type:"string", stringValue:(.message // "") },
               { valueKey:"rawNamespace",      kind:"jsonSchemaType", type:"string", stringValue:(.resourceNamespace // "") },
               { valueKey:"rawApiVersion",     kind:"jsonSchemaType", type:"string", stringValue:(.resourceApiVersion // "") },
               { valueKey:"canFix",            kind:"jsonSchemaType", type:"string",
-                stringValue:(if (.resourceNamespace // "") != "" and (.resourceKind as $k | {{ $fixKinds | toJson }} | index($k)) != null then "true" else "false" end) }
+                stringValue:(if ((.resourceNamespace // "") != "" or (.resourceKind as $k | {{ $clusterFixKinds | toJson }} | index($k)) != null) and (.resourceKind as $k | {{ $fixKinds | toJson }} | index($k)) != null then "true" else "false" end) }
           ])
         }
 ---
@@ -352,4 +373,58 @@ spec:
     textKey: app.tag-governance.heading-{{ $k }}.text
     level: 4
 {{- end }}
+---
+{{- /* Filters above the violations table: scope and namespace. Each control's name is the table valueKey it filters (the table's prefix is shared). */}}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Filters
+metadata:
+  name: {{ $rel }}-tag-governance-filters
+  namespace: {{ $ns }}
+spec:
+  resourcesRefs:
+    items:
+    - {id: scope, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: {{ $rel }}-tag-governance-filter-scope, namespace: {{ $ns }}}
+    - {id: namespace, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: {{ $rel }}-tag-governance-filter-namespace, namespace: {{ $ns }}}
+  widgetData:
+    allowedResources: [selects]
+    prefix: {{ $rel }}-tag-violations
+    items:
+    - resourceRefId: scope
+    - resourceRefId: namespace
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Select
+metadata:
+  name: {{ $rel }}-tag-governance-filter-scope
+  namespace: {{ $ns }}
+spec:
+  widgetData:
+    name: scope
+    label: Scope
+    labelKey: app.tag-governance.filters.scope-label
+    allowClear: true
+    options:
+    - {value: All namespaces, label: All namespaces, labelKey: app.tag-governance.filters.scope-all}
+    - {value: Tenants only, label: Tenants only, labelKey: app.tag-governance.filters.scope-tenants}
+    - {value: Chosen tenants, label: Chosen tenants, labelKey: app.tag-governance.filters.scope-chosen}
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Select
+metadata:
+  name: {{ $rel }}-tag-governance-filter-namespace
+  namespace: {{ $ns }}
+spec:
+  apiRef:
+    name: {{ $rel }}-tag-compliance
+    namespace: {{ $ns }}
+  widgetData:
+    name: resourceNamespace
+    label: Namespace
+    labelKey: app.tag-governance.filters.namespace-label
+    allowClear: true
+    options: []
+  widgetDataTemplate:
+    - forPath: options
+      expression: >-
+        ${ [ (.violations // [])[] | (.area // "") | select(. != "") ] | unique | map({ value: ., label: . }) }
 {{- end }}

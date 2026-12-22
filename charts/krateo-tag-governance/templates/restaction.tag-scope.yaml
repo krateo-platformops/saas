@@ -1,0 +1,19 @@
+{{- /*
+Scope picker data: the namespaces that carry the tenant label (governance.scope.tenantLabel), read as the
+signed-in person, so the "Chosen tenants" list offers only namespaces that person may list. The tag-policy
+form fills the enum of scopeNamespaces from `namespaces`.
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: {{ .Release.Name }}-tag-scope-namespaces
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  api:
+  - name: tenantNamespaces
+    path: {{ printf "/api/v1/namespaces?labelSelector=%s" (printf "%s=%s" .Values.governance.scope.tenantLabel.key .Values.governance.scope.tenantLabel.value | urlquery) | quote }}
+    verb: GET
+    continueOnError: true
+    errorKey: tenantNamespacesError
+  filter: >
+    { namespaces: [ (.tenantNamespaces.items // [])[] | .metadata.name ] | sort }
