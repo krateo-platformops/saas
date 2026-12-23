@@ -170,7 +170,7 @@ jobs:
   # the policies or uninstalling the chart leaves the generated RoleBindings (with a control).
   chart-e2e-kind:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -195,6 +195,9 @@ jobs:
 
       - name: krateo-capability-roles access mark end to end on kind
         run: charts/krateo-capability-roles/tests/e2e-no-access.sh
+
+      - name: krateo-capability-roles custom roles guard, portal read roles exception end to end on kind
+        run: charts/krateo-capability-roles/tests/e2e-portal-read.sh
 
   # Tag-policy scope on Kyverno 3.9.2: an untagged customer area is reported, an internal one is not (planted: scope
   # ignored), chosen tenants, recommended never blocks, admission by scope, Apply tag and Delegate on a Namespace.

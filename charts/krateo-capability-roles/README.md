@@ -176,6 +176,26 @@ page all key on the prefix AND the label, so a request named `tenant-admin` prod
 | `DeletingPolicy <release>-custom-roles-gc` | deletes a role whose request is gone, on `customRoles.gcSchedule` (every minute): prefix AND label AND no request of that name and uid |
 | `ValidatingAdmissionPolicy <release>-custom-roles-controllers` | the two Kyverno controllers may write a ClusterRole only if its name starts with the prefix AND it has the label; on DELETE the old object is read; on UPDATE the label must be on the old and the new object |
 
+**The second exception: the portal's read roles (`customRoles.portalAdminsRead.release`, default `portal`).** The portal
+chart's GeneratingPolicy `<release>-admins-read` writes one read ClusterRole per API group through the same background
+controller, so the policy above refused all of them (the portal's administrators then could not read a new API group). The
+policy now also admits that write, and only when EVERY one of these holds, never on the name alone:
+
+- the requester is Kyverno's **background** controller (the cleanup controller is refused, and the policy never applies to a person);
+- the object is a ClusterRole (the policy matches nothing else, and the controllers hold no grant on bindings) and the operation is create, update or delete;
+- the name is `<release>-admins-read-api-<version>.<group>` (version `vN`, `vNalphaN` or `vNbetaN`);
+- the label `portal.krateo.io/aggregate-to-admins-read` equals `<release>` and the label `portal.krateo.io/admins-read-group` is 32 hex characters;
+- the role has exactly ONE rule, with exactly ONE API group, the group in the name (never the core group `""`, never `*`), `resources: ["*"]`, and verbs only from `get`, `list`, `watch`; no other rule key (no `nonResourceURLs`, no `resourceNames`) and no `aggregationRule`;
+- on delete the name and labels are read from the old object, on update the old object must already be such a role (an ordinary role cannot be turned into one).
+
+What the policy cannot check: it has no hash function, so it checks that the group label has 32 hex characters, not that it equals
+the first 32 hex characters of `sha256(group)` (the portal's own tests pin that). A portal role may still not carry
+`rbac.authorization.k8s.io/aggregate-to-*` labels, so it cannot join a built-in role. Who else could use the exception: whoever can
+write a Kyverno policy can already make the background controller write roles (the premise above); the exception caps what that
+can be to a read of one non-core group, labelled for the portal's aggregation. An empty release switches the exception off.
+Proof: `tests/test_custom_roles.py` (render) and `tests/e2e-portal-read.sh` (a real cluster with the portal's policy and
+`customRoles` on together, each condition broken once and refused, custom roles unchanged).
+
 **Why `synchronize` is off.** With it on, Kyverno reverts the generated role to its own desired object (which
 has no `.rules`) every time the aggregation controller fills `.rules`, and the two write each other in a loop
 (measured: about 40 writes a second, `.rules` flipping between empty and filled, written by
