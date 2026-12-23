@@ -346,6 +346,23 @@ jobs:
   # `secretReaders`: a Role and RoleBinding in the remote namespace for a ServiceAccount of another namespace. External Secrets 2.15.0 on a
   # kind cluster the script creates itself: the listed entry arrives, another entry and another namespace are refused, get only, and the
   # platform's own ClusterSecretStore stays Ready when the consumer's objects or the readers are removed.
+  chart-e2e-secret-stores-external-secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@v1
+        with:
+          install_only: true
+
+      - name: krateo-secret-stores externalSecrets end to end (takeover of an existing Secret, rotation, removal keeps the Secrets)
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash charts/krateo-secret-stores/tests/e2e-external-secrets.sh
+
   chart-e2e-secret-stores-readers:
     runs-on: ubuntu-latest
     timeout-minutes: 30
