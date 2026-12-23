@@ -9,6 +9,8 @@
 #     a change to the owner references or the finalizers, the access label of identity-lifecycle;
 #   - the admissions: the display-name annotation (set, change, removal, null), and a service account (the access label, set and removed)
 #     and a user outside the guard groups holding the same grant;
+#   - a renderer that may not read the policies fails (an error, no grant); a made-up person holding the group system:serviceaccounts is guarded;
+#   - removal order, printed from helm's own output;
 #   - the grant is dropped by the next render when the policy is gone (the limit first, then the grant).
 # The CRDs of the portal kinds and of Kyverno's ValidatingPolicy are stubs: Kyverno is not installed, so only the native policy acts.
 #
@@ -74,6 +76,8 @@ helm upgrade "$REL" "$CHART" -n "$NS" "${VALUES[@]}" > "$S/install2.txt" 2>&1 ||
 kubectl get clusterrolebinding "$REL-tag-namespace-patcher" >/dev/null 2>&1 && pass "2: the grant exists" || fail "2: no grant"
 grep -q "run the upgrade once more" "$S/install2.txt" && fail "2: NOTES still say to upgrade" || pass "2: NOTES are silent once the policy exists"
 
+# a renderer without the right to read the policies: the lookup is an error, so the render fails and no grant is made
+helm upgrade "$REL" "$CHART" -n "$NS" "${VALUES[@]}" --dry-run=server --kube-as-user nobody > "$S/nobody.txt" 2>&1 && fail "2: a renderer that may not read the policies rendered anyway" || { grep -qi "forbidden" "$S/nobody.txt" && pass "2: a renderer that may not read the policies fails (forbidden), it does not render a grant" || fail "2: that render failed for another reason: $(tail -2 "$S/nobody.txt")"; }
 alice=(--as alice --as-group admins); carol=(--as carol); sa=(--as system:serviceaccount:default:ns-editor)
 kubectl proxy --port=18092 "${alice[@]}" >/dev/null 2>&1 &
 kubectl create clusterrolebinding nsg-carol --clusterrole="$REL-tag-namespace-patcher" --user=carol >/dev/null
@@ -81,6 +85,7 @@ kubectl -n default create serviceaccount ns-editor >/dev/null
 kubectl create clusterrolebinding nsg-sa --clusterrole="$REL-tag-namespace-patcher" --serviceaccount=default:ns-editor >/dev/null
 kubectl proxy --port=18093 "${carol[@]}" >/dev/null 2>&1 &
 kubectl proxy --port=18094 "${sa[@]}" >/dev/null 2>&1 &
+kubectl proxy --port=18095 --as mallory --as-group admins --as-group system:serviceaccounts >/dev/null 2>&1 &
 sleep 3
 patchAs() { curl -s -o "$S/patch.out" -w '%{http_code}' -X PATCH -H 'Content-Type: application/merge-patch+json' -d "$2" "http://127.0.0.1:$1/api/v1/namespaces/$3"; }
 revert() { kubectl label ns "$1" pod-security.kubernetes.io/enforce- cost-center- --overwrite >/dev/null 2>&1; kubectl annotate ns "$1" example/x- >/dev/null 2>&1; }
@@ -120,12 +125,14 @@ step "4. What is refused, in every namespace"
 expect "$(refused 18092 "$PS" kube-system)" "refused" "4: a pod-security label on kube-system"
 expect "$(refused 18092 "$PS" tenant-a)" "refused" "4: a pod-security label on a tenant namespace"
 expect "$(refused 18092 "$PS" plain-b)" "refused" "4: a pod-security label on a namespace without the tenant label"
+expect "$(refused 18095 "$PS" plain-b)" "refused" "4: a person who carries the group system:serviceaccounts besides a guard group is guarded"
 expect "$(refused 18092 "$TN" tenant-a)" "refused" "4: the tenant label"
 expect "$(refused 18092 "$AN" kube-system)" "refused" "4: another annotation on kube-system"
 expect "$(refused 18092 "$AN" plain-b)" "refused" "4: another annotation elsewhere"
 expect "$(refused 18092 '{"metadata":{"labels":{"node.kubernetes.io/probe":"x"}}}' plain-b)" "refused" "4: a kubernetes.io/ key"
 expect "$(refused 18092 '{"metadata":{"labels":{"krateo.io/x":"x"}}}' plain-b)" "refused" "4: a krateo.io/ key"
 expect "$(refused 18092 '{"metadata":{"annotations":{"krateo.io/display-name":"Ok","example/x":"1"}}}' plain-b)" "refused" "4: an allowed and a forbidden annotation in one patch"
+expect "$(refused 18092 '{"metadata":{"managedFields":[{}]}}' plain-b)" "refused" "4: a patch that resets managedFields"
 expect "$(refused 18092 "$FIN" plain-b)" "refused" "4: a finalizer added"
 expect "$(refused 18092 "$OWN" plain-b)" "refused" "4: an owner reference added"
 expect "$(refused 18092 '{"metadata":{"labels":{"identity.krateo.io/access":"none"}}}' plain-b)" "refused" "4: the access label of identity-lifecycle, set by a member of the guard groups"
@@ -144,6 +151,7 @@ expect "$(patchAs 18092 "{\"metadata\":{\"annotations\":{\"$DN\":\"Payments & Bi
 expect "$(patchAs 18092 "{\"metadata\":{\"annotations\":{\"$DN\":null}}}" plain-b)" "200" "5: null removes it"
 expect "$(patchAs 18092 "{\"metadata\":{\"annotations\":{\"$DN\":null}}}" plain-b)" "200" "5: null when already absent"
 expect "$(patchAs 18092 '{"metadata":{"labels":{"cost-center":"cc9"}}}' plain-b)" "200" "5: an ordinary label (the Kyverno policy decides among these; Kyverno is not here)"
+expect "$(patchAs 18092 "{\"metadata\":{\"annotations\":{\"$DN\":\"With Managers\"}}}" plain-b)" "200" "5: a permitted change is admitted although managedFields differ between old and new object"
 expect "$(patchAs 18092 '{"spec":{"finalizers":["x"]}}' plain-b)" "200" "5: spec.finalizers is accepted and changes nothing (the API ignores spec on this resource)"
 expect "$(kubectl get ns plain-b -o jsonpath='{.spec.finalizers[0]}')" "kubernetes" "5: ... and nothing changed"
 expect "$(patchAs 18094 "$PS" plain-b)" "200" "5: a service account holding the grant is not affected"
@@ -192,6 +200,22 @@ helm upgrade "$REL" "$CHART" -n "$NS" --reset-values > "$S/off.txt" 2>&1 || { ec
 kubectl get validatingadmissionpolicy "$POL" >/dev/null 2>&1 && fail "8: the policy remains" || pass "8: the policy is gone"
 kubectl get clusterrolebinding "$REL-tag-namespace-patcher" >/dev/null 2>&1 && fail "8: the grant remains" || pass "8: the grant is gone"
 
+step "9. Removal order, from helm's own output"
+helm upgrade --install "$REL" "$CHART" -n "$NS" "${VALUES[@]}" >/dev/null 2>&1; sleep 12
+helm upgrade "$REL" "$CHART" -n "$NS" "${VALUES[@]}" >/dev/null 2>&1
+helm uninstall "$REL" -n "$NS" --debug > "$S/uninstall.txt" 2>&1
+cp "$S/uninstall.txt" /tmp/results/uninstall.txt 2>/dev/null; grep -a -n "Deleting\|deleted\|delete" "$S/uninstall.txt" | cut -c1-200 | sed 's/^/    /' | head -40
+g=$(grep -a -n "tag-namespace-patcher" "$S/uninstall.txt" | head -1 | cut -d: -f1); v=$(grep -a -n "namespace-guard-native" "$S/uninstall.txt" | head -1 | cut -d: -f1)
+if [ -n "$g" ] && [ -n "$v" ]; then
+  [ "$g" -lt "$v" ] && pass "9: uninstall deletes the grant (line $g) before the policy (line $v)" || fail "9: uninstall deletes the policy (line $v) before the grant (line $g)"
+else fail "9: helm's output names neither (grant line '$g', policy line '$v')"; fi
+helm upgrade --install "$REL" "$CHART" -n "$NS" "${VALUES[@]}" >/dev/null 2>&1; sleep 12; helm upgrade "$REL" "$CHART" -n "$NS" "${VALUES[@]}" >/dev/null 2>&1
+helm upgrade "$REL" "$CHART" -n "$NS" --reset-values --debug > "$S/off2.txt" 2>&1
+cp "$S/off2.txt" /tmp/results/off2.txt 2>/dev/null; grep -a -n "Deleting\|deleted\|delete" "$S/off2.txt" | cut -c1-200 | sed 's/^/    /' | head -40
+g=$(grep -a -n "tag-namespace-patcher" "$S/off2.txt" | grep -a -i "delet" | head -1 | cut -d: -f1); v=$(grep -a -n "namespace-guard-native" "$S/off2.txt" | grep -a -i "delet" | head -1 | cut -d: -f1)
+if [ -n "$g" ] && [ -n "$v" ]; then
+  [ "$g" -lt "$v" ] && pass "9: the upgrade with the guard off deletes the grant (line $g) before the policy (line $v)" || fail "9: the upgrade with the guard off deletes the policy (line $v) before the grant (line $g)"
+else fail "9: the off-upgrade output names neither deletion (grant '$g', policy '$v')"; fi
 helm uninstall "$REL" -n "$NS" >/dev/null 2>&1
 kubectl delete clusterrolebinding nsg-carol nsg-sa >/dev/null 2>&1; kubectl delete clusterrole nsg-owner >/dev/null 2>&1; kubectl delete ns tenant-a plain-b >/dev/null 2>&1
 echo

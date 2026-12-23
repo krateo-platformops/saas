@@ -39,7 +39,7 @@ spec:
       expression: >-
         has(request.userInfo.groups)
         && request.userInfo.groups.exists(g, g in {{ $groups }})
-        && !request.userInfo.groups.exists(g, g == 'system:serviceaccounts')
+        && !(request.userInfo.username.startsWith('system:serviceaccount:') && request.userInfo.groups.exists(g, g == 'system:serviceaccounts'))
   variables:
     - name: oldLabels
       expression: oldObject.metadata.?labels.orValue({})
@@ -100,6 +100,8 @@ spec:
       message: "This grant changes only what the Namespace guard allows; the owner references cannot be changed through it."
     - expression: object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])
       message: "This grant changes only what the Namespace guard allows; the finalizers cannot be changed through it."
+    - expression: size(oldObject.metadata.?managedFields.orValue([])) == 0 || size(object.metadata.?managedFields.orValue([])) > 0
+      message: "This grant changes only what the Namespace guard allows; the field ownership record cannot be reset through it."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

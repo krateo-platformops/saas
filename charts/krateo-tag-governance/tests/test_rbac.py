@@ -25,7 +25,7 @@ def check(cond, msg):
 
 
 def render(*sets, expect_fail=False):
-    args = ["helm", "template", "tg", CHART, "-n", "krateo-system"]
+    args = ["helm", "template", "tg", CHART, "-n", "krateo-system", "--set", "governance.namespaceGuard.assumeEnforced=true"]
     for s in sets:
         args += ["--set", s]
     r = subprocess.run(args, capture_output=True, text=True)
@@ -129,6 +129,10 @@ check("tg-tag-remediator" not in r4 and "tg-tag-remediator" not in b4, "no remed
 r4, _ = grants(render("governance.remediation.targets=null", "governance.remediation.namespaces.enabled=true"))
 check("tg-tag-remediator" not in r4 and "tg-tag-namespace-patcher" in r4, "namespaces alone: no remediator, only the namespace patcher")
 
+# Without a cluster and without assumeEnforced there is no namespace grant (closed, not open).
+r = subprocess.run(["helm", "template", "tg", CHART, "-n", "krateo-system", "--set", "governance.namespaceGuard.enabled=true"], capture_output=True, text=True)
+check(r.returncode == 0 and "tag-namespace-patcher" not in r.stdout and "namespace-guard-native" in r.stdout, "no cluster and no assumeEnforced: the guard is rendered, the grant is not")
+
 # Disabled renders nothing.
 docs = render("rbac.enabled=false")
 check(not [d for d in docs if d["kind"] in ("ClusterRole", "ClusterRoleBinding")]
@@ -143,3 +147,10 @@ r = render("rbac.groups={}", expect_fail=True)
 check(r.returncode != 0, "an empty group list is refused by the schema")
 
 sys.exit(1 if failures else 0)
+
+
+# the chart asks the cluster for exactly two things, by name: the native policy and its binding (never a Namespace: that makes core-provider create it)
+import glob, re
+for f in glob.glob(CHART + "/templates/*"):
+    for m in re.finditer(r'lookup\s+"([^"]*)"\s+"([^"]*)"', open(f).read()):
+        check(m.group(2) in ("ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"), f"{f.split('/')[-1]}: lookup of {m.group(2)} is one of the two guard kinds")
