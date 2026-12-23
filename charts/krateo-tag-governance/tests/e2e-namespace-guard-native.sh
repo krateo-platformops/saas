@@ -210,6 +210,8 @@ if [ -n "$g" ] && [ -n "$v" ]; then
   [ "$g" -lt "$v" ] && pass "9: uninstall deletes the grant (line $g) before the policy (line $v)" || fail "9: uninstall deletes the policy (line $v) before the grant (line $g)"
 else fail "9: helm's output names neither (grant line '$g', policy line '$v')"; fi
 helm upgrade --install "$REL" "$CHART" -n "$NS" "${VALUES[@]}" >/dev/null 2>&1; sleep 12; helm upgrade "$REL" "$CHART" -n "$NS" "${VALUES[@]}" >/dev/null 2>&1
+sleep 3; helm upgrade "$REL" "$CHART" -n "$NS" "${VALUES[@]}" >/dev/null 2>&1
+kubectl get clusterrolebinding "$REL-tag-namespace-patcher" >/dev/null 2>&1 && pass "9: the grant exists before the guard is switched off" || fail "9: no grant before the off-upgrade (the order cannot be shown)"
 helm upgrade "$REL" "$CHART" -n "$NS" --reset-values --debug > "$S/off2.txt" 2>&1
 cp "$S/off2.txt" /tmp/results/off2.txt 2>/dev/null; grep -a -n "Deleting\|deleted\|delete" "$S/off2.txt" | cut -c1-200 | sed 's/^/    /' | head -40
 g=$(grep -a -n "tag-namespace-patcher" "$S/off2.txt" | grep -a -i "delet" | head -1 | cut -d: -f1); v=$(grep -a -n "namespace-guard-native" "$S/off2.txt" | grep -a -i "delet" | head -1 | cut -d: -f1)
