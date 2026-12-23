@@ -120,3 +120,27 @@ Arguments: dict "store" <name> "conditions" <list>
   {{- end -}}
 {{- end -}}
 {{- end }}
+
+{{/*
+What `externalSecrets` adds to ONE store: the namespaces its ExternalSecrets live in (they must be allowed by the store's conditions) and the
+remote keys they read (they must be listed in the Role of a `kubernetes` store). Returns JSON {"namespaces": [...], "keys": [...]}, both lists
+of strings in a stable order. Only reads entries that are objects; the entries themselves are validated in templates/externalsecrets.yaml, and
+any failure there aborts the whole render. Arguments: dict "root" <. > "store" <store name>
+*/}}
+{{- define "secret-stores.esFor" -}}
+{{- $one := len .root.Values.stores | eq 1 -}}
+{{- $first := "" -}}
+{{- if .root.Values.stores -}}{{- $first = (index .root.Values.stores 0).name | default "" -}}{{- end -}}
+{{- $ns := list -}}
+{{- $keys := list -}}
+{{- range (.root.Values.externalSecrets | default list) -}}
+  {{- if kindIs "map" . -}}
+  {{- $st := .store | default (ternary $first "" $one) -}}
+  {{- if eq $st $.store -}}
+    {{- if kindIs "string" .namespace -}}{{- $ns = append $ns .namespace -}}{{- end -}}
+    {{- if kindIs "string" .key -}}{{- $keys = append $keys .key -}}{{- end -}}
+  {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- dict "namespaces" (uniq (sortAlpha $ns)) "keys" (uniq $keys) | toJson -}}
+{{- end }}

@@ -410,7 +410,7 @@ for label, names, expect in (("empty secretNames", [], "non-empty list of Secret
     r4 = skip_schema(v)
     check(r4.returncode != 0 and expect in r4.stderr, f"template refusal without the schema: {label}")
 access_refused("empty secretNames", lambda v: st(v)["providerAccess"].update({"secretNames": []}), "minItems: got 0, want 1")
-access_refused("missing secretNames", lambda v: st(v)["providerAccess"].pop("secretNames"), "missing property 'secretNames'")
+access_refused("missing secretNames", lambda v: st(v)["providerAccess"].pop("secretNames"), "non-empty list of Secret names")
 access_refused("a name with a slash", lambda v: st(v)["providerAccess"].update({"secretNames": ["team/app-key"]}), "does not match")
 access_refused("a wildcard name", lambda v: st(v)["providerAccess"].update({"secretNames": ["*"]}), "does not match")
 access_refused("an upper-case name", lambda v: st(v)["providerAccess"].update({"secretNames": ["Bad_Name"]}), "does not match")
@@ -499,6 +499,96 @@ check(rd.returncode == 0 and skip_schema(v).returncode == 0, "a ServiceAccount n
 v = sr_values(); v["secretReaders"].append(dict(copy.deepcopy(srd(v)), serviceAccount="second", entries=["other-key"]))
 r5 = render(v)
 check(r5.returncode == 0 and len([d for d in docs_of(r5) if d["kind"] == "Role"]) == 2, "two readers render, each with its own Role")
+
+# ---- externalSecrets: one list renders the ExternalSecret, the Role name and the store condition ----
+def load_es_crd():
+    d = os.environ.get("ESO_CHART_DIR")
+    tmpd = tempfile.mkdtemp()
+    if not d:
+        p = subprocess.run(["helm", "pull", "external-secrets", "--repo", "https://charts.external-secrets.io", "--version", ESO_VERSION, "--untar", "-d", tmpd],
+                           capture_output=True, text=True)
+        if p.returncode:
+            print(p.stderr); sys.exit(1)
+        d = os.path.join(tmpd, "external-secrets")
+    r = subprocess.run(["helm", "template", "eso", d, "--set", "installCRDs=true", "--show-only", "templates/crds/externalsecret.yaml"], capture_output=True, text=True)
+    if r.returncode:
+        print(r.stderr); sys.exit(1)
+    crd = yaml.safe_load(r.stdout)
+    return strict([x for x in crd["spec"]["versions"] if x["name"] == "v1"][0]["schema"]["openAPIV3Schema"])
+
+
+ES_CRD = load_es_crd()
+EXTERNAL_VALUES = os.path.join(GOLDEN, "external-secrets.values.yaml")
+r = render(path=EXTERNAL_VALUES)
+check(r.returncode == 0, "externalSecrets golden renders" + (f": {r.stderr}" if r.returncode else ""))
+with open(os.path.join(GOLDEN, "external-secrets.rendered.yaml")) as f:
+    check(r.stdout == f.read().replace("CHART_VERSION", ver), "externalSecrets golden: output equals tests/golden/external-secrets.rendered.yaml")
+ds = docs_of(r)
+ess = [d for d in ds if d["kind"] == "ExternalSecret"]
+check(len(ess) == 3, "three ExternalSecrets rendered, one per entry")
+check(all(not list(jsonschema.Draft7Validator(ES_CRD).iter_errors(d)) for d in ess),
+      f"every ExternalSecret validates against the real ESO {ESO_VERSION} CRD")
+check(all(d["spec"]["target"]["creationPolicy"] == "Orphan" and d["spec"]["target"]["deletionPolicy"] == "Retain" for d in ess),
+      "creationPolicy Orphan and deletionPolicy Retain on every ExternalSecret")
+role = [d for d in ds if d["kind"] == "Role"][0]
+check(role["rules"][0]["resourceNames"] == ["example-bucket-s3", "example-token-entry", "example-mail-entry"],
+      "the Role lists the explicit name, then the keys of the entries, each once")
+store_doc = [d for d in ds if d["kind"] == "ClusterSecretStore"][0]
+check(store_doc["spec"]["conditions"] == [{"namespaces": ["app-system"]}, {"namespaces": ["team-a"]}],
+      "the store allows the namespaces of the entries (one already allowed is not repeated)")
+check(crd_errors(store_doc) == [], "the store with the added condition validates against the ESO CRD")
+# without the list nothing changes: the other goldens are byte for byte the same (above); explicit empty list too
+base = access_values()
+check(render(base).stdout == render({**base, "externalSecrets": []}).stdout, "an empty externalSecrets renders byte for byte what no key renders")
+# only the list names the Secret: providerAccess without secretNames works when entries supply the names
+v = access_values(); st(v)["providerAccess"].pop("secretNames"); v["externalSecrets"] = [dict(name="solo", namespace="app-system", key="solo-entry", fields=["token"])]
+rr = render(v)
+check(rr.returncode == 0 and [d for d in docs_of(rr) if d["kind"] == "Role"][0]["rules"][0]["resourceNames"] == ["solo-entry"], "providerAccess without secretNames: the Role holds the entry keys")
+# a store that is not `kubernetes` needs no Role and accepts a key with a slash
+vv = {"stores": [dict(name="vault-store", conditions=[{"namespaces": ["app-system"]}], provider={"vault": {"server": "https://v.example", "path": "kv"}})],
+      "externalSecrets": [dict(name="from-vault", namespace="team-a", key="team/entry", fields=["token"])]}
+rv = render(vv)
+check(rv.returncode == 0 and not [d for d in docs_of(rv) if d["kind"] == "Role"] and
+      [d for d in docs_of(rv) if d["kind"] == "ExternalSecret"][0]["spec"]["data"][0]["remoteRef"]["key"] == "team/entry",
+      "a non-kubernetes store: no Role, and a key with a slash is passed through")
+
+
+def ex_values():
+    v = access_values(); v["externalSecrets"] = [dict(name="one-secret", namespace="app-system", key="one-entry", fields=["token"])]
+    return v
+
+
+def ex_refused(label, mutate, expect, skip=False):
+    v = ex_values()
+    ctl = render(v)
+    check(ctl.returncode == 0, f"control for '{label}': the valid variant renders")
+    mutate(v)
+    r6 = skip_schema(v) if skip else render(v)
+    check(r6.returncode != 0 and expect in r6.stderr and r6.stdout.strip() == "", f"refused: externalSecrets {label}" + ("" if expect in r6.stderr else f" (stderr: {r6.stderr.strip()[:200]})"))
+
+
+def ex0(v): return v["externalSecrets"][0]
+
+
+ex_refused("a duplicate target", lambda v: v["externalSecrets"].append(dict(ex0(v), key="other-entry")), "each target (namespace and name) may appear once", skip=True)
+ex_refused("a key with a slash for the kubernetes provider", lambda v: ex0(v).update({"key": "team/one-entry"}), "no slash", skip=True)
+ex_refused("empty fields", lambda v: ex0(v).update({"fields": []}), "fields must be a non-empty list", skip=True)
+ex_refused("empty fields (schema)", lambda v: ex0(v).update({"fields": []}), "minItems")
+ex_refused("missing fields", lambda v: ex0(v).pop("fields"), "missing property 'fields'")
+ex_refused("a duplicate field", lambda v: ex0(v).update({"fields": ["token", "token"]}), "twice", skip=True)
+ex_refused("an unknown store", lambda v: ex0(v).update({"store": "nowhere"}), "is not declared in stores")
+ex_refused("an unknown key", lambda v: ex0(v).update({"creationPolicy": "Owner"}), "additional properties 'creationPolicy' not allowed")
+ex_refused("a bad refreshInterval", lambda v: ex0(v).update({"refreshInterval": "soon"}), "does not match")
+ex_refused("a bad namespace", lambda v: ex0(v).update({"namespace": "Bad_Ns"}), "does not match")
+ex_refused("no key", lambda v: ex0(v).pop("key"), "missing property 'key'")
+ex_refused("a kubernetes store without providerAccess", lambda v: st(v).pop("providerAccess"), "has no providerAccess")
+def second_vault(v):
+    v["stores"].append(dict(name="second", conditions=[{"namespaces": ["app-system"]}], provider={"vault": {"server": "https://v.example", "path": "kv"}}))
+
+
+ex_refused("two stores and no store named", second_vault, "store is required when 2 stores", skip=True)
+v = ex_values(); second_vault(v); ex0(v)["store"] = "app-secrets"
+check(render(v).returncode == 0, "control: with two stores, an entry that names its store renders")
 
 print("FAIL" if failures else "PASS", f"({len(failures)} failures)")
 sys.exit(1 if failures else 0)

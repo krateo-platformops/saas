@@ -33,14 +33,17 @@ Do not make the Namespace annotation conditional and do not add the annotation t
 {{- $saNs := get $sa "namespace" }}
 {{- if not (and (kindIs "string" $saName) (regexMatch $dnsName $saName) (kindIs "string" $saNs) (regexMatch $dnsLabel $saNs)) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess needs provider.kubernetes.auth.serviceAccount with a name and a namespace" $label) }}{{ end }}
 {{- if ne $saNs $ns }}{{ fail (printf "krateo-secret-stores: %s: the ServiceAccount namespace (%s) must equal remoteNamespace (%s): the account that reads the Secrets lives in the protected namespace" $label $saNs $ns) }}{{ end }}
-{{- $list := get $pa "secretNames" }}
-{{- if not (and (kindIs "slice" $list) (gt (len $list) 0)) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess.secretNames must be a non-empty list of Secret names (an empty list would grant nothing; there is no wildcard)" $label) }}{{ end }}
+{{- $list := get $pa "secretNames" | default list }}
+{{- $esKeys := (include "secret-stores.esFor" (dict "root" $root "store" $s.name) | fromJson).keys }}
+{{- if not (and (kindIs "slice" $list) (or (gt (len $list) 0) $esKeys)) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess.secretNames must be a non-empty list of Secret names (an empty list would grant nothing; there is no wildcard)" $label) }}{{ end }}
 {{- $seenName := dict }}
 {{- range $list }}
 {{- if not (and (kindIs "string" .) (regexMatch $dnsName .)) }}{{ fail (printf "krateo-secret-stores: %s: providerAccess.secretNames entry %q is not a valid Secret name (lower-case letters, digits, '-' and '.'; no slash, no wildcard)" $label (toString .)) }}{{ end }}
 {{- if hasKey $seenName . }}{{ fail (printf "krateo-secret-stores: %s: providerAccess.secretNames lists %q twice" $label .) }}{{ end }}
 {{- $_ := set $seenName . true }}
 {{- end }}
+{{- /* The remote keys of `externalSecrets` are readable too: one list feeds the ExternalSecret and the Role. */}}
+{{- $list = uniq (concat $list $esKeys) }}
 {{- if hasKey $names $ns }}{{ fail (printf "krateo-secret-stores: %s: namespace %q already has providerAccess from another store" $label $ns) }}{{ end }}
 {{- $_ := set $names $ns true }}
 {{- $manage := true }}

@@ -6,3 +6,7 @@ stores: []
 # Optional readers: [{namespace, serviceAccount, remoteNamespace, entries: [secret names]}]. In remoteNamespace, a Role with get on exactly the
 # listed Secrets and a RoleBinding to that ServiceAccount of `namespace` (it need not exist yet). Nothing else; no ClusterSecretStore is widened.
 secretReaders: []
+# Optional ExternalSecrets, one per entry: {name, namespace, store?, key, fields: [..], refreshInterval?}. The chart renders the ExternalSecret
+# (creationPolicy Orphan, deletionPolicy Retain), allows `namespace` on the store's conditions and, for a kubernetes store, adds `key` to the
+# Role of providerAccess. See the README. Empty renders nothing.
+externalSecrets: []

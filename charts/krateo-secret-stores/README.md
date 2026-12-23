@@ -20,6 +20,7 @@ declare in the block.
 | `stores[].name` | yes | ClusterSecretStore name (DNS subdomain), unique across `stores` |
 | `stores[].provider` | yes | object with exactly one key (the ESO provider name, for example `vault`, `ovh`, `gcpsm`, `aws`) whose value is a non-empty object, passed to `spec.provider` unchanged |
 | `stores[].providerAccess` | no | only for the `kubernetes` provider: renders the protected namespace and its narrow rights. See `providerAccess` below |
+| `externalSecrets[]` | no | top level: ExternalSecrets rendered from the same list that feeds the store's conditions and the Role. See `externalSecrets` below |
 | `stores[].conditions` | **yes** | at least one condition, passed to `spec.conditions`; each is `namespaces`, `namespaceRegexes` or `namespaceSelector`, none empty. See below |
 
 A store accepts no other keys than those above and `providerAccess` (below). Refusals at render time: empty `stores`, a `provider` that is not
@@ -92,7 +93,7 @@ The External Secrets `kubernetes` provider reads Secrets from one namespace. A s
 
 | Field | Required | Notes |
 |---|---|---|
-| `stores[].providerAccess.secretNames` | yes | the Secret names the account may read: a non-empty list of Secret names, unique, lower-case letters, digits, `-` and `.`; no slash, no wildcard |
+| `stores[].providerAccess.secretNames` | yes, unless `externalSecrets` supply the names | the Secret names the account may read: a non-empty list of Secret names, unique, lower-case letters, digits, `-` and `.`; no slash, no wildcard |
 | `stores[].providerAccess.manageNamespace` | no | create the namespace too (`true` when omitted); `false` when something else creates it |
 | `stores[].providerAccess.namespaceLabels` | no | labels on the namespace, merged over `pod-security.kubernetes.io/enforce: restricted` |
 
@@ -144,6 +145,52 @@ Ready without them), the chart does not render them, and if they were applied by
 **Changing `remoteNamespace` later leaves the old namespace behind**, with its Secrets, because the namespace is kept; the
 ServiceAccount, Role and RoleBinding in it are removed. Nothing reads from it any more. Before the change, copy the Secrets to the new namespace; afterwards,
 check that nothing refers to the old one and delete it by hand.
+
+## `externalSecrets`: keep a Secret up to date from a store entry
+
+One entry per Secret. From it the chart renders the ExternalSecret, **adds the entry's namespace to the store's conditions** (as one more
+condition; ESO ORs them) and, for a `kubernetes` store, **adds the entry's `key` to the Role** of `providerAccess`, so the three cannot drift
+apart: a name that is in the entry is readable, a namespace that is in the entry is allowed, and removing the entry removes all three.
+Empty (the default) renders byte for byte what the chart rendered before.
+
+| Field | Required | Notes |
+|---|---|---|
+| `externalSecrets[].name` | yes | name of the ExternalSecret and of the Secret it keeps up to date |
+| `externalSecrets[].namespace` | yes | namespace of both; it must exist (the chart does not create it) |
+| `externalSecrets[].store` | when 2 or more stores | a store in `stores`; may be left out with exactly one |
+| `externalSecrets[].key` | yes | the remote entry; for a `kubernetes` store the name of a Secret in `remoteNamespace` |
+| `externalSecrets[].fields` | yes | non-empty list; each remote field becomes a key of the Secret with the same name |
+| `externalSecrets[].refreshInterval` | no | default `1h`: a rotation of the source reaches the Secret within that time |
+
+```yaml
+externalSecrets:
+  - {name: example-token, namespace: app-system, key: example-token-entry, fields: [api-token]}
+  - {name: example-token, namespace: team-a,     key: example-token-entry, fields: [api-token]}   # the same entry in a second namespace
+```
+
+**Fixed, no option:** `creationPolicy: Orphan` and `deletionPolicy: Retain`. Measured on External Secrets 2.15.0:
+
+| creationPolicy | a Secret of that name exists | the ExternalSecret is deleted or re-created | no Secret yet |
+|---|---|---|---|
+| Owner | taken over (ownerReference added), extra keys removed | the Secret is **deleted** (about a second without it on a re-create) | created |
+| **Orphan** | **taken over in place: same uid, same value, no owner, extra keys removed** | **the Secret stays** | **created, no owner** |
+| Merge | the listed keys are written, extra keys kept | stays | **not created** |
+| None | never written | stays | not created |
+
+So an existing hand-made Secret is taken over without being deleted first and without a gap, and taking the entry out of the values never
+removes the Secret: the way back is to delete the entry, after which a hand edit sticks. With `deletionPolicy: Retain` a store entry that
+disappears leaves the Secret in place and the ExternalSecret reports an error. **A takeover writes the store's value over the Secret's**: put the
+same value in the store first. **A consumer that reads the Secret as an environment variable sees a rotation only after its pod restarts**; a
+mounted file follows by itself.
+
+Refused at render (and by the schema where it can), each with a test: two entries for one target (they would fight), an empty `fields`, a
+duplicate field, an unknown store, no `store` when several are declared, an unknown key (`creationPolicy` is not a setting), a bad
+`refreshInterval`, a `kubernetes` store without `providerAccess` (the Role could not be extended, and the ExternalSecret would fail at run
+time), and, for a `kubernetes` store, a `key` with a slash (that provider reads a Secret by name, so such a key never syncs). Other providers
+pass the key through unchanged and need no Role.
+
+**One writer per Secret.** If another chart renders an ExternalSecret for the same Secret (some components do, for their own credentials),
+declare it in only one of the two places: two ExternalSecrets with one target overwrite each other.
 
 ## `secretReaders`: another namespace's ServiceAccount reads a few named Secrets
 
@@ -259,6 +306,12 @@ The rendered `ClusterSecretStore` is semantically identical to the old one (only
 differ), so no store is recreated or changed on upgrade; CI compares the two.
 
 ## Tests
+
+`tests/e2e-external-secrets.sh` (CI job `chart-e2e-secret-stores-external-secrets`): `externalSecrets` on a disposable kind cluster with External Secrets 2.15.0.
+A hand-made Secret exists before the chart is installed and is taken over in place (same uid, value unchanged, no ownerReference, never missing
+while polled every 0.5 s, a key the entry does not list removed); a Secret that did not exist is created; a second namespace is served; a rotation
+of the source reaches the Secrets with the same uid; a namespace the store does not allow gets nothing (control); removing the entries from the
+release removes the ExternalSecrets, the Role name and the namespace condition, and leaves the Secrets in place.
 
 `tests/e2e-secret-readers.sh`: `secretReaders` on a disposable kind cluster with External Secrets 2.15.0, together with the consumer's own
 SecretStore and ServiceAccount (rendered by the restore-check chart). The Role and RoleBinding are applied BEFORE the account exists; the listed
