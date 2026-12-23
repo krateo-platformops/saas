@@ -197,12 +197,11 @@ spec:
   validations:
     - expression: size(variables.badRoles) == 0
       messageExpression: >-
-        "{{ $cmName }}: not one of " + variables.roles.join(", ") + ": " +
-        variables.badRoles.map(u, u + "=" + variables.data[u]).join(", ") +
-        ". Such an entry binds no role (the user keeps only {{ $tr.roleName }})."
+        "{{ $cmName }}: " + string(size(variables.badRoles)) + " entries have a value that is not one of " +
+        variables.roles.join(", ") + ". Such an entry binds no role (the user keeps only {{ $tr.roleName }})."
     - expression: size(variables.badUsers) == 0
       messageExpression: >-
-        "{{ $cmName }}: not a tenant user name (lowercase a-z0-9-): " + variables.badUsers.join(", ")
+        "{{ $cmName }}: " + string(size(variables.badUsers)) + " entry keys are not a tenant user name (lowercase a-z0-9-)"
     - expression: '!has(object.binaryData)'
       message: {{ $cmName }} must not have binaryData; list each user under data.
 ---
