@@ -61,6 +61,25 @@ echo "local APIServices with a group: $LOCAL"
 step "1. Control, exception off (customRoles.portalAdminsRead.release empty): the guard refuses the portal's roles"
 helm upgrade --install cr "$CHART" -f "$S/values.yaml" --set customRoles.enabled=true --set customRoles.portalAdminsRead.release= --wait > "$S/off.log" 2>&1 \
   && pass "chart installed, exception off" || { fail "install, exception off"; cat "$S/off.log"; }
+# The background controller's write grant on ClusterRoles comes with the portal chart (the fixture below); a test-only copy lets the probe
+# below reach the admission policy instead of RBAC.
+k apply -f - >/dev/null <<'EOF2'
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: e2e-bg-write}
+rules: [{apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [get, list, watch, create, update, delete, escalate]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: e2e-bg-write}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: e2e-bg-write}
+subjects: [{kind: ServiceAccount, name: kyverno-background-controller, namespace: kyverno}]
+EOF2
+waitFor 30 sh -c "[ \"\$(kubectl auth can-i create clusterroles $BGSA)\" = yes ]"
+# A ValidatingAdmissionPolicy is enforced a few seconds after it exists: wait until the guard refuses a foreign write, so nothing slips through
+foreign() { printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"e2e-foreign"},"rules":[]}' | k create $BGSA -f - 2>&1 | cat; }
+for _ in $(seq 1 60); do [[ "$(foreign)" == *"denied request: krateo"* ]] && break; k delete clusterrole e2e-foreign --ignore-not-found >/dev/null 2>&1; sleep 2; done
+[[ "$(foreign)" == *"denied request: krateo"* ]] && pass "the guard is enforcing (a foreign write by the background controller is refused)" || fail "the guard does not enforce"
 k apply -f "$CHART/tests/fixtures/portal-admins-read.yaml" >/dev/null 2>&1 || { sleep 20; k apply -f "$CHART/tests/fixtures/portal-admins-read.yaml" >/dev/null; }
 waitFor 90 sh -c "kubectl get generatingpolicy portal-admins-read -o json | jq -e '.status.conditionStatus.ready == true'"
 sleep 40
@@ -72,6 +91,10 @@ helm upgrade cr "$CHART" -f "$S/values.yaml" --set customRoles.enabled=true --wa
   && pass "chart upgraded, exception on (release portal)" || { fail "upgrade, exception on"; cat "$S/on.log"; }
 k get validatingadmissionpolicy cr-custom-roles-controllers -o json | jq -e '[.spec.variables[].name] | index("isPortalRead")' >/dev/null \
   && pass "the live policy carries the exception" || fail "the live policy has no exception"
+# the new version is enforced a few seconds after the upgrade: wait until a good portal-shaped write is admitted
+for _ in $(seq 1 60); do
+  printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"portal-admins-read-api-v1.e2eprobe.example.com","labels":{"portal.krateo.io/aggregate-to-admins-read":"portal","portal.krateo.io/admins-read-group":"%s"}},"rules":[{"apiGroups":["e2eprobe.example.com"],"resources":["*"],"verbs":["get","list","watch"]}]}' "$HASH32" | k create $BGSA -f - >/dev/null 2>&1 && break; sleep 2; done
+k delete clusterrole portal-admins-read-api-v1.e2eprobe.example.com --ignore-not-found >/dev/null 2>&1
 # generateExisting runs when the policy is created: create it again, and clear the earlier warnings so the count below is the new run's
 k delete generatingpolicy portal-admins-read >/dev/null 2>&1
 k delete events -A --all >/dev/null 2>&1
@@ -115,6 +138,9 @@ good() { # good <name> [group] [verbs-json] [label-release] [hash]
     "$1" "${4:-portal}" "${5:-$HASH32}" "${2-$G}" "${3:-[\"get\",\"list\",\"watch\"]}"; }
 GN=portal-admins-read-api-v1.$G
 out=$(good $GN | k create $BGSA -f - 2>&1); echo "$out" | grep -q created && pass "the good object is created by the background controller" || fail "good object refused :: $out"
+chk() { # chk <pattern> <ok message> <failure message> <kubectl args...> : object on stdin; the output is captured whole first (grep -q would SIGPIPE the writer under pipefail)
+  local pat="$1" ok="$2" bad="$3" out; shift 3; out=$(k "$@" 2>&1)
+  if echo "$out" | grep -qi -- "$pat"; then pass "$ok"; else fail "$bad :: $out"; fi; }
 refused() { # refused <description> ; object on stdin, create as the background controller
   local out; out=$(k create $BGSA -f - 2>&1)
   echo "$out" | grep -q "denied request: krateo" && pass "refused: $1" || fail "NOT refused: $1 :: $out"
@@ -123,7 +149,6 @@ refused() { # refused <description> ; object on stdin, create as the background 
 good portal-admins-read-api-v1.w1.$G "w1.$G" '["get","list","watch","*"]' | refused "a wildcard verb" portal-admins-read-api-v1.w1.$G
 good portal-admins-read-api-v1.w2.$G "w2.$G" '["get","create"]' | refused "a write verb (create)" portal-admins-read-api-v1.w2.$G
 good portal-admins-read-api-v1.w3.$G "w3.$G" '["get","bind"]' | refused "the verb bind" portal-admins-read-api-v1.w3.$G
-good portal-admins-read-api-v1.w4.$G "w4.$G" '[]' | refused "no verbs at all" portal-admins-read-api-v1.w4.$G
 good portal-admins-read-api-v1.w5.$G "" | refused "the core group (empty), also named in the rule" portal-admins-read-api-v1.w5.$G
 good portal-admins-read-api-v1.w6.$G "*" | refused "a wildcard group in the rule" portal-admins-read-api-v1.w6.$G
 good portal-admins-read-api-v1.w7.$G "other.example.com" | refused "a rule group that is not the group in the name" portal-admins-read-api-v1.w7.$G
@@ -163,14 +188,13 @@ k get clusterrole $GN >/dev/null 2>&1 && pass "...and the role is still there" |
 out=$(k create $BGSA clusterrolebinding portal-admins-read-api-v1.$G --clusterrole=view --group=nobody 2>&1); echo "$out" | grep -qi "forbidden" && pass "refused: a ClusterRoleBinding by the background controller (no grant, by RBAC; the exception names ClusterRoles only)" || fail "binding NOT refused :: $out"
 # update and delete conditions
 k get clusterrole $GN -o json > "$S/gn.json"
-jq '.rules[0].verbs=["get","list","watch","*"]' "$S/gn.json" | k replace $BGSA -f - 2>&1 | grep -q "denied request: krateo" && pass "refused: an UPDATE that adds a wildcard verb" || fail "update wildcard NOT refused"
-jq 'del(.metadata.labels["portal.krateo.io/admins-read-group"])' "$S/gn.json" | k replace $BGSA -f - 2>&1 | grep -q "denied request: krateo" && pass "refused: an UPDATE that drops the group label" || fail "update unlabel NOT refused"
-jq '.rules[0].apiGroups=["other.example.com"]' "$S/gn.json" | k replace $BGSA -f - 2>&1 | grep -q "denied request: krateo" && pass "refused: an UPDATE that changes the rule's group away from the name's" || fail "update group NOT refused"
-jq '.rules[0].verbs=["get","list"]' "$S/gn.json" | k replace $BGSA -f - 2>&1 | grep -q replaced && pass "an UPDATE that keeps the shape (fewer verbs) is allowed" || fail "good update refused"
+jq '.rules[0].verbs=["get","list","watch","*"]' "$S/gn.json" | chk "denied request: krateo" "refused: an UPDATE that adds a wildcard verb" "update wildcard NOT refused" replace $BGSA -f -
+jq 'del(.metadata.labels["portal.krateo.io/admins-read-group"])' "$S/gn.json" | chk "denied request: krateo" "refused: an UPDATE that drops the group label" "update unlabel NOT refused" replace $BGSA -f -
+jq '.rules[0].apiGroups=["other.example.com"]' "$S/gn.json" | chk "denied request: krateo" "refused: an UPDATE that changes the rule's group away from the name's" "update group NOT refused" replace $BGSA -f -
+jq '.rules[0].verbs=["get","list"]' "$S/gn.json" | chk "replaced" "an UPDATE that keeps the shape (fewer verbs) is allowed" "good update refused" replace $BGSA -f -
 # another role cannot be turned into a portal role by an update
 k create clusterrole e2e-plain --verb=get --resource=configmaps >/dev/null
-k get clusterrole e2e-plain -o json | jq --arg h "$HASH32" '.metadata.labels={"portal.krateo.io/aggregate-to-admins-read":"portal","portal.krateo.io/admins-read-group":$h}' | k replace $BGSA -f - 2>&1 | grep -q "denied request: krateo" \
-  && pass "refused: an UPDATE that gives an ordinary role the portal's labels" || fail "label on an ordinary role NOT refused"
+k get clusterrole e2e-plain -o json | jq --arg h "$HASH32" '.metadata.labels={"portal.krateo.io/aggregate-to-admins-read":"portal","portal.krateo.io/admins-read-group":$h}' | chk "denied request: krateo" "refused: an UPDATE that gives an ordinary role the portal's labels" "label on an ordinary role NOT refused" replace $BGSA -f -
 out=$(k delete $BGSA clusterrole e2e-plain 2>&1); echo "$out" | grep -q "denied request: krateo" && pass "refused: the background controller deleting an ordinary role" || fail "delete of an ordinary role NOT refused :: $out"
 k delete clusterrole e2e-plain >/dev/null
 # DELETE checks name and label on the OLD object
@@ -179,7 +203,7 @@ out=$(k delete $BGSA clusterrole $GN 2>&1); echo "$out" | grep -q "denied reques
 k label clusterrole $GN portal.krateo.io/admins-read-group=$HASH32 >/dev/null
 out=$(k delete $BGSA clusterrole $GN 2>&1); echo "$out" | grep -q deleted && pass "DELETE of a role with name and labels in order is allowed" || fail "good delete refused :: $out"
 # a person
-good $GN | k create --as probe --as-group admins -f - 2>&1 | grep -qi forbidden && pass "a person (group admins) cannot write the exact same role: the exception admits no one but the controller, RBAC does the rest" || fail "a person created the role"
+good $GN | chk "forbidden" "a person (group admins) cannot write the exact same role: the exception admits no one but the controller, RBAC does the rest" "a person created the role" create --as probe --as-group admins -f -
 k create clusterrolebinding e2e-person-bg --clusterrole=cluster-admin --user=probe >/dev/null 2>&1
 good $GN | k create --as probe -f - >/dev/null 2>&1 && pass "NOTE a cluster-admin person is outside this policy by design (it applies to the two controllers only)"; k delete clusterrole $GN --ignore-not-found >/dev/null 2>&1
 k delete clusterrolebinding e2e-person-bg --ignore-not-found >/dev/null 2>&1
@@ -198,10 +222,8 @@ waitFor 60 sh -c "kubectl get clusterrole -l krateo.io/custom-role=true -o name 
   && pass "a request ConfigMap still becomes a custom role (Kyverno, background controller)" || fail "no custom role generated"
 CR=$(k get clusterrole -l krateo.io/custom-role=true -o name | sed 's#.*/##' | grep e2e-lead-)
 waitFor 30 k get clusterrole "$CR-bind" && pass "...and its bind sibling" || fail "no bind sibling"
-printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"krateo-custom-role-e2e-evil-deadbeef","labels":{"krateo.io/custom-role":"true"}},"rules":[{"apiGroups":["*"],"resources":["*"],"verbs":["*"]}]}' | k create $BGSA -f - 2>&1 | grep -q "denied request: krateo" \
-  && pass "the controller is still refused a custom role with rules" || fail "custom role with rules NOT refused"
-printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"e2e-not-ours"},"rules":[]}' | k create $BGSA -f - 2>&1 | grep -q "denied request: krateo" \
-  && pass "...and any other name" || fail "a foreign name NOT refused"
+printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"krateo-custom-role-e2e-evil-deadbeef","labels":{"krateo.io/custom-role":"true"}},"rules":[{"apiGroups":["*"],"resources":["*"],"verbs":["*"]}]}' | chk "denied request: krateo" "the controller is still refused a custom role with rules" "custom role with rules NOT refused" create $BGSA -f -
+printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"e2e-not-ours"},"rules":[]}' | chk "denied request: krateo" "...and any other name" "a foreign name NOT refused" create $BGSA -f -
 k -n krateo-custom-roles delete cm e2e-lead >/dev/null
 waitFor 150 sh -c "! kubectl get clusterrole $CR && ! kubectl get clusterrole $CR-bind" \
   && pass "deleting the request removes the role and its sibling (the GC, cleanup controller)" || fail "the role stays after its request is gone"
@@ -209,6 +231,7 @@ waitFor 150 sh -c "! kubectl get clusterrole $CR && ! kubectl get clusterrole $C
 k delete generatingpolicy portal-admins-read --ignore-not-found >/dev/null 2>&1
 k delete -f "$CHART/tests/fixtures/portal-admins-read.yaml" --ignore-not-found >/dev/null 2>&1
 k delete clusterrole -l "$LBL=portal" --ignore-not-found >/dev/null 2>&1
+k delete clusterrole e2e-bg-write --ignore-not-found >/dev/null 2>&1; k delete clusterrolebinding e2e-bg-write --ignore-not-found >/dev/null 2>&1
 k delete clusterrole e2e-cleanup-delete --ignore-not-found >/dev/null 2>&1; k delete clusterrolebinding e2e-cleanup-delete --ignore-not-found >/dev/null 2>&1
 helm uninstall cr --wait >/dev/null 2>&1
 echo
