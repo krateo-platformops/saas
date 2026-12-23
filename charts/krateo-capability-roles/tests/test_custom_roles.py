@@ -137,7 +137,8 @@ check('startsWith("krateo-custom-role-")' in vv["isCustom"] and "'krateo.io/cust
       "a custom role is the prefix AND the label, and never a -bind name")
 check("endsWith('-bind')" in vv["isBind"] and "'krateo.io/custom-role-bind'" in vv["isBind"] and "!('krateo.io/custom-role' in variables.tlabels)" in vv["isBind"],
       "a bind sibling is the prefix, the -bind suffix and the bind label, and not the custom-role label")
-check(vap["validations"][0]["expression"] == "variables.isCustom || variables.isBind", "a controller may write only one of those two shapes")
+check(vap["validations"][0]["expression"] == "variables.isCustom || variables.isBind || variables.isPortalRead",
+      "a controller may write only a custom role, its bind sibling, or (background controller only) a portal read role")
 vx = {n: v["expression"] for n, v in enumerate(vap["validations"])}
 allv = "\n".join(vx.values())
 check("aggregate-to-" in allv and "'krateo.io/capability'" in allv and "'krateo.io/capability-id'" in allv, "a generated role may not carry aggregate-to-*, krateo.io/capability or capability-id")
@@ -179,6 +180,45 @@ bad = [(n, r) for n, r in admin_rules if "validatingadmissionpolicies" in r.get(
 check(not bad, f"PREMISE: admins cannot touch the admission policy that narrows the controllers {bad}")
 config_rules = [(n, r) for n, r in admin_rules if "configmaps" in r.get("resources", [])]
 check(config_rules == [("cr-custom-role-requests", role["rules"][0])], "admins hold ConfigMap access only through the namespaced Role")
+
+# --- the portal exception: every condition together, never the name alone ----------------------------------
+check(vv["portalBackground"].strip() == 'request.userInfo.username == "system:serviceaccount:kyverno:kyverno-background-controller"',
+      "portal exception: the requester is the BACKGROUND controller only (not the cleanup controller)")
+check(vv["portalRest"].strip().startswith('variables.tname.startsWith("portal-admins-read-api-")'),
+      "portal exception: the name starts <release>-admins-read-api- (release portal by default)")
+check("[.][a-z0-9]" in vv["portalGroup"] and "(alpha|beta)" in vv["portalGroup"] and "<= 253" in vv["portalGroup"] and "indexOf('.')" in vv["portalGroup"],
+      "portal exception: the name is <version>.<group>, the version vN[alpha|beta]N and the group the rest")
+check("'portal.krateo.io/aggregate-to-admins-read'] == \"portal\"" in vv["portalLabelsOk"] and "'portal.krateo.io/admins-read-group'" in vv["portalLabelsOk"] and "{32}" in vv["portalLabelsOk"],
+      "portal exception: the aggregate label equals the release and the group label has 32 hex characters")
+check(vv["isPortalRead"] == "variables.portalBackground && variables.portalGroup != '' && variables.portalLabelsOk", "portal exception: requester AND name AND labels, together")
+pv = [x for x in vap["validations"] if "portal read role" in x["message"] and "exactly one rule" in x["message"]]
+check(len(pv) == 1, "portal exception: one rule-content validation")
+pe = pv[0]["expression"] if pv else ""
+for needle, why in (("!has(object.aggregationRule)", "no aggregationRule"), ("size(variables.newRules) == 1", "exactly one rule"),
+                    ("k in ['apiGroups', 'resources', 'verbs']", "no other rule key (no nonResourceURLs, no resourceNames)"),
+                    ("apiGroups == [variables.portalGroup]", "exactly the one group in the name (so never the empty group or *)"),
+                    ("resources == ['*']", "resources exactly [*]"), ("size(variables.newRules[0].verbs) > 0", "at least one verb"),
+                    ("v in ['get', 'list', 'watch']", "verbs only get, list, watch")):
+    check(needle in pe, f"portal exception rule: {why}")
+check(pe.startswith("request.operation == 'DELETE' || !variables.isPortalRead ||"), "portal exception rule: not applied to DELETE (name and labels of the old object are checked instead)")
+check("|| variables.oldIsPortalRead" in vx[1] and "request.operation == 'UPDATE'" in vv["oldIsPortalRead"] and "variables.portalBackground" in vv["oldIsPortalRead"],
+      "portal exception: on UPDATE the OLD object must already be a portal read role (name and labels), by the background controller")
+check("rbac.authorization.k8s.io/aggregate-to-" in allv, "portal exception: a portal role still may not carry aggregate-to-* (it cannot join the built-in roles)")
+check(vap["matchConstraints"]["resourceRules"][0]["resources"] == ["clusterroles"], "portal exception: ClusterRoles only (no binding is matched or admitted)")
+# the release is a value; empty switches the exception off; another release reaches every expression
+off = render(*ON, "customRoles.portalAdminsRead.release=")
+voff = named(off, "ValidatingAdmissionPolicy")["cr-custom-roles-controllers"]["spec"]
+check(voff["validations"][0]["expression"] == "variables.isCustom || variables.isBind" and "isPortalRead" not in str(voff)
+      and not any(v["name"].startswith("portal") for v in voff["variables"]), "an empty release renders no exception at all")
+other = render(*ON, "customRoles.portalAdminsRead.release=acme")
+vother = named(other, "ValidatingAdmissionPolicy")["cr-custom-roles-controllers"]["spec"]
+tother = str(vother)
+check("acme-admins-read-api-" in tother and "== \"acme\"" in tother and "portal-admins-read-api-" not in tother,
+      "another release reaches every expression, no hard-coded name remains")
+r = run(*ON, "customRoles.portalAdminsRead.release=Bad_Name")
+check(r.returncode != 0, "a release that is not DNS-label shaped is refused")
+r = run(*ON, "customRoles.portalAdminsRead.release=krateo-custom-role", "customRoles.namePrefix=krateo-custom-role-admins-read-api-")
+check(r.returncode != 0, "a release whose role prefix overlaps customRoles.namePrefix is refused")
 
 # --- the admins' bind grant for generated roles --------------------------------------------------------------
 agg = named(docs, "ClusterRole")["cr-catalog-bind-custom"]

@@ -1,0 +1,71 @@
+# The Kyverno parts of the portal chart's helm/portal/templates/rbac.admins-read.yaml (portal main 7eb99d277), rendered by hand for
+# release name "portal": the two ClusterRoles that aggregate into Kyverno's controllers and the GeneratingPolicy that writes one read
+# ClusterRole per local APIService. Nothing else of the portal chart is needed to exercise the guard; the portal's own chart test
+# (scripts/test-admins-read.py) owns the policy's content. Keep this file equal to what the portal renders when it changes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: portal-kyverno-background-role-writer
+  labels:
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+rules:
+  - apiGroups: [apiregistration.k8s.io]
+    resources: [apiservices]
+    verbs: [get, list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    verbs: [get, list, watch, create, update, delete, escalate]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: portal-kyverno-apiservice-reader
+  labels:
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [apiregistration.k8s.io]
+    resources: [apiservices]
+    verbs: [get, list, watch]
+---
+apiVersion: policies.kyverno.io/v1
+kind: GeneratingPolicy
+metadata:
+  name: portal-admins-read
+spec:
+  evaluation:
+    synchronize:
+      enabled: true
+    generateExisting:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [apiregistration.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [apiservices]
+  matchConditions:
+    - name: has-group
+      expression: has(object.spec.group) && object.spec.group != ""
+    - name: local-only
+      expression: '!has(object.spec.service)'
+  variables:
+    - name: groupHash
+      expression: hash.sha256(object.spec.group).substring(0, 32)
+  generate:
+    - template:
+        interpolate: cel
+        value: |
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: ClusterRole
+          metadata:
+            name: portal-admins-read-api-((object.metadata.name))
+            labels:
+              portal.krateo.io/aggregate-to-admins-read: "portal"
+              portal.krateo.io/admins-read-group: ((variables.groupHash))
+            annotations:
+              portal.krateo.io/admins-read-group: ((object.spec.group))
+          rules:
+            - apiGroups: [((object.spec.group))]
+              resources: ["*"]
+              verbs: [get, list, watch]

@@ -289,6 +289,21 @@
             }
           },
           "title": "kyverno"
+        },
+        "portalAdminsRead": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The one narrow second exception in the ValidatingAdmissionPolicy that narrows the Kyverno controllers. It lets Kyverno's BACKGROUND controller (and no other requester) write the per-group read ClusterRoles of the portal's administrators-read policy, and nothing else. Every condition must hold together: ClusterRole only, create, update or delete only, name <release>-admins-read-api-<version>.<group>, label portal.krateo.io/aggregate-to-admins-read equal to <release>, label portal.krateo.io/admins-read-group holding 32 hex characters, and exactly one rule that reads (get, list, watch) every resource of the one API group named in the role's name, never the core group and never a wildcard group. An empty release switches the exception off.",
+          "properties": {
+            "release": {
+              "type": "string",
+              "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?)?$",
+              "description": "Helm release name of the portal chart, the first part of the role names the exception admits (<release>-admins-read-api-...) and the value of its aggregate-to-admins-read label. Empty switches the exception off.",
+              "default": "portal",
+              "title": "release"
+            }
+          },
+          "title": "portalAdminsRead"
         }
       },
       "title": "customRoles"

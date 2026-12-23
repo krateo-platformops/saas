@@ -39,6 +39,19 @@ THE POLICIES (policies.kyverno.io/v1)
   ValidatingAdmissionPolicy  narrows the two Kyverno controllers on ClusterRoles to prefix AND label (on
                     DELETE the old object; on UPDATE the label on BOTH the old and the new object).
 
+THE PORTAL EXCEPTION (customRoles.portalAdminsRead.release, default portal). The portal chart's GeneratingPolicy
+<release>-admins-read writes one read ClusterRole per API group through the same background controller, so without a second
+exception the ValidatingAdmissionPolicy below refused all of them. The exception admits a write only when EVERY condition
+holds, never on the name alone: the requester is the BACKGROUND controller (not the cleanup controller), the object is a
+ClusterRole, the operation is create, update or delete (DELETE and the old object of an UPDATE are checked on name and
+labels), the name is <release>-admins-read-api-<version>.<group>, the label portal.krateo.io/aggregate-to-admins-read equals
+<release>, the label portal.krateo.io/admins-read-group has 32 hex characters, and the object has one rule that reads
+(get, list, watch, only) every resource of exactly the one group in the name (never "" and never "*"), no other rule key, no
+aggregationRule. A ValidatingAdmissionPolicy has no hash function, so the group label is checked for its shape (32 hex
+characters), not recomputed as sha256(group); the portal's own tests pin the value. Nobody else gains anything: the policy
+only ever applies to the two Kyverno controllers, a person is never admitted by it, and a person who can write a Kyverno
+policy can already steer the background controller (the premise below).
+
 WHAT THIS CHART DOES NOT GIVE. The Kyverno controllers' own grants come from the installer's Kyverno values:
   background controller  clusterroles get, list, watch, create, update, delete, escalate
   cleanup controller     clusterroles get, list, watch, delete   (it already lists configmaps)
@@ -70,6 +83,11 @@ mutatingpolicies, validatingpolicies, deletingpolicies, policies or clusterpolic
 {{- $rel := .Release.Name }}
 {{- $bg := printf "system:serviceaccount:%s:%s" $cr.kyverno.namespace $cr.kyverno.backgroundServiceAccount }}
 {{- $clean := printf "system:serviceaccount:%s:%s" $cr.kyverno.namespace $cr.kyverno.cleanupServiceAccount }}
+{{- $pr := $cr.portalAdminsRead }}
+{{- $portalPrefix := printf "%s-admins-read-api-" $pr.release }}
+{{- if and $pr.release (or (hasPrefix $portalPrefix $prefix) (hasPrefix $prefix $portalPrefix)) }}
+{{- fail (printf "customRoles.portalAdminsRead.release %q gives the role prefix %q, which overlaps customRoles.namePrefix %q: the two must be disjoint" $pr.release $portalPrefix $prefix) }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Namespace
@@ -308,15 +326,46 @@ spec:
       expression: "has(oldObject.rules) && oldObject.rules != null ? oldObject.rules : []"
     - name: siblingOf
       expression: "variables.tname.endsWith('-bind') ? variables.tname.substring(0, size(variables.tname) - 5) : variables.tname"
+{{- if $pr.release }}
+    # THE PORTAL EXCEPTION: see the header. prefix is <release>-admins-read-api-, the name's rest is <version>.<group>.
+    - name: portalBackground
+      expression: >-
+        request.userInfo.username == {{ $bg | quote }}
+    - name: portalRest
+      expression: >-
+        variables.tname.startsWith({{ $portalPrefix | quote }}) ? variables.tname.substring({{ len $portalPrefix }}) : ''
+    - name: portalGroup
+      expression: >-
+        variables.portalRest.matches('^v[0-9]+((alpha|beta)[0-9]+)?[.][a-z0-9]([-a-z0-9.]*[a-z0-9])?$') && size(variables.tname) <= 253
+          ? variables.portalRest.substring(variables.portalRest.indexOf('.') + 1) : ''
+    - name: portalLabelsOk
+      expression: >-
+        'portal.krateo.io/aggregate-to-admins-read' in variables.tlabels && variables.tlabels['portal.krateo.io/aggregate-to-admins-read'] == {{ $pr.release | quote }} &&
+        'portal.krateo.io/admins-read-group' in variables.tlabels && variables.tlabels['portal.krateo.io/admins-read-group'].matches('^[0-9a-f]{32}$')
+    # What the requester, the object kind (the policy matches ClusterRoles only), the name and the labels say. DELETE reads oldObject through tname/tlabels.
+    - name: isPortalRead
+      expression: "variables.portalBackground && variables.portalGroup != '' && variables.portalLabelsOk"
+    # The same name and label test on the OLD object of an UPDATE, so the new object cannot turn another role into a portal one.
+    - name: oldIsPortalRead
+      expression: >-
+        request.operation == 'UPDATE' && variables.portalBackground &&
+        oldObject.metadata.name.startsWith({{ $portalPrefix | quote }}) && size(oldObject.metadata.name) <= 253 &&
+        oldObject.metadata.name.substring({{ len $portalPrefix }}).matches('^v[0-9]+((alpha|beta)[0-9]+)?[.][a-z0-9]([-a-z0-9.]*[a-z0-9])?$') &&
+        has(oldObject.metadata.labels) &&
+        'portal.krateo.io/aggregate-to-admins-read' in oldObject.metadata.labels && oldObject.metadata.labels['portal.krateo.io/aggregate-to-admins-read'] == {{ $pr.release | quote }} &&
+        'portal.krateo.io/admins-read-group' in oldObject.metadata.labels && oldObject.metadata.labels['portal.krateo.io/admins-read-group'].matches('^[0-9a-f]{32}$')
+{{- end }}
   validations:
-    - expression: variables.isCustom || variables.isBind
-      message: "krateo: the Kyverno controllers may write only a custom role ({{ $prefix }}*, label krateo.io/custom-role=true) or its bind sibling ({{ $prefix }}*-bind, label krateo.io/custom-role-bind=true)"
+    - expression: variables.isCustom || variables.isBind{{ if $pr.release }} || variables.isPortalRead{{ end }}
+      message: "krateo: the Kyverno controllers may write only a custom role ({{ $prefix }}*, label krateo.io/custom-role=true) or its bind sibling ({{ $prefix }}*-bind, label krateo.io/custom-role-bind=true){{ if $pr.release }}, or (the background controller only) a read role of the portal's administrators-read policy ({{ $portalPrefix }}<version>.<group>, labels portal.krateo.io/aggregate-to-admins-read={{ $pr.release }} and portal.krateo.io/admins-read-group){{ end }}"
       reason: Forbidden
     - expression: >-
         request.operation != 'UPDATE' ||
         (oldObject.metadata.name.startsWith({{ $prefix | quote }}) && has(oldObject.metadata.labels) &&
          (('krateo.io/custom-role' in oldObject.metadata.labels && oldObject.metadata.labels['krateo.io/custom-role'] == 'true') ||
           ('krateo.io/custom-role-bind' in oldObject.metadata.labels && oldObject.metadata.labels['krateo.io/custom-role-bind'] == 'true')))
+{{- if $pr.release }} || variables.oldIsPortalRead
+{{- end }}
       message: "krateo: the Kyverno controllers may not turn another ClusterRole into a custom role"
       reason: Forbidden
     # What they may WRITE, not only which object. Nothing below applies to DELETE.
@@ -346,6 +395,17 @@ spec:
          variables.newRules == [{'apiGroups': ['rbac.authorization.k8s.io'], 'resources': ['clusterroles'], 'verbs': ['bind'], 'resourceNames': [string(variables.siblingOf)]}])
       message: "krateo: a bind sibling has exactly one rule, verb bind on clusterroles with resourceNames exactly [its own custom role], no aggregationRule and no label of ours but krateo.io/custom-role-bind"
       reason: Forbidden
+{{- if $pr.release }}
+    - expression: >-
+        request.operation == 'DELETE' || !variables.isPortalRead ||
+        (!has(object.aggregationRule) && size(variables.newRules) == 1 &&
+         variables.newRules[0].all(k, k in ['apiGroups', 'resources', 'verbs']) &&
+         variables.newRules[0].apiGroups == [variables.portalGroup] &&
+         variables.newRules[0].resources == ['*'] &&
+         size(variables.newRules[0].verbs) > 0 && variables.newRules[0].verbs.all(v, v in ['get', 'list', 'watch']))
+      message: "krateo: a portal read role has exactly one rule: apiGroups exactly [the group in its name] (never the core group, never *), resources exactly [*], verbs only get, list and watch, no other rule key and no aggregationRule"
+      reason: Forbidden
+{{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
