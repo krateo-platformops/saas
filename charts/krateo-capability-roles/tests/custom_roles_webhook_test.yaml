@@ -1,0 +1,30 @@
+suite: the request policy has an admission webhook of its own
+templates:
+  - templates/custom-roles.yaml
+tests:
+  - it: sets a timeout of 10 seconds by default, which gives the ValidatingPolicy a webhook of its own
+    set:
+      customRoles.enabled: true
+    documentSelector:
+      path: kind
+      value: ValidatingPolicy
+    asserts:
+      - isKind: {of: ValidatingPolicy}
+      - equal: {path: spec.webhookConfiguration.timeoutSeconds, value: 10}
+
+  - it: takes the timeout from customRoles.webhookTimeoutSeconds
+    set:
+      customRoles.enabled: true
+      customRoles.webhookTimeoutSeconds: 20
+    documentSelector:
+      path: kind
+      value: ValidatingPolicy
+    asserts:
+      - equal: {path: spec.webhookConfiguration.timeoutSeconds, value: 20}
+
+  - it: refuses a timeout Kubernetes does not accept
+    set:
+      customRoles.enabled: true
+      customRoles.webhookTimeoutSeconds: 31
+    asserts:
+      - failedTemplate: {}

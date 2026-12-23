@@ -196,12 +196,9 @@ spec:
       expression: 'variables.data.filter(u, !u.matches("^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"))'
   validations:
     - expression: size(variables.badRoles) == 0
-      messageExpression: >-
-        "{{ $cmName }}: " + string(size(variables.badRoles)) + " entries have a value that is not one of " +
-        variables.roles.join(", ") + ". Such an entry binds no role (the user keeps only {{ $tr.roleName }})."
+      message: {{ printf "%s: an entry has a value that is not one of %s. Such an entry binds no role (the user keeps only %s). Set the value to one of those roles, or remove the entry." $cmName (join ", " $roles) $tr.roleName | quote }}
     - expression: size(variables.badUsers) == 0
-      messageExpression: >-
-        "{{ $cmName }}: " + string(size(variables.badUsers)) + " entry keys are not a tenant user name (lowercase a-z0-9-)"
+      message: {{ printf "%s: an entry key is not a tenant user name (lowercase a-z0-9-). Correct the key, or remove the entry." $cmName | quote }}
     - expression: '!has(object.binaryData)'
       message: {{ $cmName }} must not have binaryData; list each user under data.
 ---

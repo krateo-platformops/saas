@@ -232,6 +232,9 @@ metadata:
   name: {{ $rel }}-custom-role-requests
 spec:
   validationActions: [Deny]
+  # An own timeout gives this policy its own webhook, so that its refusal text reaches the person.
+  webhookConfiguration:
+    timeoutSeconds: {{ $cr.webhookTimeoutSeconds }}
   matchConstraints:
     resourceRules:
       - apiGroups: [""]

@@ -264,6 +264,14 @@
           "default": "*/1 * * * *",
           "title": "gcSchedule"
         },
+        "webhookTimeoutSeconds": {
+          "type": "integer",
+          "description": "Seconds the API server waits for the ValidatingPolicy on the request ConfigMaps (Kubernetes accepts 1 to 30; 10 is what a webhook gets without one). Setting it gives the policy a webhook of its own, so that its refusal text reaches the person.",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 10,
+          "title": "webhookTimeoutSeconds"
+        },
         "kyverno": {
           "type": "object",
           "additionalProperties": false,
