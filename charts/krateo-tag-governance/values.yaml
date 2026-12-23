@@ -61,7 +61,7 @@ governance:
     # @schema
     enabled: false
     # @schema
-    # description: The grant (patch on namespaces) is rendered only once the native guard's binding has existed this many seconds: the API has no readiness signal for a binding; measured with one API server, it is enforced about a second after it exists. The age counted is that of the younger of the policy and the binding. Not read when there is no cluster to ask (helm template).
+    # description: The grant (patch on namespaces) is rendered only once the native guard's binding has existed this many seconds: the API has no readiness signal for a binding; measured with one and with three API servers, it is enforced within about one second after it exists. The age counted is that of the younger of the policy and the binding. Not read when there is no cluster to ask (helm template).
     # type: integer
     # minimum: 0
     # @schema
