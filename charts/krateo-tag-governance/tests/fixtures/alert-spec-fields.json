@@ -1,0 +1,30 @@
+{
+  "_source": "krateo-platformops/alert-provider helm/alert-provider-crds/templates/crd.alert.yaml at 1d62352ae1ad7a8392a61225b3a4681eb4aa0990, spec.properties of observability.krateo.io/v1alpha1 Alert; refresh it when the CRD changes",
+  "required": [
+    "interval",
+    "threshold",
+    "thresholdType"
+  ],
+  "properties": [
+    "aggregation",
+    "consecutiveWindows",
+    "description",
+    "displayName",
+    "evidenceWhere",
+    "groupBy",
+    "interval",
+    "labels",
+    "maintenancePolicy",
+    "metricRef",
+    "opensIncident",
+    "ratio",
+    "runbook",
+    "severity",
+    "source",
+    "threshold",
+    "thresholdMax",
+    "thresholdType",
+    "value",
+    "where"
+  ]
+}

@@ -23,7 +23,7 @@
     "items[2].labelKey": "app.tag-governance.fix-facts.name.label"
   },
   "Form/tg-tag-delegate-form": {
-    "actions.rest[0].successMessageKey": "app.tag-governance.delegate-form.success",
+    "actions.rest[0].successMessageKey": "app.tag-governance.delegate-form.success-recorded",
     "buttonConfig.primary.labelKey": "app.tag-governance.delegate-form.submit",
     "buttonConfig.secondary.labelKey": "app.common.action.cancel",
     "schema.properties.assignee.descriptionKey": "app.tag-governance.delegate-form.assignee-description",
@@ -42,18 +42,33 @@
   },
   "Form/tg-tag-policy-form": {
     "schema.properties.action.descriptionKey": "app.tag-governance.policy-form.action-description",
+    "schema.properties.action.titleKey": "app.tag-governance.policy-form.action-label",
     "schema.properties.actionRecommended.descriptionKey": "app.tag-governance.policy-form.action-recommended-description",
+    "schema.properties.actionRecommended.titleKey": "app.tag-governance.policy-form.action-recommended-label",
     "schema.properties.allowedValues.descriptionKey": "app.tag-governance.policy-form.allowed-values-description",
+    "schema.properties.allowedValues.titleKey": "app.tag-governance.policy-form.allowed-values-label",
     "schema.properties.matchKinds.descriptionKey": "app.tag-governance.policy-form.match-kinds-description",
+    "schema.properties.matchKinds.titleKey": "app.tag-governance.policy-form.match-kinds-label",
     "schema.properties.message.descriptionKey": "app.tag-governance.policy-form.message-description",
+    "schema.properties.message.titleKey": "app.tag-governance.policy-form.message-label",
+    "schema.properties.name.descriptionKey": "app.tag-governance.policy-form.name-description",
+    "schema.properties.name.titleKey": "app.tag-governance.policy-form.name-label",
     "schema.properties.pattern.descriptionKey": "app.tag-governance.policy-form.pattern-description",
+    "schema.properties.pattern.titleKey": "app.tag-governance.policy-form.pattern-label",
     "schema.properties.ruleType.descriptionKey": "app.tag-governance.policy-form.rule-type-description",
+    "schema.properties.ruleType.titleKey": "app.tag-governance.policy-form.rule-type-label",
     "schema.properties.scope.descriptionKey": "app.tag-governance.policy-form.scope-description",
+    "schema.properties.scope.titleKey": "app.tag-governance.policy-form.scope-label",
     "schema.properties.scopeNamespaces.descriptionKey": "app.tag-governance.policy-form.scope-namespaces-description",
+    "schema.properties.scopeNamespaces.titleKey": "app.tag-governance.policy-form.scope-namespaces-label",
     "schema.properties.severity.descriptionKey": "app.tag-governance.policy-form.severity-description",
+    "schema.properties.severity.titleKey": "app.tag-governance.policy-form.severity-label",
     "schema.properties.tagKey.descriptionKey": "app.tag-governance.policy-form.tag-key-description",
+    "schema.properties.tagKey.titleKey": "app.tag-governance.policy-form.tag-key-label",
     "schema.properties.tags.descriptionKey": "app.tag-governance.policy-form.tags-description",
-    "schema.properties.title.descriptionKey": "app.tag-governance.policy-form.title-description"
+    "schema.properties.tags.titleKey": "app.tag-governance.policy-form.tags-label",
+    "schema.properties.title.descriptionKey": "app.tag-governance.policy-form.title-description",
+    "schema.properties.title.titleKey": "app.tag-governance.policy-form.title-label"
   },
   "Form/tg-tag-remediation-form-deployments": {
     "schema.properties.tagKey.descriptionKey": "app.tag-governance.remediation-form.tag-key-description",
@@ -72,12 +87,19 @@
   "Paragraph/tg-tag-governance-heading-violations": {
     "textKey": "app.tag-governance.heading-violations.text"
   },
+  "Paragraph/tg-tag-governance-new-policy-text": {
+    "textKey": "app.tag-governance.new-policy.text"
+  },
   "Result/tg-tag-governance-no-policies": {
     "subTitleKey": "app.tag-governance.no-policies.subtitle",
     "titleKey": "app.tag-governance.no-policies.title"
   },
   "Result/tg-tag-governance-no-violations": {
     "titleKey": "app.tag-governance.no-violations.title"
+  },
+  "Result/tg-tag-governance-not-checked": {
+    "subTitleKey": "app.tag-governance.not-checked.subtitle",
+    "titleKey": "app.tag-governance.not-checked.title"
   },
   "Select/tg-tag-governance-filter-namespace": {
     "labelKey": "app.tag-governance.filters.namespace-label"
@@ -87,6 +109,9 @@
     "options[0].labelKey": "app.tag-governance.filters.scope-all",
     "options[1].labelKey": "app.tag-governance.filters.scope-tenants",
     "options[2].labelKey": "app.tag-governance.filters.scope-chosen"
+  },
+  "Statistic/tg-tag-governance-policies": {
+    "titleKey": "app.tag-governance.policies-stat.title"
   },
   "Statistic/tg-tag-governance-violations": {
     "titleKey": "app.tag-governance.required-violations-stat.title"

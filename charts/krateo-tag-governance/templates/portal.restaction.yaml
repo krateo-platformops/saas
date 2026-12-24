@@ -3,7 +3,9 @@
 {{- range .Values.governance.kinds }}{{ $_ := set $kindOf .resource .kind }}{{ end }}
 {{- /*
 Page data: the tag policies that exist (ValidatingPolicies named by governance.policyNamePrefix)
-and the violation count, in one read. On Kyverno 1.15+ readiness is
+and the violation count, in one read. `unchecked` lists the ready policies that no report has a
+single result for yet (neither pass nor fail): "no violations" is only true of a policy that was
+evaluated, so the page says "Not checked yet" while any ready policy is in that list. On Kyverno 1.15+ readiness is
 status.conditionStatus.ready and its message status.conditionStatus.message (the CRD declares
 no status.ready), read here with fallbacks to "not ready".
 A resource plural is shown as its Kind (from governance.kinds); a resource not listed there is shown as the plural as it is.
@@ -75,6 +77,15 @@ spec:
         ]
       ) as $failed
     | ($failed | length) as $violationCount
+    | (
+        [
+          ((.policyReports.items // []) + (.clusterPolicyReports.items // []))[]
+          | (.results // [])[]
+          | select(.policy | startswith($prefix))
+          | .policy
+        ] | unique
+      ) as $reported
+    | [ $policies[] | select(.ready) | select(. as $p | ($reported | index($p.name)) == null) | .name ] as $unchecked
     | ([ $failed[] | select(($requirementOf[.policy] // "required") == "recommended") ] | length) as $recommendedCount
     | {
         policies: $policies,
@@ -82,6 +93,8 @@ spec:
         notReady: [ $policies[] | select(.ready | not) ],
         notReadyCount: ([ $policies[] | select(.ready | not) ] | length),
         violationCount: $violationCount,
+        unchecked: $unchecked,
+        uncheckedCount: ($unchecked | length),
         requiredViolationCount: ($violationCount - $recommendedCount),
         recommendedViolationCount: $recommendedCount
       }

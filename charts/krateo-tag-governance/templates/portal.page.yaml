@@ -41,6 +41,7 @@ spec:
     - {id: policy-row, apiVersion: widgets.templates.krateo.io/v1beta1, resource: rows, verb: GET, name: {{ $rel }}-tag-governance-policy-row, namespace: {{ $ns }}}
     - {id: violations, apiVersion: widgets.templates.krateo.io/v1beta1, resource: tables, verb: GET, name: {{ $rel }}-tag-governance-violations-table, namespace: {{ $ns }}}
     - {id: filters, apiVersion: widgets.templates.krateo.io/v1beta1, resource: filters, verb: GET, name: {{ $rel }}-tag-governance-filters, namespace: {{ $ns }}}
+    - {id: not-checked, apiVersion: widgets.templates.krateo.io/v1beta1, resource: results, verb: GET, name: {{ $rel }}-tag-governance-not-checked, namespace: {{ $ns }}}
     - {id: no-violations, apiVersion: widgets.templates.krateo.io/v1beta1, resource: results, verb: GET, name: {{ $rel }}-tag-governance-no-violations, namespace: {{ $ns }}}
   widgetData:
     allowedResources: [pageheaders, alerts, results, cards, rows, tables, paragraphs, filters]
@@ -56,5 +57,5 @@ spec:
            then [ { resourceRefId: "no-policies" }, { resourceRefId: "new-policy" } ]
            else ((if (.notReadyCount // 0) > 0 then [ { resourceRefId: "not-ready" } ] else [] end)
                + [ { resourceRefId: "h-summary" }, { resourceRefId: "summary" }, { resourceRefId: "h-policies" }, { resourceRefId: "policy-row" }, { resourceRefId: "h-violations" } ]
-               + (if (.violationCount // 0) == 0 then [ { resourceRefId: "no-violations" } ] else [ { resourceRefId: "filters" }, { resourceRefId: "violations" } ] end)) end) }
+               + (if (.violationCount // 0) == 0 then [ { resourceRefId: (if (.uncheckedCount // 0) > 0 then "not-checked" else "no-violations" end) } ] else [ { resourceRefId: "filters" }, { resourceRefId: "violations" } ] end)) end) }
 {{- end }}

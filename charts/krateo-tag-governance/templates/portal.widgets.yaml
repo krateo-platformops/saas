@@ -70,7 +70,8 @@ spec:
     name: {{ $rel }}-tag-policies
     namespace: {{ $ns }}
   widgetData:
-    title: {{ printf "Policies (%s*)" .Values.governance.policyNamePrefix | quote }}
+    title: Policies
+    titleKey: app.tag-governance.policies-stat.title
     value: 0
   widgetDataTemplate:
     - forPath: value
@@ -109,6 +110,22 @@ spec:
     titleKey: app.tag-governance.no-policies.title
     subTitle: Create a policy to start checking tags on Namespaces and Deployments. Violations appear here once a policy exists.
     subTitleKey: app.tag-governance.no-policies.subtitle
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Result
+metadata:
+  name: {{ $rel }}-tag-governance-not-checked
+  namespace: {{ $ns }}
+spec:
+  apiRef:
+    name: {{ $rel }}-tag-policies
+    namespace: {{ $ns }}
+  widgetData:
+    status: info
+    title: Not checked yet
+    titleKey: app.tag-governance.not-checked.title
+    subTitle: No result has been reported yet for some policies. Kyverno checks existing resources in its background scan (about every hour), so a new policy shows no result until then. A policy whose scope matches no resource stays here.
+    subTitleKey: app.tag-governance.not-checked.subtitle
 ---
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Result
@@ -309,7 +326,8 @@ metadata:
   namespace: {{ $ns }}
 spec:
   widgetData:
-    text: {{ printf "Creates a cluster-scoped policy named %s<name>." .Values.governance.policyNamePrefix | quote }}
+    text: Creates a cluster-scoped policy. Its name is the policy prefix followed by the name you give.
+    textKey: app.tag-governance.new-policy.text
 ---
 {{- /* Row of the two tiles, row of policies table beside the existing new-policy Form. */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
