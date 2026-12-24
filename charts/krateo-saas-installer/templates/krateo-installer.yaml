@@ -5468,8 +5468,6 @@ spec:
             value: github-api
           - name: spec.api[0].endpointRef.namespace
             value: krateo-system
-          - name: spec.api[0].filter
-            value: '{ "name": .login, "email": .email, "preferredUsername": .login, "avatarURL": .avatar_url }'
           {{- if .Values.krateoplatformops.saas.github.organization }}
           - name: spec.api[1].name
             value: groups
@@ -5486,14 +5484,14 @@ spec:
           - name: spec.api[1].endpointRef.namespace
             value: krateo-system
           - name: spec.api[1].payload
-            value: '${ {query:"query{organization(login:\"{{ .Values.krateoplatformops.saas.github.organization }}\"){teams(first:100,userLogins:[\"" + .userInfo.name + "\"]){edges{node{slug}}}}}"} }'
-          - name: spec.api[1].filter
-            value: "[.data.organization.teams.edges[] | .node.slug]"
+            value: '${ {query:"query{organization(login:\"{{ .Values.krateoplatformops.saas.github.organization }}\"){teams(first:100,userLogins:[\"" + .userInfo.login + "\"]){edges{node{slug}}}}}"} }'
+          # A step's filter receives {<stepName>: <response>}, not the bare response, so the mapping
+          # is done here, on the whole result.
           - name: spec.filter
-            value: '{groups: .groups, "name": .userInfo.name, "email": .userInfo.email, "preferredUsername": .userInfo.preferredUsername, "avatarURL": .userInfo.AvatarURL }'
+            value: '{groups: [.groups.data.organization.teams.edges[] | .node.slug], "name": .userInfo.login, "email": .userInfo.email, "preferredUsername": .userInfo.login, "avatarURL": .userInfo.avatar_url }'
           {{- else }}
           - name: spec.filter
-            value: '{"name": .userInfo.name, "email": .userInfo.email, "preferredUsername": .userInfo.preferredUsername, "avatarURL": .userInfo.AvatarURL }'
+            value: '{"name": .userInfo.login, "email": .userInfo.email, "preferredUsername": .userInfo.login, "avatarURL": .userInfo.avatar_url }'
           {{- end }}
 
     # Create GitHub OAuthConfig
