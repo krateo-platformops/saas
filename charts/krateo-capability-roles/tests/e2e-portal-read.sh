@@ -125,6 +125,22 @@ expect "$(k get clusterrole portal-admins-read-api-v1.e2egroup.example.com -o js
 k delete crd widgets.e2egroup.example.com >/dev/null
 waitFor 60 sh -c "! kubectl get clusterrole portal-admins-read-api-v1.e2egroup.example.com" \
   && pass "deleting the group's APIService deletes its role (synchronize, a DELETE by the background controller)" || fail "the role of a removed group stays"
+# a version with hyphens in the first segment (how every generated kind is served): its role must be admitted too
+k apply -f - >/dev/null <<'EOF2'
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: widgets.e2ehyphen.example.com}
+spec:
+  group: e2ehyphen.example.com
+  scope: Namespaced
+  names: {kind: Widget, plural: widgets}
+  versions: [{name: v1-2-3, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]
+EOF2
+waitFor 60 k get clusterrole portal-admins-read-api-v1-2-3.e2ehyphen.example.com \
+  && pass "a group whose version has hyphens (v1-2-3) gets its read role from the policy" || fail "no role for the hyphenated version"
+k delete crd widgets.e2ehyphen.example.com >/dev/null
+waitFor 60 sh -c "! kubectl get clusterrole portal-admins-read-api-v1-2-3.e2ehyphen.example.com" \
+  && pass "...and loses it again with its APIService" || fail "the role of the hyphenated version stays"
 # heal: a drifted role is put back by the background controller (an UPDATE)
 R=portal-admins-read-api-v1.apps
 k patch clusterrole $R --type=json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get"]}]' >/dev/null
@@ -162,8 +178,8 @@ good portal-admins-read-api-v1.we.$G "we.$G" '["get","list","watch"]' other | re
 good portal-admins-read-api-v1.wf.$G "wf.$G" | sed 's/,"portal.krateo.io\/admins-read-group":"[0-9a-f]*"//' | refused "the group label missing" portal-admins-read-api-v1.wf.$G
 good portal-admins-read-api-v1.wg.$G "wg.$G" '["get","list","watch"]' portal "$(printf 'x%.0s' $(seq 1 32))" | refused "the group label not hex" portal-admins-read-api-v1.wg.$G
 good portal-admins-read-api-v1.wh.$G "wh.$G" '["get","list","watch"]' portal "${HASH32:0:31}" | refused "the group label 31 characters" portal-admins-read-api-v1.wh.$G
-good portal-admins-read-api-w.$G "$G" | refused "a name without a version" portal-admins-read-api-w.$G
-good portal-admins-read-api-vx.$G "$G" | refused "a name with a version that is not vN[alpha|beta]N" portal-admins-read-api-vx.$G
+good portal-admins-read-api-.$G "$G" | refused "a name with an empty first segment" portal-admins-read-api-.$G
+good portal-admins-read-api-V1.$G "$G" | refused "a name with a capital letter in the first segment" portal-admins-read-api-V1.$G
 good other-admins-read-api-v1.$G "$G" | refused "a name of another release" other-admins-read-api-v1.$G
 good portal-admins-read-v1.$G "$G" | refused "a name without the -api- part" portal-admins-read-v1.$G
 good portal-kyverno-sneaky "$G" | refused "an unrelated name with the right labels and rule" portal-kyverno-sneaky

@@ -128,6 +128,8 @@ no keep either. Copies that a store already synced into other namespaces stay th
 refreshed any more once the access is gone (CI checks this). With `manageNamespace: false` nothing carries keep: the namespace
 is then somebody else's to protect.
 
+`providerAccess` stays set once a store uses it: taking it out removes the store's access (the three objects above are deleted and the store fails at its next refresh).
+
 **Adding a name** means adding it to `secretNames` and rolling the values: the Role changes, with no restart, and a store that
 lacked the name can read it as soon as the Role has it. Removing a name removes the right the same way.
 

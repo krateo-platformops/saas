@@ -186,8 +186,8 @@ check(vv["portalBackground"].strip() == 'request.userInfo.username == "system:se
       "portal exception: the requester is the BACKGROUND controller only (not the cleanup controller)")
 check(vv["portalRest"].strip().startswith('variables.tname.startsWith("portal-admins-read-api-")'),
       "portal exception: the name starts <release>-admins-read-api- (release portal by default)")
-check("[.][a-z0-9]" in vv["portalGroup"] and "(alpha|beta)" in vv["portalGroup"] and "<= 253" in vv["portalGroup"] and "indexOf('.')" in vv["portalGroup"],
-      "portal exception: the name is <version>.<group>, the version vN[alpha|beta]N and the group the rest")
+check("[a-z]([-a-z0-9]*[a-z0-9])?[.][a-z0-9]" in vv["portalGroup"] and "<= 253" in vv["portalGroup"] and "indexOf('.')" in vv["portalGroup"],
+      "portal exception: the name is <first segment with dots excluded and hyphens allowed>.<group>, the group the rest")
 check("'portal.krateo.io/aggregate-to-admins-read'] == \"portal\"" in vv["portalLabelsOk"] and "'portal.krateo.io/admins-read-group'" in vv["portalLabelsOk"] and "{32}" in vv["portalLabelsOk"],
       "portal exception: the aggregate label equals the release and the group label has 32 hex characters")
 check(vv["isPortalRead"] == "variables.portalBackground && variables.portalGroup != '' && variables.portalLabelsOk", "portal exception: requester AND name AND labels, together")
