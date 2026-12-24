@@ -44,6 +44,11 @@
           "title": {
             "description": "Human-readable label shown in the composer",
             "type": "string"
+          },
+          "titleKey": {
+            "description": "Optional translation key of the title (annotation krateo.io/title-key, beside krateo.io/title): app.capabilities.titles.<name>. Empty or absent: no annotation.",
+            "pattern": "^(app\\.capabilities\\.[a-z0-9]+(-[a-z0-9]+)*\\.[a-z0-9]+(-[a-z0-9]+)*)?$",
+            "type": "string"
           }
         },
         "required": [
@@ -144,6 +149,11 @@
               },
               "title": {
                 "description": "Human-readable role title",
+                "type": "string"
+              },
+              "titleKey": {
+                "description": "Optional translation key of the role title (annotation krateo.io/title-key). Empty or absent: no annotation.",
+                "pattern": "^(app\\.capabilities\\.[a-z0-9]+(-[a-z0-9]+)*\\.[a-z0-9]+(-[a-z0-9]+)*)?$",
                 "type": "string"
               }
             },
@@ -336,6 +346,12 @@
           "default": "krateo-tenant-reader-",
           "description": "Prefix of the two Kyverno ClusterPolicies (<prefix>binding and <prefix>guard)",
           "title": "policyNamePrefix",
+          "type": "string"
+        },
+        "titleKey": {
+          "description": "Optional translation key of the role's title (annotation krateo.io/title-key), beside the literal title Tenant reader. Empty: no annotation.",
+          "pattern": "^(app\\.capabilities\\.[a-z0-9]+(-[a-z0-9]+)*\\.[a-z0-9]+(-[a-z0-9]+)*)?$",
+          "default": "app.capabilities.titles.role-tenant-reader",
           "type": "string"
         },
         "roleName": {

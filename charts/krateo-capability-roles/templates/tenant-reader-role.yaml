@@ -23,6 +23,9 @@ metadata:
     krateo.io/aggregated-role: "true"
   annotations:
     krateo.io/title: Tenant reader
+    {{- with .Values.tenantReader.titleKey }}
+    krateo.io/title-key: {{ . | quote }}
+    {{- end }}
 aggregationRule:
   clusterRoleSelectors:
     - matchLabels:

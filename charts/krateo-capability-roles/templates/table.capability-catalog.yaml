@@ -33,7 +33,8 @@ spec:
         ${
           (.capabilities // [])
           | map([
-              { valueKey:"title",       kind:"jsonSchemaType", type:"string", stringValue:(.title // "") },
+              ({ valueKey:"title",       kind:"jsonSchemaType", type:"string", stringValue:(.title // "") }
+               + (if (.titleKey // "") != "" then { stringValueKey:.titleKey } else {} end)),
               { valueKey:"id",          kind:"jsonSchemaType", type:"string", stringValue:(.id // "") },
               { valueKey:"requiresAcr", kind:"jsonSchemaType", type:"string", stringValue:((.requiresAcr // "") | if . == "" then "—" else . end) },
               { valueKey:"aggregateTo", kind:"jsonSchemaType", type:"string", stringValue:(.aggregateTo // "") }
