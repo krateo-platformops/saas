@@ -23,7 +23,7 @@
     "items[2].labelKey": "app.tag-governance.fix-facts.name.label"
   },
   "Form/tg-tag-delegate-form": {
-    "actions.rest[0].successMessageKey": "app.tag-governance.delegate-form.success",
+    "actions.rest[0].successMessageKey": "app.tag-governance.delegate-form.success-recorded",
     "buttonConfig.primary.labelKey": "app.tag-governance.delegate-form.submit",
     "buttonConfig.secondary.labelKey": "app.common.action.cancel",
     "schema.properties.assignee.descriptionKey": "app.tag-governance.delegate-form.assignee-description",

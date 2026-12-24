@@ -12,7 +12,7 @@
   "app.tag-governance.delegate-form.assignee-description": "User or group the remediation is delegated to",
   "app.tag-governance.delegate-form.note-description": "Optional note for the assignee",
   "app.tag-governance.delegate-form.submit": "Delegate",
-  "app.tag-governance.delegate-form.success": "Delegation recorded as an event on the resource, and the platform alert is raised. The assignee is not notified personally.",
+  "app.tag-governance.delegate-form.success-recorded": "Delegation recorded as an event on the resource, and the platform alert is raised. The assignee is not notified personally.",
   "app.tag-governance.delegation-form.assignee-description": "User or group the remediation is delegated to",
   "app.tag-governance.delegation-form.note-description": "Optional note for the assignee",
   "app.tag-governance.delegation-form.target-description": "Non-compliant resource to delegate (namespace/Kind/name)",

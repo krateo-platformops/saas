@@ -231,7 +231,7 @@ spec:
           resourceRefId: event-to-post
           type: rest
           successMessage: Delegation recorded as an event on the resource, and the platform alert is raised. The assignee is not notified personally.
-          successMessageKey: app.tag-governance.delegate-form.success
+          successMessageKey: app.tag-governance.delegate-form.success-recorded
           # Placeholder: the widgetDataTemplate below replaces this value with the row's target
           # inside the expression (the form carries only assignee and note).
           payloadToOverride:
