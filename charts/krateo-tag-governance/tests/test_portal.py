@@ -291,6 +291,23 @@ check(out["policyCount"] == 9 and out["notReadyCount"] == 2, "counts: 9 policies
 fails_in_reports = sum(1 for k in ("policyReports", "clusterPolicyReports") for r in reports[k]["items"]
                        for x in r.get("results", []) if x["result"] == "fail" and x["policy"].startswith("tag-policy-"))
 check(out["violationCount"] == fails_in_reports and fails_in_reports > 0, f"violationCount matches the failed tag-policy results ({fails_in_reports})")
+# a ready policy no report has any result for is "unchecked": the page must not say "no violations" for it
+rep_names = {x["policy"] for k in ("policyReports", "clusterPolicyReports") for r in reports[k]["items"] for x in r.get("results", [])}
+want_unchecked = sorted(n for n, p in byn.items() if p["ready"] and n not in rep_names)
+check(out["unchecked"] == want_unchecked and out["uncheckedCount"] == len(want_unchecked) and len(want_unchecked) > 0,
+      f"unchecked: the ready policies without any report result ({want_unchecked})")
+check("tag-policy-a" not in out["unchecked"] and "other-policy" not in out["unchecked"], "unchecked: a not-ready policy has its own warning, and a non-tag policy is not listed")
+out_none = json.loads(run(["jq", "-c", ra["spec"]["filter"]], input=json.dumps({"validatingPolicies": data["validatingPolicies"]})).stdout)
+check(out_none["violationCount"] == 0 and out_none["uncheckedCount"] == out_none["policyCount"] - out_none["notReadyCount"],
+      "right after creating (no report at all): zero violations and every ready policy unchecked")
+page = next(d for d in on if d["kind"] == "Flex" and d["metadata"]["name"] == "tg-page-tag-governance" or (d["kind"] == "Flex" and d["metadata"]["name"] == "page-tag-governance"))
+pexpr = page["spec"]["widgetDataTemplate"][0]["expression"]
+pitems = json.loads(run(["jq", "-c", pexpr[2:-1].strip()], input=json.dumps(out_none)).stdout)
+check({"resourceRefId": "not-checked"} in pitems and {"resourceRefId": "no-violations"} not in pitems,
+      "page: before the first scan it shows Not checked yet, never No violations")
+pitems_ok = json.loads(run(["jq", "-c", pexpr[2:-1].strip()], input=json.dumps({**out_none, "uncheckedCount": 0, "unchecked": [], "notReadyCount": 0})).stdout)
+check({"resourceRefId": "no-violations"} in pitems_ok and {"resourceRefId": "not-checked"} not in pitems_ok,
+      "page: with every policy evaluated and no violation it shows No violations")
 check("status.ready" not in json.dumps(ra["spec"]["filter"]).replace("conditionStatus.ready", ""),
       "the filter never reads the removed status.ready")
 

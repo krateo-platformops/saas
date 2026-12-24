@@ -212,7 +212,9 @@ check(list(props).index("severity") < list(props).index("action"), "the form ask
 check(props["actionRecommended"]["enum"] == ["Audit"] and "never blocks" in props["actionRecommended"]["description"], "a recommended policy's only action is Audit, and the form says why")
 dd = {d["name"]: d["dependsOn"] for d in wd["displayingDependencies"]}
 want = lambda v: {"name": "severity", "conditionType": "value", "value": {"type": "string", "stringValue": v}}
-check(dd == {"action": want("required"), "actionRecommended": want("recommended")}, "Audit/Enforce shows for required, the Audit-only field for recommended")
+check(dd.get("action") == want("required") and dd.get("actionRecommended") == want("recommended"), "Audit/Enforce shows for required, the Audit-only field for recommended")
+rt = lambda v: {"name": "ruleType", "conditionType": "value", "value": {"type": "string", "stringValue": v}}
+check(dd == {"action": want("required"), "actionRecommended": want("recommended"), "tags": rt("required-tags"), "allowedValues": rt("allowed-values")}, "the form shows the tag list only for required-tags and the allowed values only for allowed-values, and nothing else is conditional")
 check(props["action"]["enum"] == ["Audit", "Enforce"], "a required policy may be Audit or Enforce")
 
 # 4c. the counters at the top show required and recommended separately
@@ -235,6 +237,17 @@ m, sp = gen(ov, name="cost-center", scope="tenants", severity="required", action
 check(m["name"] == "tag-policy-cost-center", "demo rule: the policy is named tag-policy-cost-center")
 check(sp["validationActions"] == ["Audit"] and sp["matchConstraints"]["namespaceSelector"] == {"matchLabels": {"krateo.io/tenant": "true"}}
       and "cost-center" in sp["validations"][0]["expression"], "demo rule: Tenants only, required, Audit, key cost-center")
+
+# 4f. the default violation message names the keys
+m1 = gen(ov, tags=["cost-center"])[1]["validations"][0]["message"]
+check(m1 == "cost-center tag is missing", f"default message, one key: {m1!r}")
+m2 = gen(ov, tags=["cost-center", "owner"])[1]["validations"][0]["message"]
+check(m2 == "Required tags are missing: cost-center, owner.", f"default message, several keys: {m2!r}")
+m3 = gen(ov, ruleType="allowed-values", tagKey="environment", allowedValues=["dev", "prod"])[1]["validations"][0]["message"]
+check(m3 == "The environment tag must be one of: dev, prod.", f"default message, allowed values: {m3!r}")
+m4 = gen(ov, ruleType="value-pattern", tagKey="cost-center", pattern="^[a-z]+$")[1]["validations"][0]["message"]
+check(m4 == "The cost-center tag value must match ^[a-z]+$", f"default message, value pattern: {m4!r}")
+check(gen(ov, tags=["a"], message="own text")[1]["validations"][0]["message"] == "own text", "a message the person typed is kept as it is")
 
 # 9. planted controls: the same checks must fail on a form that ignores scope, and a filter that drops scope
 ov_bad = dict(ov)

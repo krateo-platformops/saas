@@ -79,6 +79,9 @@
   "Result/tg-tag-governance-no-violations": {
     "titleKey": "app.tag-governance.no-violations.title"
   },
+  "Result/tg-tag-governance-not-checked": {
+    "titleKey": "app.tag-governance.not-checked.title"
+  },
   "Select/tg-tag-governance-filter-namespace": {
     "labelKey": "app.tag-governance.filters.namespace-label"
   },

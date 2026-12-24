@@ -31,7 +31,7 @@ spec:
   # own "at least one Event" alerts.
   threshold: 1
   thresholdType: above
-  message: >-
+  description: >-
     A tag-policy remediation was delegated from the tag governance page. The Kubernetes
     Event on the resource names the target and the assignee.
   where: >-

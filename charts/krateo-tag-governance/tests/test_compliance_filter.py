@@ -382,6 +382,14 @@ check(ref_items and ref_items[0]["resourceApiVersion"] == "apps/v9-unnamed",
 # krateo-system, so an Alert in the release namespace would never be evaluated.
 alerts = [d for d in docs if d.get("kind") == "Alert"]
 check(len(alerts) == 1, "the chart ships one delegation Alert")
+# every spec field of the Alert is one the Alert CRD declares (alert-provider helm/alert-provider-crds crd.alert.yaml, listed in
+# fixtures/alert-spec-fields.json). A field the CRD does not know is dropped silently by the API server and refused by Helm 4.
+alert_fields = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "alert-spec-fields.json")))
+unknown = sorted(set(alerts[0]["spec"]) - set(alert_fields["properties"])) if alerts else ["no Alert"]
+check(not unknown, f"the Alert's spec fields are all declared by the Alert CRD (unknown: {unknown})")
+check(sorted(set(alert_fields["required"]) - set(alerts[0]["spec"])) == [], "the Alert carries every field the CRD requires")
+check(sorted(set(dict(alerts[0]["spec"], message="x")) - set(alert_fields["properties"])) == ["message"],
+      "control: a spec with a `message` field is caught by the same check")
 alert = alerts[0] if alerts else {"metadata": {}, "spec": {}}
 check(alert["metadata"].get("namespace") == "krateo-system",
       "the Alert lives in krateo-system, where the alert provider reads Alerts")

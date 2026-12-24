@@ -116,23 +116,23 @@ spec:
             {{- end }}
         tags:
           type: array
-          description: Mandatory tag keys (required-tags)
+          description: "Used by: required-tags. The tag keys every resource must carry."
           descriptionKey: app.tag-governance.policy-form.tags-description
           items:
             type: string
         tagKey:
           type: string
-          description: Tag key to constrain (allowed-values)
+          description: "Used by: allowed-values and value-pattern. The tag key the rule constrains."
           descriptionKey: app.tag-governance.policy-form.tag-key-description
         allowedValues:
           type: array
-          description: Allowed values for the tag key (allowed-values)
+          description: "Used by: allowed-values. The values the tag key may hold (the tag key above is needed too)."
           descriptionKey: app.tag-governance.policy-form.allowed-values-description
           items:
             type: string
         pattern:
           type: string
-          description: Regular expression resource names must match (naming-pattern)
+          description: "Used by: value-pattern (the tag's value must match it; the tag key above is needed too) and naming-pattern (resource names must match it). Start with ^ and end with $."
           maxLength: 128
           descriptionKey: app.tag-governance.policy-form.pattern-description
         message:
@@ -142,6 +142,10 @@ spec:
     # A required policy chooses Audit or Enforce; a recommended one shows only Audit, with the reason (it never blocks).
     # The jq below forces Audit for a recommended policy whatever the UI sent.
     displayingDependencies:
+      - name: tags
+        dependsOn: {name: ruleType, conditionType: value, value: {type: string, stringValue: required-tags}}
+      - name: allowedValues
+        dependsOn: {name: ruleType, conditionType: value, value: {type: string, stringValue: allowed-values}}
       - name: action
         dependsOn: {name: severity, conditionType: value, value: {type: string, stringValue: required}}
       - name: actionRecommended
@@ -211,22 +215,22 @@ spec:
                       if $type == "required-tags" then
                         {
                           expression: (((.json.tags // []) | tojson) + ".all(t, object.metadata.?labels[t].orValue('') != '')"),
-                          message: (.json.message // "Required tags are missing.")
+                          message: (.json.message // (if ((.json.tags // []) | length) == 1 then ((.json.tags[0]) + " tag is missing") else ("Required tags are missing: " + ((.json.tags // []) | join(", ")) + ".") end))
                         }
                       elif $type == "allowed-values" then
                         {
                           expression: ("object.metadata.?labels[" + (.json.tagKey | tojson) + "].orValue('') in " + ((.json.allowedValues // []) | tojson)),
-                          message: (.json.message // "Tag value is not allowed.")
+                          message: (.json.message // ("The " + .json.tagKey + " tag must be one of: " + ((.json.allowedValues // []) | join(", ")) + "."))
                         }
                       elif $type == "value-pattern" then
                         {
                           expression: ("object.metadata.?labels[" + (.json.tagKey | tojson) + "].orValue('') == '' || object.metadata.?labels[" + (.json.tagKey | tojson) + "].orValue('').matches(" + (.json.pattern | tojson) + ")"),
-                          message: (.json.message // "Tag value does not match the required pattern.")
+                          message: (.json.message // ("The " + .json.tagKey + " tag value must match " + .json.pattern))
                         }
                       else
                         {
                           expression: ("object.metadata.name.matches(" + (.json.pattern | tojson) + ")"),
-                          message: (.json.message // "Resource name violates the naming policy.")
+                          message: (.json.message // ("The resource name must match " + .json.pattern))
                         }
                       end
                     ]

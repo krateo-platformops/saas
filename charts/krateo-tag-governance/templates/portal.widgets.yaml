@@ -113,6 +113,25 @@ spec:
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Result
 metadata:
+  name: {{ $rel }}-tag-governance-not-checked
+  namespace: {{ $ns }}
+spec:
+  apiRef:
+    name: {{ $rel }}-tag-policies
+    namespace: {{ $ns }}
+  widgetData:
+    status: info
+    title: Not checked yet
+    titleKey: app.tag-governance.not-checked.title
+    subTitle: No result has been reported for some policies yet. Kyverno checks existing resources in its background scan (about every hour), so a new policy shows no result until then. A policy whose scope matches no resource stays here.
+  widgetDataTemplate:
+    - forPath: subTitle
+      expression: >-
+        ${ "No result has been reported yet for: " + ((.unchecked // []) | join(", ")) + ". Kyverno checks existing resources in its background scan (about every hour); a policy whose scope matches no resource stays here." }
+---
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Result
+metadata:
   name: {{ $rel }}-tag-governance-no-violations
   namespace: {{ $ns }}
 spec:

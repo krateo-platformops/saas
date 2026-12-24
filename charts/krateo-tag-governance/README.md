@@ -15,6 +15,14 @@ remediate or delegate. Kyverno only (never OPA).
      does not match fails the policy and shows in the non-compliance list like any other rule.
    - `naming-pattern`: resource names match a regex.
 
+   **Which fields each rule type needs.** `required-tags` uses `tags`; `allowed-values` uses `tagKey` and
+   `allowedValues`; `value-pattern` uses `tagKey` and `pattern`; `naming-pattern` uses `pattern`. Without a
+   `message`, the violation message names the keys (for example `cost-center tag is missing`).
+
+   **Not checked yet.** Kyverno reports a policy's results only after its first background scan (about an hour
+   for existing resources). Until a ready policy has at least one result, the page says "Not checked yet" and
+   names the policies, instead of "No violations". A policy whose scope matches no resource stays in that state.
+
    `action: Audit | Enforce` maps to `validationActions: [Audit] | [Deny]`, with
    background evaluation on.
    - **Scope:** where the policy applies, a field of the form (`scope`), recorded on the policy as
