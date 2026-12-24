@@ -87,8 +87,28 @@ try:
     check(title_key(by["krateo-role-tenant-reader"]) == "app.capabilities.titles.role-tenant-reader", "the tenant reader role carries its built-in key by default")
     d0 = render()
     by0 = {d["metadata"]["name"]: d for d in d0 if d["kind"] == "ClusterRole"}
-    for n in ["org-admin", "tenant-admin", "operator", "read-only", "auditor"]:
-        check(title_key(by0[f"krateo-role-{n}"]) == f"app.capabilities.titles.role-{n}", f"the built-in role {n} has app.capabilities.titles.role-{n} by default")
+    T = "app.capabilities.titles."
+    EXPECTED = {"krateo-role-org-admin": T + "role-organization-admin", "krateo-role-tenant-admin": T + "role-tenant-admin",
+                "krateo-role-operator": T + "role-operator", "krateo-role-read-only": T + "role-read-only",
+                "krateo-role-auditor": T + "role-auditor", "krateo-role-tenant-reader": T + "role-tenant-reader"}
+    for n, k in EXPECTED.items():
+        check(title_key(by0[n]) == k, f"the built-in role {n} defaults to {k}")
+    used = {title_key(d): d["metadata"]["annotations"]["krateo.io/title"] for d in d0 if d["kind"] == "ClusterRole" and title_key(d)}
+    check(set(used) == set(EXPECTED.values()), "the defaults use exactly the six role keys (no other key by default)")
+    # against the portal's catalogue: every key used exists there with the same English text; the keys nobody uses here are named
+    catalogue = json.load(open(os.path.join(CHART, "tests", "fixtures", "frontend-title-keys.json")))["en"]
+    check(len(catalogue) == 16, "the catalogue fixture holds the 16 title keys")
+    missing = sorted(k for k in used if k not in catalogue)
+    check(not missing, "every key the defaults use exists in the portal's catalogue" + (": missing " + ", ".join(missing) if missing else ""))
+    wrong = sorted(f"{k}: chart says {t!r}, catalogue says {catalogue[k]!r}" for k, t in used.items() if k in catalogue and catalogue[k] != t)
+    check(not wrong, "...and the English title beside each key is the catalogue's text" + (": " + "; ".join(wrong) if wrong else ""))
+    print("INFO  keys in the catalogue that this chart's defaults do not use (other charts or an assembly use them): "
+          + ", ".join(sorted(k.replace(T, "") for k in catalogue if k not in used)))
+    # the title of the tenant reader can be set (an installation that calls its customers organizations says so)
+    ds = render({"tenantReader": {"title": "Organization reader’s role", "titleKey": T + "role-tenant-reader-organization"}})
+    tr = next(d for d in ds if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "krateo-role-tenant-reader")
+    check(tr["metadata"]["annotations"]["krateo.io/title"] == "Organization reader’s role" and title_key(tr) == T + "role-tenant-reader-organization",
+          "tenantReader.title and titleKey can be set together")
 
     # 3. the scheme
     r = render({"capabilities": [{"id": "x", "titleKey": "Not A Key"}]}, expect_ok=False)

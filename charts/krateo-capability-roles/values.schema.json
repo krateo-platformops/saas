@@ -348,6 +348,10 @@
           "title": "policyNamePrefix",
           "type": "string"
         },
+        "title": {
+          "description": "The role's title (annotation krateo.io/title). Empty: Tenant reader.",
+          "type": "string"
+        },
         "titleKey": {
           "description": "Optional translation key of the role's title (annotation krateo.io/title-key), beside the literal title Tenant reader. Empty: no annotation.",
           "pattern": "^(app\\.capabilities\\.[a-z0-9]+(-[a-z0-9]+)*\\.[a-z0-9]+(-[a-z0-9]+)*)?$",

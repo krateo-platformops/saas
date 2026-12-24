@@ -63,7 +63,7 @@ aggregationRoles:
   roles:
     - name: org-admin
       title: Organization Admin
-      titleKey: app.capabilities.titles.role-org-admin
+      titleKey: app.capabilities.titles.role-organization-admin
     - name: tenant-admin
       title: Tenant Admin
       titleKey: app.capabilities.titles.role-tenant-admin
@@ -288,7 +288,12 @@ tenantReader:
   # @schema
   roleName: tenant-reader
   # @schema
-  # description: Optional translation key of the role's title (annotation krateo.io/title-key), beside the literal title "Tenant reader". Empty: no annotation.
+  # description: The role's title (annotation krateo.io/title). Empty: Tenant reader.
+  # type: string
+  # @schema
+  title: ""
+  # @schema
+  # description: Optional translation key of the role's title (annotation krateo.io/title-key), beside the title. Empty: no annotation.
   # type: string
   # pattern: ^(app\.capabilities\.[a-z0-9]+(-[a-z0-9]+)*\.[a-z0-9]+(-[a-z0-9]+)*)?$
   # @schema
