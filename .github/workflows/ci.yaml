@@ -128,6 +128,9 @@ jobs:
       - name: krateo-capability-roles custom roles (rendering, the premise, the refusals)
         run: python charts/krateo-capability-roles/tests/test_custom_roles.py
 
+      - name: krateo-capability-roles group name pattern (made-up names, nothing admitted before is lost, what was refused stays refused)
+        run: python charts/krateo-capability-roles/tests/test_portal_group_pattern.py
+
       - name: krateo-capability-roles page placement (every portal object in its own namespace, readerGroups only, refusals)
         run: python charts/krateo-capability-roles/tests/test_page_placement.py
 

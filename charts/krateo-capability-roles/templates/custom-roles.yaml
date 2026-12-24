@@ -339,7 +339,7 @@ spec:
         variables.tname.startsWith({{ $portalPrefix | quote }}) ? variables.tname.substring({{ len $portalPrefix }}) : ''
     - name: portalGroup
       expression: >-
-        variables.portalRest.matches('^v[0-9]+((alpha|beta)[0-9]+)?[.][a-z0-9]([-a-z0-9.]*[a-z0-9])?$') && size(variables.tname) <= 253
+        variables.portalRest.matches('^[a-z]([-a-z0-9]*[a-z0-9])?[.][a-z0-9]([-a-z0-9.]*[a-z0-9])?$') && size(variables.tname) <= 253
           ? variables.portalRest.substring(variables.portalRest.indexOf('.') + 1) : ''
     - name: portalLabelsOk
       expression: >-
@@ -353,7 +353,7 @@ spec:
       expression: >-
         request.operation == 'UPDATE' && variables.portalBackground &&
         oldObject.metadata.name.startsWith({{ $portalPrefix | quote }}) && size(oldObject.metadata.name) <= 253 &&
-        oldObject.metadata.name.substring({{ len $portalPrefix }}).matches('^v[0-9]+((alpha|beta)[0-9]+)?[.][a-z0-9]([-a-z0-9.]*[a-z0-9])?$') &&
+        oldObject.metadata.name.substring({{ len $portalPrefix }}).matches('^[a-z]([-a-z0-9]*[a-z0-9])?[.][a-z0-9]([-a-z0-9.]*[a-z0-9])?$') &&
         has(oldObject.metadata.labels) &&
         'portal.krateo.io/aggregate-to-admins-read' in oldObject.metadata.labels && oldObject.metadata.labels['portal.krateo.io/aggregate-to-admins-read'] == {{ $pr.release | quote }} &&
         'portal.krateo.io/admins-read-group' in oldObject.metadata.labels && oldObject.metadata.labels['portal.krateo.io/admins-read-group'].matches('^[0-9a-f]{32}$')

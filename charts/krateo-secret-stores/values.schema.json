@@ -39,7 +39,7 @@
           },
           "providerAccess": {
             "type": "object",
-            "description": "Optional, only for a store whose provider is `kubernetes`. Creates the protected namespace (optional), the ServiceAccount named in provider.kubernetes.auth.serviceAccount, a Role that allows `get` on exactly the listed Secret names, and a RoleBinding. The ServiceAccount namespace must equal provider.kubernetes.remoteNamespace. The objects are always kept when the release is deleted or the option removed (fixed, not a setting). Absent: nothing is created.",
+            "description": "Optional, only for a store whose provider is `kubernetes`. Creates the protected namespace (optional), the ServiceAccount named in provider.kubernetes.auth.serviceAccount, a Role that allows `get` on exactly the listed Secret names, and a RoleBinding. The ServiceAccount namespace must equal provider.kubernetes.remoteNamespace. When the release is deleted or this key is taken out, only the Namespace is kept (and only with manageNamespace true: it is fixed, not a setting, because deleting a namespace deletes every Secret in it); the ServiceAccount, Role and RoleBinding are deleted, so every store that reads through them fails at its next refresh, while the Secrets they already synced keep their last value. Putting the key back creates the three again. Once a store uses providerAccess, keep it set: taking it out removes the store's access. Absent: nothing is created.",
             "additionalProperties": false,
             "properties": {
               "secretNames": {
