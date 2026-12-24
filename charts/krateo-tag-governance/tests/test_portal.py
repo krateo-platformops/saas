@@ -211,7 +211,7 @@ check(heads == ["Compliance summary", "Policies", "Violations"], "section headin
 tiles = [d for d in on if d["kind"] == "Card" and d["metadata"]["name"].endswith("-tile")]
 check(len(tiles) == 3 and all(t["spec"]["widgetData"]["items"] for t in tiles), "each summary Statistic sits in a Card tile (required violations, recommended violations, policies)")
 pol_stat = next(d for d in on if d["kind"] == "Statistic" and d["metadata"]["name"].endswith("policies"))
-check(pol_stat["spec"]["widgetData"]["title"] == "Policies (tag-policy-*)" and "suffix" not in pol_stat["spec"]["widgetData"], "Policies tile: the prefix is in the title, no suffix")
+check(pol_stat["spec"]["widgetData"]["title"] == "Policies" and pol_stat["spec"]["widgetData"].get("titleKey") == "app.tag-governance.policies-stat.title" and "suffix" not in pol_stat["spec"]["widgetData"], "Policies tile: the plain title \"Policies\" with its key, no prefix, no suffix")
 for d in on:
     if d["kind"] == "Descriptions":
         check(d["spec"]["widgetData"].get("bordered") is True, f"{d['metadata']['name']} is bordered")

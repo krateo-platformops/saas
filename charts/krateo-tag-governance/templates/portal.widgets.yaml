@@ -70,7 +70,8 @@ spec:
     name: {{ $rel }}-tag-policies
     namespace: {{ $ns }}
   widgetData:
-    title: {{ printf "Policies (%s*)" .Values.governance.policyNamePrefix | quote }}
+    title: Policies
+    titleKey: app.tag-governance.policies-stat.title
     value: 0
   widgetDataTemplate:
     - forPath: value

@@ -112,6 +112,9 @@
   "Statistic/tg-tag-governance-violations": {
     "titleKey": "app.tag-governance.required-violations-stat.title"
   },
+  "Statistic/tg-tag-governance-policies": {
+    "titleKey": "app.tag-governance.policies-stat.title"
+  },
   "Statistic/tg-tag-governance-violations-recommended": {
     "titleKey": "app.tag-governance.recommended-violations-stat.title"
   },

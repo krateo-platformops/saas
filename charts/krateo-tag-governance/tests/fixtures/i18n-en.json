@@ -73,6 +73,7 @@
   "app.tag-governance.policy-form.tags-label": "Tags",
   "app.tag-governance.policy-form.title-description": "Human-readable policy title",
   "app.tag-governance.policy-form.title-label": "Title",
+  "app.tag-governance.policies-stat.title": "Policies",
   "app.tag-governance.recommended-violations-stat.title": "Recommended violations",
   "app.tag-governance.remediation-form.tag-key-description": "Tag key to set",
   "app.tag-governance.remediation-form.tag-value-description": "Tag value to set",
