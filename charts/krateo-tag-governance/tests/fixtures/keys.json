@@ -98,6 +98,7 @@
     "titleKey": "app.tag-governance.no-violations.title"
   },
   "Result/tg-tag-governance-not-checked": {
+    "subTitleKey": "app.tag-governance.not-checked.subtitle",
     "titleKey": "app.tag-governance.not-checked.title"
   },
   "Select/tg-tag-governance-filter-namespace": {
@@ -109,11 +110,11 @@
     "options[1].labelKey": "app.tag-governance.filters.scope-tenants",
     "options[2].labelKey": "app.tag-governance.filters.scope-chosen"
   },
-  "Statistic/tg-tag-governance-violations": {
-    "titleKey": "app.tag-governance.required-violations-stat.title"
-  },
   "Statistic/tg-tag-governance-policies": {
     "titleKey": "app.tag-governance.policies-stat.title"
+  },
+  "Statistic/tg-tag-governance-violations": {
+    "titleKey": "app.tag-governance.required-violations-stat.title"
   },
   "Statistic/tg-tag-governance-violations-recommended": {
     "titleKey": "app.tag-governance.recommended-violations-stat.title"

@@ -166,7 +166,7 @@ check('krateo.io/rule-type\\": .json.ruleType' in json.dumps(form), "the policy 
 card = next(d for d in on if d["kind"] == "Card")
 check(card["spec"]["widgetData"]["title"] == "New tag policy", "the new-policy Card is titled New tag policy")
 para = next(d for d in on if d["kind"] == "Paragraph")
-check(para["spec"]["widgetData"]["text"] == "Creates a cluster-scoped policy named tag-policy-<name>.", "the Card subtitle names the policy prefix")
+check(para["spec"]["widgetData"]["text"] == "Creates a cluster-scoped policy. Its name is the policy prefix followed by the name you give." and para["spec"]["widgetData"].get("textKey") == "app.tag-governance.new-policy.text", "the Card subtitle is the plain keyed text (no prefix literal, key app.tag-governance.new-policy.text)")
 check(any(r["name"].endswith("tag-policy-form") for r in card["spec"]["resourcesRefs"]["items"]), "the Card holds the existing form unchanged")
 vt = next(d for d in on if d["kind"] == "Table" and d["metadata"]["name"].endswith("violations-table"))
 cf = json.dumps(vt["spec"]["widgetDataTemplate"])
