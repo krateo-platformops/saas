@@ -100,7 +100,7 @@ spec:
           | $prefix + $injected[:-1] + "," + $rest[1:] 
         }
   resourcesRefsTemplate:
-    - iterator: ${ .allowedNamespacesWithResource[] }
+    - iterator: ${ .allowedNamespacesWithResource }
       template:
         id: composition-to-post
         apiVersion: composition.krateo.io/v0-1-0
