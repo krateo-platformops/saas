@@ -328,7 +328,8 @@ metadata:
   namespace: {{ $ns }}
 spec:
   widgetData:
-    text: {{ printf "Creates a cluster-scoped policy named %s<name>." .Values.governance.policyNamePrefix | quote }}
+    text: Creates a cluster-scoped policy. Its name is the policy prefix followed by the name you give.
+    textKey: app.tag-governance.new-policy.text
 ---
 {{- /* Row of the two tiles, row of policies table beside the existing new-policy Form. */}}
 apiVersion: widgets.templates.krateo.io/v1beta1

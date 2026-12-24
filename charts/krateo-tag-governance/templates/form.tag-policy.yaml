@@ -51,13 +51,20 @@ spec:
       properties:
         name:
           type: string
-          description: Policy name (suffix appended to {{ .Values.governance.policyNamePrefix }})
+          title: Name
+          titleKey: app.tag-governance.policy-form.name-label
+          description: Policy name. The policy prefix is put in front of it.
+          descriptionKey: app.tag-governance.policy-form.name-description
         title:
           type: string
+          title: Title
+          titleKey: app.tag-governance.policy-form.title-label
           description: Human-readable policy title
           descriptionKey: app.tag-governance.policy-form.title-description
         ruleType:
           type: string
+          title: Rule type
+          titleKey: app.tag-governance.policy-form.rule-type-label
           description: Governance rule type
           descriptionKey: app.tag-governance.policy-form.rule-type-description
           enum:
@@ -67,6 +74,8 @@ spec:
             - naming-pattern
         severity:
           type: string
+          title: Severity
+          titleKey: app.tag-governance.policy-form.severity-label
           description: Required (mandatory tags) or Recommended (reported, never blocks)
           descriptionKey: app.tag-governance.policy-form.severity-description
           default: required
@@ -75,6 +84,8 @@ spec:
             - recommended
         action:
           type: string
+          title: Action
+          titleKey: app.tag-governance.policy-form.action-label
           description: Audit (report only) or Enforce (block at admission)
           descriptionKey: app.tag-governance.policy-form.action-description
           default: Audit
@@ -83,6 +94,8 @@ spec:
             - Enforce
         actionRecommended:
           type: string
+          title: Action
+          titleKey: app.tag-governance.policy-form.action-recommended-label
           description: "A recommended policy is reported and never blocks, so its action is always Audit"
           descriptionKey: app.tag-governance.policy-form.action-recommended-description
           default: Audit
@@ -90,6 +103,8 @@ spec:
             - Audit
         scope:
           type: string
+          title: Scope
+          titleKey: app.tag-governance.policy-form.scope-label
           description: "Where the policy applies: all namespaces, tenants only, or a chosen list of tenants"
           descriptionKey: app.tag-governance.policy-form.scope-description
           default: all
@@ -99,6 +114,8 @@ spec:
             - chosen
         scopeNamespaces:
           type: array
+          title: Scope namespaces
+          titleKey: app.tag-governance.policy-form.scope-namespaces-label
           description: Tenants the policy applies to when the scope is Chosen tenants
           descriptionKey: app.tag-governance.policy-form.scope-namespaces-description
           items:
@@ -106,6 +123,8 @@ spec:
             enum: []
         matchKinds:
           type: array
+          title: Match kinds
+          titleKey: app.tag-governance.policy-form.match-kinds-label
           description: Resource kinds the policy applies to
           descriptionKey: app.tag-governance.policy-form.match-kinds-description
           items:
@@ -116,27 +135,37 @@ spec:
             {{- end }}
         tags:
           type: array
+          title: Tags
+          titleKey: app.tag-governance.policy-form.tags-label
           description: "Used by: required-tags. The tag keys every resource must carry."
           descriptionKey: app.tag-governance.policy-form.tags-description
           items:
             type: string
         tagKey:
           type: string
+          title: Tag key
+          titleKey: app.tag-governance.policy-form.tag-key-label
           description: "Used by: allowed-values and value-pattern. The tag key the rule constrains."
           descriptionKey: app.tag-governance.policy-form.tag-key-description
         allowedValues:
           type: array
+          title: Allowed values
+          titleKey: app.tag-governance.policy-form.allowed-values-label
           description: "Used by: allowed-values. The values the tag key may hold (the tag key above is needed too)."
           descriptionKey: app.tag-governance.policy-form.allowed-values-description
           items:
             type: string
         pattern:
           type: string
+          title: Pattern
+          titleKey: app.tag-governance.policy-form.pattern-label
           description: "Used by: value-pattern (the tag's value must match it; the tag key above is needed too) and naming-pattern (resource names must match it). Start with ^ and end with $."
           maxLength: 128
           descriptionKey: app.tag-governance.policy-form.pattern-description
         message:
           type: string
+          title: Message
+          titleKey: app.tag-governance.policy-form.message-label
           description: Violation message shown in reports
           descriptionKey: app.tag-governance.policy-form.message-description
     # A required policy chooses Audit or Enforce; a recommended one shows only Audit, with the reason (it never blocks).
