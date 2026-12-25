@@ -167,7 +167,7 @@ kubectl create ns internal-new >/dev/null 2>&1 && fail "E: planted scope all: th
 kubectl delete validatingpolicy tag-policy-enforce-all-planted >/dev/null
 
 step "F. Apply tag and Delegate on a customer Namespace, with only the chart's grants"
-helm template tg "$CHART" -n krateo-system --set governance.remediation.namespaces.enabled=true \
+helm template tg "$CHART" -n krateo-system --set governance.remediation.namespaces.enabled=true --set governance.namespaceGuard.assumeEnforced=true \
   --show-only templates/rbac.admin.yaml --show-only templates/policy.namespace-guard.yaml > "$S/ns-grant.yaml"
 grep -q "kind: ValidatingPolicy" "$S/ns-grant.yaml" && pass "F: the opt-in renders the guard with the grant" || fail "F: no guard rendered with the grant"
 [ "$(helm template tg "$CHART" -n krateo-system | grep -c 'namespace-tag-guard')" = 0 ] && pass "F: by default no guard and no namespace grant" || fail "F: the guard is rendered by default"

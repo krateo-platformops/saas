@@ -26,6 +26,8 @@ update and read are not granted: no form here needs them.
 {{- range (include "krateo-tag-governance.targets" . | fromJsonArray) }}{{ if ne .kind "Namespace" }}{{ $targets = append $targets . }}{{ end }}{{ end }}
 {{- if $targets }}{{ $roles = append $roles "tag-remediator" }}{{ end }}
 {{- $guardOn := include "krateo-tag-governance.guardOn" . }}
+{{- /* the grant only once the native limit exists (nativeGuardPresent): the limit first, then the grant */}}
+{{- $grantOn := and $guardOn (include "krateo-tag-governance.nativeGuardPresent" .) }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -56,7 +58,7 @@ rules:
     verbs: ["patch"]
 {{- end }}
 {{- end }}
-{{- if $guardOn }}
+{{- if $grantOn }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

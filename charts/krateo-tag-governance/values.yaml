@@ -61,6 +61,17 @@ governance:
     # @schema
     enabled: false
     # @schema
+    # description: The grant (patch on namespaces) is rendered only once the native guard's binding has existed this many seconds: the API has no readiness signal for a binding; measured with one and with three API servers, it is enforced within about one second after it exists. The age counted is that of the younger of the policy and the binding.
+    # type: integer
+    # minimum: 0
+    # @schema
+    enforceAfterSeconds: 10
+    # @schema
+    # description: Set this to render the patch grant without asking the cluster whether the native admission policy is in force: for tools that render without a cluster (Argo CD, helm template). Whoever sets it makes sure themselves that the rule is in force before the grant. Default false: without a cluster and without this there is no grant.
+    # type: boolean
+    # @schema
+    assumeEnforced: false
+    # @schema
     # description: Groups the guard applies to and the grant is bound to. Empty means rbac.groups.
     # type: array
     # @schema

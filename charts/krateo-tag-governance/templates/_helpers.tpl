@@ -65,3 +65,29 @@ Returns a JSON list.
 {{- range .Values.governance.namespaceGuard.neverAllowedKeys }}{{ $k = append $k (lower .) }}{{ end -}}
 {{- toJson $k -}}
 {{- end -}}
+
+{{- /* The name of the native Namespace guard (ValidatingAdmissionPolicy and its binding). */ -}}
+{{- define "krateo-tag-governance.nativeGuardName" -}}
+{{ .Release.Name }}-namespace-guard-native
+{{- end -}}
+
+{{- /* "true" when the grant may be rendered: governance.namespaceGuard.assumeEnforced is set (for tools that render without a cluster: whoever
+       sets it makes sure themselves that the rule is in force before the grant), OR the native policy AND its binding exist in the cluster
+       and the younger of the two is at least governance.namespaceGuard.enforceAfterSeconds old. The age: the API has no signal that a binding
+       is enforced; measured on one API server, enforcement starts 0.85 to 1.04 s after the binding exists, and on three, 0.4 to 0.92 s, so the
+       default of 10 s leaves a tenfold margin. The only lookups are these two kinds, by name; without a cluster and without the setting there
+       is no grant (closed, not open). */ -}}
+{{- define "krateo-tag-governance.nativeGuardPresent" -}}
+{{- if .Values.governance.namespaceGuard.assumeEnforced -}}true
+{{- else -}}
+{{- $n := include "krateo-tag-governance.nativeGuardName" . -}}
+{{- $p := lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicy" "" $n -}}
+{{- $b := lookup "admissionregistration.k8s.io/v1" "ValidatingAdmissionPolicyBinding" "" $n -}}
+{{- if and $p $b -}}
+{{- /* the younger of the two: a policy that was deleted and created again while its binding stayed waits as well */ -}}
+{{- $ageB := sub (now).Unix (toDate "2006-01-02T15:04:05Z" $b.metadata.creationTimestamp).Unix -}}
+{{- $ageP := sub (now).Unix (toDate "2006-01-02T15:04:05Z" $p.metadata.creationTimestamp).Unix -}}
+{{- if ge (int (min $ageB $ageP)) (int .Values.governance.namespaceGuard.enforceAfterSeconds) }}true{{ end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

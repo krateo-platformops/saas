@@ -167,6 +167,19 @@
               "title": "enabled",
               "description": "Render the guard and the patch grant"
             },
+            "enforceAfterSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 10,
+              "title": "enforceAfterSeconds",
+              "description": "The grant (patch on namespaces) is rendered only once the native guard's binding has existed this many seconds: the API has no readiness signal for a binding; measured with one and with three API servers, it is enforced within about one second after it exists. The age counted is that of the younger of the policy and the binding."
+            },
+            "assumeEnforced": {
+              "type": "boolean",
+              "default": false,
+              "title": "assumeEnforced",
+              "description": "Set this to render the patch grant without asking the cluster whether the native admission policy is in force: for tools that render without a cluster (Argo CD, helm template). Whoever sets it makes sure themselves that the rule is in force before the grant. Default false: without a cluster and without this there is no grant."
+            },
             "groups": {
               "type": "array",
               "default": [],

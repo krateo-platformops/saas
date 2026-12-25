@@ -1,5 +1,6 @@
 {{- /*
-Admission guard on Namespace updates: the ONE guard, and with tag-namespace-patcher (rbac.admin.yaml) the ONE place
+Kyverno part of the admission guard on Namespace updates (the finer tag rule). The native
+ValidatingAdmissionPolicy next to it (policy.namespace-guard-native.yaml) is the limit on the protected keys, the annotations and the spec. With tag-namespace-patcher (rbac.admin.yaml) the ONE place
 that grants `patch` on namespaces. Rendered when governance.namespaceGuard.enabled OR
 governance.remediation.namespaces.enabled (Apply tag on a Namespace) is true; with neither, nothing here is rendered
 and this chart grants nobody a patch on namespaces.
@@ -19,7 +20,7 @@ default rbac.groups), the only changes allowed are
   - the annotations listed in governance.namespaceGuard.allowedAnnotations, by exact name. A value is checked against
     that entry's pattern only when it changed (an older value never locks its namespace); removing the annotation is
     allowed; an empty value is refused ("remove the annotation instead").
-Anything else (any other label or annotation, the spec) is refused with a message. A patch that mixes an allowed and a
+Anything else (any other label or annotation, the spec, the owner references, the finalizers) is refused with a message. A patch that mixes an allowed and a
 refused change is refused as a whole.
 
 Who is not affected: service accounts (group system:serviceaccounts) and every user outside the guard groups, which
@@ -55,7 +56,7 @@ spec:
       expression: >-
         has(request.userInfo.groups)
         && request.userInfo.groups.exists(g, g in {{ $groups }})
-        && !request.userInfo.groups.exists(g, g == 'system:serviceaccounts')
+        && !(request.userInfo.username.startsWith('system:serviceaccount:') && request.userInfo.groups.exists(g, g == 'system:serviceaccounts'))
   variables:
     - name: tagKeyLists
 {{- if $tags }}
@@ -115,4 +116,10 @@ spec:
 {{- end }}
     - expression: object.?spec.orValue({}) == oldObject.?spec.orValue({})
       message: "This grant changes only what the Namespace guard allows; the spec cannot be changed through it."
+    - expression: object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])
+      message: "This grant changes only what the Namespace guard allows; the owner references cannot be changed through it."
+    - expression: object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])
+      message: "This grant changes only what the Namespace guard allows; the finalizers cannot be changed through it."
+    - expression: size(oldObject.metadata.?managedFields.orValue([])) == 0 || size(object.metadata.?managedFields.orValue([])) > 0
+      message: "This grant changes only what the Namespace guard allows; the field ownership record cannot be reset through it."
 {{- end }}

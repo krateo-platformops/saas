@@ -1,0 +1,130 @@
+suite: the native Namespace guard comes before the grant
+templates:
+  - templates/rbac.admin.yaml
+  - templates/policy.namespace-guard-native.yaml
+release:
+  name: t
+  namespace: krateo-system
+set:
+  governance.namespaceGuard.enabled: true
+tests:
+  - it: a cluster without the native policy - the policy and its binding are rendered, the grant is not
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicybindings}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+    asserts:
+      - hasDocuments: {count: 2}
+        template: templates/policy.namespace-guard-native.yaml
+      - equal: {path: spec.failurePolicy, value: Fail}
+        template: templates/policy.namespace-guard-native.yaml
+        documentIndex: 0
+      - equal: {path: spec.validationActions, value: [Deny]}
+        template: templates/policy.namespace-guard-native.yaml
+        documentIndex: 1
+      # six documents without the grant (three roles, three bindings), eight with it (the grant is one ClusterRole and one ClusterRoleBinding)
+      - hasDocuments: {count: 6}
+        template: templates/rbac.admin.yaml
+  - it: a cluster that has the policy and its binding - the grant is rendered
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicybindings}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicy, metadata: {name: t-namespace-guard-native, creationTimestamp: "2020-01-01T00:00:00Z"}}
+        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicyBinding, metadata: {name: t-namespace-guard-native, creationTimestamp: "2020-01-01T00:00:00Z"}}
+    asserts:
+      - hasDocuments: {count: 8}
+        template: templates/rbac.admin.yaml
+  - it: a binding younger than enforceAfterSeconds - no grant yet
+    set:
+      governance.namespaceGuard.enforceAfterSeconds: 99999999999
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicybindings}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicy, metadata: {name: t-namespace-guard-native, creationTimestamp: "2020-01-01T00:00:00Z"}}
+        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicyBinding, metadata: {name: t-namespace-guard-native, creationTimestamp: "2020-01-01T00:00:00Z"}}
+    asserts:
+      # six documents without the grant (three roles, three bindings), eight with it (the grant is one ClusterRole and one ClusterRoleBinding)
+      - hasDocuments: {count: 6}
+        template: templates/rbac.admin.yaml
+  - it: a cluster with the policy but no binding - no grant (the binding is what enforces)
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicybindings}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicy, metadata: {name: t-namespace-guard-native, creationTimestamp: "2020-01-01T00:00:00Z"}}
+    asserts:
+      # six documents without the grant (three roles, three bindings), eight with it (the grant is one ClusterRole and one ClusterRoleBinding)
+      - hasDocuments: {count: 6}
+        template: templates/rbac.admin.yaml
+  - it: no cluster to ask and no setting - the policy and its binding are rendered, the grant is not
+    asserts:
+      - hasDocuments: {count: 2}
+        template: templates/policy.namespace-guard-native.yaml
+      - hasDocuments: {count: 6}
+        template: templates/rbac.admin.yaml
+  - it: no cluster to ask, assumeEnforced set - the grant is rendered too
+    set:
+      governance.namespaceGuard.assumeEnforced: true
+    asserts:
+      - hasDocuments: {count: 2}
+        template: templates/policy.namespace-guard-native.yaml
+      - hasDocuments: {count: 8}
+        template: templates/rbac.admin.yaml
+  - it: the guard off - neither the policy nor the grant
+    set:
+      governance.namespaceGuard.enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+        template: templates/policy.namespace-guard-native.yaml
+  - it: the native policy matches every namespace update and carries the protected-key list
+    asserts:
+      - equal: {path: "spec.matchConstraints.resourceRules[0].resources", value: [namespaces]}
+        template: templates/policy.namespace-guard-native.yaml
+        documentIndex: 0
+      - notExists: {path: spec.matchConstraints.namespaceSelector}
+        template: templates/policy.namespace-guard-native.yaml
+        documentIndex: 0
+      - notExists: {path: spec.matchResources}
+        template: templates/policy.namespace-guard-native.yaml
+        documentIndex: 1
+      - matchRegex: {path: "spec.variables[3].expression", pattern: "kubernetes\\.io/"}
+        template: templates/policy.namespace-guard-native.yaml
+        documentIndex: 0
+  - it: a policy younger than the binding (replaced while the binding stayed) - no grant yet
+    kubernetesProvider:
+      scheme:
+        "v1/Namespace": {gvr: {version: v1, resource: namespaces}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicies}, namespaced: false}
+        "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicyBinding": {gvr: {group: admissionregistration.k8s.io, version: v1, resource: validatingadmissionpolicybindings}, namespaced: false}
+      objects:
+        - {apiVersion: v1, kind: Namespace, metadata: {name: kube-system}}
+        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicy, metadata: {name: t-namespace-guard-native, creationTimestamp: "2999-01-01T00:00:00Z"}}
+        - {apiVersion: admissionregistration.k8s.io/v1, kind: ValidatingAdmissionPolicyBinding, metadata: {name: t-namespace-guard-native, creationTimestamp: "2020-01-01T00:00:00Z"}}
+    asserts:
+      - hasDocuments: {count: 6}
+        template: templates/rbac.admin.yaml
+  - it: the policy refuses a change to the owner references and to the finalizers
+    template: templates/policy.namespace-guard-native.yaml
+    documentIndex: 0
+    asserts:
+      - equal: {path: "spec.validations[4].expression", value: "object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])"}
+      - equal: {path: "spec.validations[5].expression", value: "object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])"}
+  - it: the exemption needs the service account's user name AND its group, in the native rule
+    template: templates/policy.namespace-guard-native.yaml
+    documentIndex: 0
+    asserts:
+      - matchRegex: {path: "spec.matchConditions[0].expression", pattern: "username\\.startsWith\\('system:serviceaccount:'\\) && request\\.userInfo\\.groups\\.exists\\(g, g == 'system:serviceaccounts'\\)"}

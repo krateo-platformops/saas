@@ -1,0 +1,5 @@
+{{- if and (include "krateo-tag-governance.guardOn" .) (not (include "krateo-tag-governance.nativeGuardPresent" .)) }}
+The Namespace guard is switched on. Its native admission policy ({{ include "krateo-tag-governance.nativeGuardName" . }}) was created by this release; the
+grant that lets {{ include "krateo-tag-governance.guardGroups" . }} patch namespaces is rendered only once that policy and its binding exist.
+The grant is created by the next render of the chart: run the upgrade once more, at least {{ .Values.governance.namespaceGuard.enforceAfterSeconds }} seconds from now. Where core-provider renders the chart, that is its next pass (60 s by default), but not while the definition is paused or scaled to zero. A tool that renders without a cluster renders no grant unless governance.namespaceGuard.assumeEnforced is set.
+{{- end }}
