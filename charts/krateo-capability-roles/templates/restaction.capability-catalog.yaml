@@ -22,10 +22,11 @@ spec:
     continueOnError: true
     errorKey: namespacesError
   filter: >
+    def titlekey: ((.metadata.annotations // {})["krateo.io/title-key"] // "") as $k | if $k == "" then {} else { titleKey: $k } end;
     {
       capabilities: [
         (.capabilityClusterRoles.items // [])[]
-        | {
+        | ({
             name: .metadata.name,
             id: ((.metadata.labels // {})["krateo.io/capability-id"] // .metadata.name),
             title: ((.metadata.annotations // {})["krateo.io/title"] // .metadata.name),
@@ -40,14 +41,14 @@ spec:
               ] | join(", ")
             ),
             rules: (.rules // [])
-          }
+          } + titlekey)
       ],
       aggregatedRoles: [
         (.aggregatedClusterRoles.items // [])[]
-        | {
+        | ({
             name: .metadata.name,
             title: ((.metadata.annotations // {})["krateo.io/title"] // .metadata.name)
-          }
+          } + titlekey)
       ],
       grantableRoles: (
         [ (.aggregatedClusterRoles.items // [])[] | .metadata.name ]

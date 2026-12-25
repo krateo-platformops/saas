@@ -22,7 +22,10 @@ metadata:
   labels:
     krateo.io/aggregated-role: "true"
   annotations:
-    krateo.io/title: Tenant reader
+    krateo.io/title: {{ if .Values.tenantReader.title }}{{ .Values.tenantReader.title | quote }}{{ else }}Tenant reader{{ end }}
+    {{- with .Values.tenantReader.titleKey }}
+    krateo.io/title-key: {{ . | quote }}
+    {{- end }}
 aggregationRule:
   clusterRoleSelectors:
     - matchLabels:

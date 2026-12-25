@@ -18,6 +18,7 @@ capabilities: []
 # capabilities:
 #   - id: example-logs-read            # RFC-1123 id, becomes the ClusterRole name suffix
 #     title: Read workload logs        # human-readable label shown in the composer
+#     titleKey: app.capabilities.titles.logs-read   # optional: translation key of the title (annotation krateo.io/title-key)
 #     enforcement: rbac                # rbac | abac | acr | cross-org (layer tag)
 #     requiresAcr: ""                  # optional ACR/LoA value for step-up guarded actions
 #     aggregateTo:                     # predefined roles this capability auto-joins
@@ -62,14 +63,19 @@ aggregationRoles:
   roles:
     - name: org-admin
       title: Organization Admin
+      titleKey: app.capabilities.titles.role-organization-admin
     - name: tenant-admin
       title: Tenant Admin
+      titleKey: app.capabilities.titles.role-tenant-admin
     - name: operator
       title: Operator
+      titleKey: app.capabilities.titles.role-operator
     - name: read-only
       title: Read-only
+      titleKey: app.capabilities.titles.role-read-only
     - name: auditor
       title: Auditor
+      titleKey: app.capabilities.titles.role-auditor
 
 # @schema
 # description: snowplow capability catalog + role composer widgets
@@ -281,6 +287,17 @@ tenantReader:
   # default: tenant-reader
   # @schema
   roleName: tenant-reader
+  # @schema
+  # description: The role's title (annotation krateo.io/title). Empty: Tenant reader.
+  # type: string
+  # @schema
+  title: ""
+  # @schema
+  # description: Optional translation key of the role's title (annotation krateo.io/title-key), beside the title. Empty: no annotation.
+  # type: string
+  # pattern: ^(app\.capabilities\.[a-z0-9]+(-[a-z0-9]+)*\.[a-z0-9]+(-[a-z0-9]+)*)?$
+  # @schema
+  titleKey: app.capabilities.titles.role-tenant-reader
   # @schema
   # description: Name of the RoleBinding generated in each tenant namespace. Changing it on a live install is not covered by the tests; reinstall the chart instead, which only recreates these RoleBindings.
   # type: string

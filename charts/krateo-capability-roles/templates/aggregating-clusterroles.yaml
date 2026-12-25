@@ -21,6 +21,9 @@ metadata:
     krateo.io/aggregated-role: "true"
   annotations:
     krateo.io/title: {{ .title | default .name | quote }}
+    {{- with .titleKey }}
+    krateo.io/title-key: {{ . | quote }}
+    {{- end }}
 aggregationRule:
   clusterRoleSelectors:
     - matchLabels:

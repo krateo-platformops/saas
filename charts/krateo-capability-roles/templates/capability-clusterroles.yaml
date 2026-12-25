@@ -19,6 +19,9 @@ metadata:
     {{- end }}
   annotations:
     krateo.io/title: {{ .title | default .id | quote }}
+    {{- with .titleKey }}
+    krateo.io/title-key: {{ . | quote }}
+    {{- end }}
     krateo.io/enforcement: {{ .enforcement | default "rbac" | quote }}
     {{- with .requiresAcr }}
     krateo.io/requires-acr: {{ . | quote }}

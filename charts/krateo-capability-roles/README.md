@@ -20,7 +20,11 @@ SubjectAccessReviews on kind.
    - labels: `krateo.io/capability: "true"`, `krateo.io/capability-id: <id>`, and one
      `rbac.krateo.io/aggregate-to-<role>: "true"` per `aggregateTo` entry
    - annotations: `krateo.io/title`, `krateo.io/enforcement` (`rbac|abac|acr|cross-org`),
-     `krateo.io/requires-acr` (optional)
+     `krateo.io/requires-acr` (optional),
+     `krateo.io/title-key` (optional, from `titleKey`): the translation key of the title, `app.capabilities.titles.<name>`.
+     The title stays the literal fallback; the catalog table shows the key's text in the person's language when the portal has it.
+     No `titleKey`, no annotation. The same optional `titleKey` exists on `aggregationRoles.roles[]` (the built-in roles default to
+     `app.capabilities.titles.role-<name>`, except `org-admin`, which is `role-organization-admin`) and `tenantReader.titleKey`. A custom role's row keeps its joined "title · name" text.
 2. **Predefined aggregating ClusterRoles** (`aggregationRoles.roles`) — each carries an
    `aggregationRule` selecting `rbac.krateo.io/aggregate-to-<name>=true`. Installing any
    service chart that ships capability ClusterRoles self-extends these roles: the
