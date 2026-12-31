@@ -77,6 +77,10 @@ link from any other page that knows a RoleBinding's namespace and name (a share 
   asked.
 - **Limit**: `composer.check.maxQuestions` (300) questions per opening, shared out evenly when a grant has several holders. A larger role
   is checked in part, and the page says how many of how many were asked; a holder nobody asked about is named as not checked.
+- **How long the answers take** (planning values, the slowest of five reads of the answers table, on kind on a 4-CPU test machine, without
+  other load): 0.19 s for a role with 16 rules (186 questions); 0.41 to 0.71 s for the Kubernetes roles `view`, `edit` and `admin`, which
+  are cut at 300 questions. The number of rules counts more than the number of questions: a made-up role with 200 rules, also cut at 300,
+  took 4.5 to 7.8 s on two such machines.
 - **No live update of the answers**: they are asked on every read and never stored. **Check again** reads the page again; the browser
   can otherwise reuse an answer for up to 30 seconds. The first line of the answers says when they were given.
 
