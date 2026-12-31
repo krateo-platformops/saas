@@ -110,13 +110,30 @@ expect "$(both tenant-fred)" "reader=$(uid tenant-fred krateo-tenant-reader) adm
 expect "$(bothThere tenant-fred)" both "control: fred gets both bindings within the 20 s"
 expect "$(both tenant-eve)" "reader= admin=" "eve, created labelled, gets no binding in the same 20 s"
 step "8. a machine identity: no admin binding either way; the reader binding follows the label"
-k create ns tenant-svc >/dev/null; k label ns tenant-svc krateo.io/tenant=true krateo.io/tenant-user=svc >/dev/null; k annotate ns tenant-svc krateo.io/tenant-username=svc >/dev/null
-k -n krateo-system create secret generic svc-clientconfig --from-literal=kubeconfig=placeholder >/dev/null 2>&1 || true
-k -n krateo-system annotate secret svc-clientconfig authn.krateo.io/strategy=serviceaccount --overwrite >/dev/null
-k label ns tenant-svc e2e.touch=1 --overwrite >/dev/null; sleep 20
-expect "$(both tenant-svc)" "reader=$(uid tenant-svc krateo-tenant-reader) admin=" "machine, no label: reader yes, admin never"
-[ -n "$(uid tenant-svc krateo-tenant-reader)" ] && echo "PASS  machine without the label has its reader binding" || { echo "FAIL  machine without the label has no reader binding"; FAILS=$((FAILS+1)); }
+# What makes a login a machine is the annotation on its Secret, so the rows below stop being about machines when that Secret is missing.
+k create ns krateo-system --dry-run=client -o yaml | k apply -f - >/dev/null
+login() { # login <user> <strategy>: the Secret of a login, read back
+  k -n krateo-system create secret generic "$1-clientconfig" --from-literal=kubeconfig=placeholder >/dev/null
+  k -n krateo-system annotate secret "$1-clientconfig" "authn.krateo.io/strategy=$2" --overwrite >/dev/null
+  expect "$(k -n krateo-system get secret "$1-clientconfig" -o jsonpath='{.metadata.annotations.authn\.krateo\.io/strategy}')" "$2" "precondition: the login $1 exists with its strategy"; }
+adminWithin() { # adminWithin <namespace> <seconds>: the UID of an admin binding as soon as one is there, nothing when none came
+  local u; for _ in $(seq 1 "$2"); do u="$(uid "$1" krateo-tenant-admin)"; [ -n "$u" ] && { echo "$u"; return; }; sleep 1; done; }
+login svc serviceaccount; login ana basic
+mkns svc; mkns ana
+echo "control ana: reader after $(untilS 60 "\$(uid tenant-ana krateo-tenant-reader)"), admin after $(untilS 60 "\$(uid tenant-ana krateo-tenant-admin)")"
+expect "$(bothThere tenant-ana)" both "control: a person who signs in the same way gets both bindings"
+expect "$(adminWithin tenant-svc 20)" "" "machine, no label: no admin binding in the 20 s after the person has one"
+SVC="$(uid tenant-svc krateo-tenant-reader)"
+expect "$([ -n "$SVC" ] && echo yes)" yes "machine, no label: it has its reader binding"
+
+step "8b. the machine with the label: neither binding"
 k label ns tenant-svc "$LBL=none" --overwrite >/dev/null
 echo "reader gone after $(untilGone 60 "\$(uid tenant-svc krateo-tenant-reader)")"
 expect "$(both tenant-svc)" "reader= admin=" "machine with the label: neither binding"
+
+step "8c. PLANTED: a chart that knows no machine strategies gives a machine the admin binding, and the check of step 8 sees it"
+helm upgrade cr "$CHART" -f "$S/values.yaml" --set-json 'tenantAdmin.machineIdentities.strategies=[]' --wait >/dev/null 2>&1 || { echo "FAIL  the planted chart does not install"; FAILS=$((FAILS+1)); }
+sleep 20; login bad serviceaccount; mkns bad
+B="$(adminWithin tenant-bad 60)"
+expect "$([ -n "$B" ] && echo seen)" seen "PLANTED: the wrongly given admin binding is seen (${B:-none})"
 echo; [ "$FAILS" = 0 ] && echo "NO-ACCESS (saas): ALL EXPECTATIONS HELD" || echo "NO-ACCESS (saas): $FAILS FAILED"; exit $FAILS
