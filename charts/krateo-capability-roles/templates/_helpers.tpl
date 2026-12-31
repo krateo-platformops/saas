@@ -86,8 +86,8 @@ def plan:
          ( $given[] | select(.name != "" and .group == $k.group and .resource == $k.resource and .sub == $k.sub) | . + { name: {{ .Values.composer.check.otherObjectName | quote }} } ) ]
      | unique | map(select(covered($rules; .) | not)) | map(select(. as $q | any($sensitive[]; . == $q) | not))) as $beyond
   | {{ .Values.composer.check.maxQuestions | int }} as $limit
-  | [ ($sensitive[] | . + { part: "sensitive", ns: $ns }), ($given[] | . + { part: "given", ns: $ns }),
-      ($given[] | . + { part: "outside", ns: "" }), ($beyond[] | . + { part: "beyond", ns: $ns }) ] as $each
+  | (if (.role | type) != "object" then [] else [ ($sensitive[] | . + { part: "sensitive", ns: $ns }), ($given[] | . + { part: "given", ns: $ns }),
+      ($given[] | . + { part: "outside", ns: "" }), ($beyond[] | . + { part: "beyond", ns: $ns }) ] end) as $each
   | [ range($each | length) as $i | $subjects[] | $each[$i] + { subject: . } ] as $all
   | { may: $may, subjects: $subjects, rules: ((.role | objects | ruleRows) // []), planned: ($all | length), limit: $limit,
       send: (if $may then $all[0:$limit] else [] end),
@@ -181,7 +181,7 @@ spec:
       titleKey: app.capabilities.rules-columns.verbs
       wrap: true
     - valueKey: resources
-      title: On
+      title: "On"
       titleKey: app.capabilities.rules-columns.resources
       wrap: true
     - valueKey: names

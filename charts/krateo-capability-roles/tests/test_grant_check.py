@@ -199,6 +199,8 @@ for label, d, state in (("a grant that is gone", world([], binding=None, role=No
                         ("a role that is gone", world([], role=None, roleError=[{"code": 404}]), "no-role"), ("a role that could not be read", world([], role=None, roleError=["text"]), "unread")):
     sent, o = ask(d)
     check(o["state"] == state and "check-" + state in page(d) and "check-answers-card" not in page(d) and sent == [], f"{label}: {state}, a sentence, no table")
+sent, o = ask(world(None))
+check(o["state"] == "asked" and len(sent) > 5 and {r["part"] for r in o["rows"]} == {"sensitive"}, "CONTROL a role that exists and has no rules: the fixed list is still asked")
 check("check-none" in page({"mayask": [{"allowed": True}]}), "no grant in the address: a sentence")
 
 # ---- the grant form's options

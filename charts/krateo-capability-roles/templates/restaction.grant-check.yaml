@@ -20,6 +20,7 @@ A holder of kind User named system:serviceaccount:<ns>:<name> is a service accou
 A right that `given` holds is never asked again as beyond or sensitive.
 A wildcard is asked as the literal "*", which Kubernetes answers with yes only for a rule that has it.
 nonResourceURLs have no effect through a RoleBinding: they are listed, never asked.
+Without a role that could be read there is nothing to compare with, so nothing is asked, not even the fixed list.
 
 AN ANSWER COUNTS ONLY WHEN IT IS THE API SERVER'S. A review echoes its question in .spec; answers are joined to the questions by
 that echo, never by position. No answer, or a refusal with an evaluationError, reads "unchecked", never "refused".
