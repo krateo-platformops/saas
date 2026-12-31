@@ -1,5 +1,44 @@
 {
   "computed": {},
+  "inRows": {
+    "Table/cr-check-answers": [
+      "app.capabilities.check-answer.allowed",
+      "app.capabilities.check-answer.missing",
+      "app.capabilities.check-answer.refused",
+      "app.capabilities.check-answer.too-much",
+      "app.capabilities.check-answer.unchecked",
+      "app.capabilities.check-part.beyond",
+      "app.capabilities.check-part.given",
+      "app.capabilities.check-part.outside",
+      "app.capabilities.check-part.sensitive",
+      "app.capabilities.check-part.unasked",
+      "app.capabilities.check-result.as-expected",
+      "app.capabilities.check-result.differs",
+      "app.capabilities.check-result.incomplete",
+      "app.capabilities.check-result.line",
+      "app.capabilities.check-result.part"
+    ],
+    "Table/cr-check-rules": [
+      "app.capabilities.role-rules.any-object",
+      "app.capabilities.rule-marks.impersonate",
+      "app.capabilities.rule-marks.platform",
+      "app.capabilities.rule-marks.programs",
+      "app.capabilities.rule-marks.rights",
+      "app.capabilities.rule-marks.secrets",
+      "app.capabilities.rule-marks.url",
+      "app.capabilities.rule-marks.wildcard"
+    ],
+    "Table/cr-grant-rules": [
+      "app.capabilities.role-rules.any-object",
+      "app.capabilities.rule-marks.impersonate",
+      "app.capabilities.rule-marks.platform",
+      "app.capabilities.rule-marks.programs",
+      "app.capabilities.rule-marks.rights",
+      "app.capabilities.rule-marks.secrets",
+      "app.capabilities.rule-marks.url",
+      "app.capabilities.rule-marks.wildcard"
+    ]
+  },
   "restactionItems": [
     "app.capabilities.chips.all",
     "app.capabilities.chips.groups",
@@ -17,6 +56,12 @@
   "widgets": {
     "Button/cr-ask-agentiko": {
       "labelKey": "app.capabilities.header.ask-agentiko"
+    },
+    "Button/cr-check-again": {
+      "labelKey": "app.capabilities.check-page.again"
+    },
+    "Button/cr-check-back": {
+      "labelKey": "app.capabilities.check-page.back"
     },
     "Button/cr-create-role": {
       "labelKey": "app.capabilities.header.create-role"
@@ -39,6 +84,15 @@
     "Card/cr-catalog-card": {
       "extraKey": "app.capabilities.cards.capabilities-extra",
       "titleKey": "app.capabilities.cards.capabilities"
+    },
+    "Card/cr-check-answers-card": {
+      "titleKey": "app.capabilities.cards.check-answers"
+    },
+    "Card/cr-check-rules-card": {
+      "titleKey": "app.capabilities.cards.role-rules"
+    },
+    "Card/cr-grant-rules-card": {
+      "titleKey": "app.capabilities.cards.role-rules"
     },
     "Card/cr-grants-card": {
       "titleKey": "app.capabilities.cards.grants"
@@ -70,6 +124,10 @@
       "schema.properties.subjectName.descriptionKey": "app.capabilities.grant-fields.subject-name-description",
       "schema.properties.subjectName.titleKey": "app.capabilities.grant-fields.subject-name-title"
     },
+    "PageHeader/cr-check-header": {
+      "subtitleKey": "app.capabilities.check-page.subtitle",
+      "titleKey": "app.capabilities.check-page.title"
+    },
     "PageHeader/cr-grant-create-header": {
       "subtitleKey": "app.capabilities.grant-page.subtitle",
       "titleKey": "app.capabilities.grant-page.title"
@@ -85,6 +143,36 @@
     "Paragraph/cr-by-role-note": {
       "textKey": "app.capabilities.notes.by-role"
     },
+    "Paragraph/cr-check-cut": {
+      "textKey": "app.capabilities.check-say.cut"
+    },
+    "Paragraph/cr-check-may-not-ask": {
+      "textKey": "app.capabilities.check-say.may-not-ask"
+    },
+    "Paragraph/cr-check-no-binding": {
+      "textKey": "app.capabilities.check-say.no-binding"
+    },
+    "Paragraph/cr-check-no-role": {
+      "textKey": "app.capabilities.check-say.no-role"
+    },
+    "Paragraph/cr-check-no-subject": {
+      "textKey": "app.capabilities.check-say.no-subject"
+    },
+    "Paragraph/cr-check-none": {
+      "textKey": "app.capabilities.check-say.none"
+    },
+    "Paragraph/cr-check-scope-note": {
+      "textKey": "app.capabilities.check-say.scope-note"
+    },
+    "Paragraph/cr-check-unread": {
+      "textKey": "app.capabilities.check-say.unread"
+    },
+    "Paragraph/cr-check-urls": {
+      "textKey": "app.capabilities.check-say.urls"
+    },
+    "Paragraph/cr-check-user-groups": {
+      "textKey": "app.capabilities.check-say.user-groups"
+    },
     "Paragraph/cr-foot-all-joined-none-step-up": {
       "textKey": "app.capabilities.foot.all-joined-none-step-up"
     },
@@ -96,6 +184,21 @@
     },
     "Paragraph/cr-foot-some-unjoined-some-step-up": {
       "textKey": "app.capabilities.foot.some-unjoined-some-step-up"
+    },
+    "Paragraph/cr-grant-say-incomplete": {
+      "textKey": "app.capabilities.grant-say.incomplete"
+    },
+    "Paragraph/cr-grant-say-not-offered": {
+      "textKey": "app.capabilities.grant-say.not-offered"
+    },
+    "Paragraph/cr-grant-say-nothing": {
+      "textKey": "app.capabilities.grant-say.nothing"
+    },
+    "Paragraph/cr-grant-say-pick": {
+      "textKey": "app.capabilities.grant-say.pick"
+    },
+    "Paragraph/cr-grant-say-unread": {
+      "textKey": "app.capabilities.grant-say.unread"
     },
     "Paragraph/cr-grants-empty": {
       "textKey": "app.capabilities.empty.grants"
@@ -120,11 +223,35 @@
       "options[0].labelKey": "app.capabilities.view.summary",
       "options[1].labelKey": "app.capabilities.view.full-list"
     },
+    "Select/cr-grant-role-select": {
+      "labelKey": "app.capabilities.grant-page.pick-label",
+      "placeholderKey": "app.capabilities.grant-page.pick-placeholder"
+    },
     "Table/cr-capability-catalog-table": {
       "columns[0].titleKey": "app.capabilities.catalog-columns.title",
       "columns[1].titleKey": "app.capabilities.catalog-columns.capability",
       "columns[2].titleKey": "app.capabilities.catalog-columns.requires-acr",
       "columns[3].titleKey": "app.capabilities.catalog-columns.aggregates-to"
+    },
+    "Table/cr-check-answers": {
+      "columns[0].titleKey": "app.capabilities.check-columns.right",
+      "columns[1].titleKey": "app.capabilities.check-columns.asked",
+      "columns[2].titleKey": "app.capabilities.check-columns.answer",
+      "emptyTextKey": "app.capabilities.check-answers.empty"
+    },
+    "Table/cr-check-rules": {
+      "columns[0].titleKey": "app.capabilities.rules-columns.verbs",
+      "columns[1].titleKey": "app.capabilities.rules-columns.resources",
+      "columns[2].titleKey": "app.capabilities.rules-columns.names",
+      "columns[3].titleKey": "app.capabilities.rules-columns.marks",
+      "emptyTextKey": "app.capabilities.role-rules.empty"
+    },
+    "Table/cr-grant-rules": {
+      "columns[0].titleKey": "app.capabilities.rules-columns.verbs",
+      "columns[1].titleKey": "app.capabilities.rules-columns.resources",
+      "columns[2].titleKey": "app.capabilities.rules-columns.names",
+      "columns[3].titleKey": "app.capabilities.rules-columns.marks",
+      "emptyTextKey": "app.capabilities.role-rules.empty"
     },
     "Table/cr-grants-table": {
       "actions.rest[0].confirmation.messageKey": "app.capabilities.revoke.confirm-message",
@@ -135,7 +262,8 @@
       "columns[1].titleKey": "app.capabilities.grants-columns.role",
       "columns[2].titleKey": "app.capabilities.grants-columns.namespace",
       "columns[3].titleKey": "app.capabilities.grants-columns.granted",
-      "rowActions[0].labelKey": "app.capabilities.revoke.label"
+      "rowActions[0].labelKey": "app.capabilities.check-page.open",
+      "rowActions[1].labelKey": "app.capabilities.revoke.label"
     },
     "Table/cr-roles-table": {
       "actions.rest[0].confirmation.messageKey": "app.capabilities.delete-role.confirm-message",
