@@ -50,10 +50,6 @@ spec:
             title: ((.metadata.annotations // {})["krateo.io/title"] // .metadata.name)
           } + titlekey)
       ],
-      grantableRoles: (
-        [ (.aggregatedClusterRoles.items // [])[] | .metadata.name ]
-        + [ (.capabilityClusterRoles.items // [])[] | .metadata.name ]
-      ),
       namespaces: [ (.namespaces.items // [])[] | .metadata.name ]
     }
 {{- end }}

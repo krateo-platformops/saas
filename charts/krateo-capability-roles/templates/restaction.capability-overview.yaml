@@ -17,7 +17,7 @@ Every list item carries its on-screen text as a literal AND its catalog key besi
 (titleKey, labelKey, detailKey), which the frontend resolves at any depth of a widget's data. A
 text that is data (a role name, a count) has no key.
 
-It is a SEPARATE RESTAction from <release>-capability-catalog, which the two forms still read
+It is a SEPARATE RESTAction from <release>-capability-catalog, which the custom role form still reads
 unchanged: the forms do not pay for a cluster-wide list of RoleBindings.
 
 Extras: kind (users | groups | serviceaccounts; anything else is All), view (table = the Full

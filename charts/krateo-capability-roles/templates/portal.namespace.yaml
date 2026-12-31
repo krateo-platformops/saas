@@ -35,7 +35,7 @@ added here; the render test fails both ways (a kind rendered but not listed woul
 listed but not rendered is a grant for nothing). */}}
 {{- /* With composer.page.enabled=false only the forms and the catalog table render. */}}
 {{- $widgetKinds := list "forms" "tables" }}
-{{- if .Values.composer.page.enabled }}{{ $widgetKinds = list "buttons" "cards" "flexes" "forms" "listies" "pageheaders" "paragraphs" "rows" "segmenteds" "tables" }}{{ end }}
+{{- if .Values.composer.page.enabled }}{{ $widgetKinds = list "buttons" "cards" "flexes" "forms" "listies" "pageheaders" "paragraphs" "rows" "segmenteds" "selects" "tables" }}{{ end }}
 {{- range $g := .Values.portal.readerGroups }}
 {{- $name := printf "%s%s" (include "krateo-capability-roles.groupName" $g) "-read-capabilities-pages" }}
 {{- if gt (len $name) 253 }}

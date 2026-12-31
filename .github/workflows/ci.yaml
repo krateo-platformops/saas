@@ -122,6 +122,9 @@ jobs:
       - name: krateo-capability-roles page read (the RESTAction filter over recorded apiserver answers)
         run: python charts/krateo-capability-roles/tests/test_overview_filter.py
 
+      - name: krateo-capability-roles grant check and grant options (their jq over modelled answers, planted faults)
+        run: python charts/krateo-capability-roles/tests/test_grant_check.py
+
       - name: krateo-capability-roles optional title keys (annotation, catalog, table, overview)
         run: python charts/krateo-capability-roles/tests/test_title_keys.py
 

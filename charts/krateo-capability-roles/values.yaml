@@ -134,6 +134,50 @@ composer:
     # type: string
     # @schema
     navIcon: fa-user-shield
+  # @schema
+  # description: The check page of one grant (<navPath>/check). It asks the API server, as the signed-in administrator, one SubjectAccessReview per right. Rendered with composer.page.enabled.
+  # type: object
+  # @schema
+  check:
+    # @schema
+    # description: The most questions one opening of the check page sends. A role that would need more is checked in part, and the page says how many of how many were asked.
+    # type: integer
+    # minimum: 20
+    # maximum: 1000
+    # default: 300
+    # @schema
+    maxQuestions: 300
+    # @schema
+    # description: The object name asked about to see whether a right given for named objects also reaches another object of the kind. It need not exist.
+    # type: string
+    # @schema
+    otherObjectName: krateo-check-another-object
+    # @schema
+    # description: Rights asked about for every grant, expected to be refused unless the role itself gives them. Each entry is one question in the grant's namespace.
+    # type: array
+    # items:
+    #   type: object
+    #   additionalProperties: false
+    #   required: [verb, resource]
+    #   properties:
+    #     verb: {type: string, minLength: 1}
+    #     group: {type: string}
+    #     resource: {type: string, minLength: 1}
+    #     subresource: {type: string}
+    # @schema
+    sensitive:
+      - {verb: get, resource: secrets}
+      - {verb: list, resource: secrets}
+      - {verb: create, resource: secrets}
+      - {verb: create, resource: pods}
+      - {verb: create, resource: pods, subresource: exec}
+      - {verb: create, resource: serviceaccounts, subresource: token}
+      - {verb: impersonate, resource: serviceaccounts}
+      - {verb: create, group: rbac.authorization.k8s.io, resource: rolebindings}
+      - {verb: create, group: rbac.authorization.k8s.io, resource: roles}
+      - {verb: escalate, group: rbac.authorization.k8s.io, resource: roles}
+      - {verb: bind, group: rbac.authorization.k8s.io, resource: roles}
+      - {verb: "*", group: "*", resource: "*"}
 
 # @schema
 # description: Where the Capabilities & roles page lives and who may read it. Only rendered with composer.enabled.

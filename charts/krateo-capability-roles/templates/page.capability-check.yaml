@@ -1,0 +1,266 @@
+{{- if and .Values.composer.enabled .Values.composer.page.enabled }}
+{{- /*
+The check page of one grant: <navPath>/check?ns=<namespace>&grant=<RoleBinding name>. Route-only, like the create pages: reached
+from the Check action of the Grants table, or by a link from anywhere else that knows a RoleBinding's namespace and name (a share
+of one object is a RoleBinding too).
+
+It shows who holds what, the role's rules, and the API server's answers (restaction.grant-check.yaml says what is asked and why).
+The answers table is the ONLY widget that reads <release>-grant-check, so one opening sends one set of questions. Everything else
+reads <release>-grant-facts. Somebody who may not ask about other people gets one sentence in place of the table.
+*/}}
+{{- $r := .Release.Name }}
+{{- $ns := .Values.portal.namespace }}
+{{- $nav := .Values.composer.page.navPath }}
+{{- $w := "widgets.templates.krateo.io/v1beta1" }}
+apiVersion: {{ $w }}
+kind: PageHeader
+metadata:
+  name: {{ $r }}-check-header
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [ns, grant]
+  widgetData:
+    title: Check a grant
+    titleKey: app.capabilities.check-page.title
+    subtitle: "What this grant gives, and what the API server answers when it is asked about the person, group or service account that holds it."
+    subtitleKey: app.capabilities.check-page.subtitle
+    allowedResources:
+    - buttons
+    items:
+    - resourceRefId: back
+    - resourceRefId: again
+  resourcesRefs:
+    items:
+    - {id: back, apiVersion: {{ $w }}, resource: buttons, verb: GET, name: {{ $r }}-check-back, namespace: {{ $ns }}}
+    - {id: again, apiVersion: {{ $w }}, resource: buttons, verb: GET, name: {{ $r }}-check-again, namespace: {{ $ns }}}
+---
+apiVersion: {{ $w }}
+kind: Button
+metadata:
+  name: {{ $r }}-check-back
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [ns, grant]
+  widgetData:
+    label: All grants
+    labelKey: app.capabilities.check-page.back
+    type: default
+    size: middle
+    clickActionId: back
+    actions:
+      navigate:
+        - id: back
+          type: navigate
+          path: {{ $nav }}
+  resourcesRefs:
+    items: []
+---
+{{- /* The answers are asked, never stored, so an open page does not follow a change by itself. A rest action makes the browser read every widget of the page again; this one only READS (GET), so there is no confirmation, no toast and nothing changes. */}}
+apiVersion: {{ $w }}
+kind: Button
+metadata:
+  name: {{ $r }}-check-again
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [ns, grant]
+  widgetData:
+    label: Check again
+    labelKey: app.capabilities.check-page.again
+    icon: fa-rotate
+    type: primary
+    size: middle
+    clickActionId: again
+    actions:
+      rest:
+        - id: again
+          type: rest
+          resourceRefId: read-again
+          headers:
+          - 'Accept: application/json'
+          loading:
+            display: true
+  resourcesRefs:
+    items:
+    - {id: read-again, apiVersion: templates.krateo.io/v1, resource: restactions, verb: GET, name: {{ $r }}-grant-facts, namespace: {{ $ns }}}
+---
+{{- /* The sentences. The page shows the one that fits `state`; `asked` shows none of the first five. */}}
+{{- $sentences := list
+  (dict "id" "may-not-ask" "type" "warning" "text" "You may not ask what other people can do, so nothing was checked. An administrator with that right can open this page.")
+  (dict "id" "no-binding" "type" "warning" "text" "This grant does not exist. It may have been revoked.")
+  (dict "id" "no-role" "type" "warning" "text" "The role of this grant does not exist, so the grant gives nothing. Nothing was checked.")
+  (dict "id" "no-subject" "type" "warning" "text" "This grant names nobody, so it gives nothing. Nothing was checked.")
+  (dict "id" "unread" "type" "warning" "text" "The grant or its role could not be read, so nothing was checked. This does not mean that the grant gives nothing.")
+  (dict "id" "none" "type" "secondary" "text" "No grant was chosen. Open this page from the list of grants.")
+  (dict "id" "user-groups" "type" "secondary" "text" "The person is asked about by name only. The groups their single sign-on account belongs to are not known here, so what they get through a group is not in the answers.")
+  (dict "id" "urls" "type" "secondary" "text" "Rules for addresses outside the resource API have no effect through a grant in one namespace. They are listed and not checked.")
+  (dict "id" "cut" "type" "warning" "text" "This role needs more questions than one opening of this page asks, so it is checked in part. The first line of the answers says how many were asked.")
+  (dict "id" "scope-note" "type" "secondary" "text" "The answers hold within what was asked, at the time shown. They do not say that there are no other rights.")
+}}
+{{- range $s := $sentences }}
+apiVersion: {{ $w }}
+kind: Paragraph
+metadata:
+  name: {{ $r }}-check-{{ $s.id }}
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [ns, grant]
+  widgetData:
+    text: {{ $s.text | quote }}
+    textKey: app.capabilities.check-say.{{ $s.id }}
+    type: {{ $s.type }}
+  resourcesRefs:
+    items: []
+---
+{{- end }}
+apiVersion: {{ $w }}
+kind: Paragraph
+metadata:
+  name: {{ $r }}-check-who
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [ns, grant]
+  apiRef:
+    name: {{ $r }}-grant-facts
+    namespace: {{ $ns }}
+  widgetData:
+    text: ""
+    strong: true
+  widgetDataTemplate:
+  - forPath: text
+    expression: '${ .subject + " · " + .role + " · " + .ns }'
+  resourcesRefs:
+    items: []
+---
+{{- include "krateo-capability-roles.rulesCard" (dict "root" $ "name" "check-rules" "ra" "grant-facts" "extras" "ns, grant") }}
+---
+apiVersion: {{ $w }}
+kind: Card
+metadata:
+  name: {{ $r }}-check-answers-card
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [ns, grant]
+  widgetData:
+    title: Answers of the API server
+    titleKey: app.capabilities.cards.check-answers
+    titleVariant: eyebrow
+    variant: outlined
+    allowedResources: [tables, paragraphs]
+    items:
+    - resourceRefId: check-answers
+    - resourceRefId: check-scope-note
+  resourcesRefs:
+    items:
+    - {id: check-answers, apiVersion: {{ $w }}, resource: tables, verb: GET, name: {{ $r }}-check-answers, namespace: {{ $ns }}}
+    - {id: check-scope-note, apiVersion: {{ $w }}, resource: paragraphs, verb: GET, name: {{ $r }}-check-scope-note, namespace: {{ $ns }}}
+---
+{{- /*
+The first row is the result, then any holder nobody asked about, then what is not as expected, then what got no answer, then the rest. The columns do not sort, so the
+result stays first. Export is off: snowplow sends no POST step in an export, so the file would hold no answers.
+*/}}
+apiVersion: {{ $w }}
+kind: Table
+metadata:
+  name: {{ $r }}-check-answers
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [ns, grant]
+  apiRef:
+    name: {{ $r }}-grant-check
+    namespace: {{ $ns }}
+  widgetData:
+    fitContent: true
+    exportable: false
+    allowedResources: []
+    bordered: false
+    size: small
+    emptyText: "Nothing was checked."
+    emptyTextKey: app.capabilities.check-answers.empty
+    columns:
+    - valueKey: right
+      title: Right
+      titleKey: app.capabilities.check-columns.right
+      wrap: true
+      sortable: false
+    - valueKey: asked
+      title: Asked because
+      titleKey: app.capabilities.check-columns.asked
+      wrap: true
+      sortable: false
+    - valueKey: answer
+      title: Answer
+      titleKey: app.capabilities.check-columns.answer
+      wrap: true
+      sortable: false
+    dataSource: []
+    pagination:
+      defaultPageSize: 50
+  widgetDataTemplate:
+  - forPath: dataSource
+    expression: >
+      ${ def t(k; v; key; p): { valueKey: k, kind: "jsonSchemaType", type: "string", stringValue: v } + (if key == "" then {} else { stringValueKey: key, stringValueParams: p } end);
+         def tag(v; key; c): { valueKey: "answer", kind: "tag", stringValue: v, stringValueKey: key, color: c };
+         def why: if .part == "given" then t("asked"; "The role gives it"; "app.capabilities.check-part.given"; {})
+                  elif .part == "beyond" then t("asked"; "The role does not give it"; "app.capabilities.check-part.beyond"; {})
+                  elif .part == "outside" then t("asked"; "The same right in the whole cluster"; "app.capabilities.check-part.outside"; {})
+                  else t("asked"; "A sensitive right the role does not give"; "app.capabilities.check-part.sensitive"; {}) end;
+         def right: .verb + " " + (if .resource == "" then "-" else .resource end) + (if .sub != "" then "/" + .sub else "" end) + (if .group != "" then "." + .group else "" end) + (if .name != "" then " " + .name else "" end);
+         def said: if .answer == "unchecked" then tag("Not checked"; "app.capabilities.check-answer.unchecked"; "orange")
+                   elif .ok and .answer == "allowed" then tag("Allowed"; "app.capabilities.check-answer.allowed"; "green")
+                   elif .ok then tag("Refused"; "app.capabilities.check-answer.refused"; "gray")
+                   elif .answer == "allowed" then tag("Allowed, not by this grant"; "app.capabilities.check-answer.too-much"; "red") + (if .reason != "" then { secondaryText: .reason } else {} end)
+                   else tag("Refused, although the role gives it"; "app.capabilities.check-answer.missing"; "red") end;
+         .counts as $c | (.subjects | length) as $many
+         | if .state != "asked" then [] else
+           [ [ t("right"; (($c.asExpected | tostring) + " of " + ($c.sent | tostring) + " answers are as expected, within what was asked. Asked: " + ($c.sent | tostring) + " of " + ($c.planned | tostring) + " questions."); "app.capabilities.check-result.line"; { expected: $c.asExpected, sent: $c.sent, planned: $c.planned }),
+               (t("asked"; .askedAt; ""; {}) + { format: "datetime" }),
+               (if ($c.tooMuch + $c.missing) > 0 then tag("Look at the red rows"; "app.capabilities.check-result.differs"; "red")
+                elif $c.unchecked > 0 or (.unasked | length) > 0 then tag("Not everything was checked"; "app.capabilities.check-result.incomplete"; "orange")
+                elif $c.planned > $c.sent then tag("Checked in part"; "app.capabilities.check-result.part"; "orange")
+                else tag("As expected"; "app.capabilities.check-result.as-expected"; "green") end) ] ]
+           + [ .unasked[] | [ t("right"; .kind + " " + .name; ""; {}), t("asked"; "Nothing was asked about this holder: too many hold this grant"; "app.capabilities.check-part.unasked"; {}), tag("Not checked"; "app.capabilities.check-answer.unchecked"; "orange") ] ]
+           + [ ([ .rows[] | select(.ok == false) ] + [ .rows[] | select(.ok == null) ] + [ .rows[] | select(.ok == true) ])[]
+               | [ (t("right"; right; ""; {}) + (if $many > 1 then { secondaryText: (.subject.kind + " " + .subject.name) } else {} end)), why, said ] ] end }
+  resourcesRefs:
+    items: []
+---
+apiVersion: {{ $w }}
+kind: Flex
+metadata:
+  name: page-{{ $r }}-check
+  namespace: {{ $ns }}
+  annotations:
+    krateo.io/nav-path: {{ $nav }}/check
+    krateo.io/filter-keys: "ns,grant"
+spec:
+  keyExtras: [ns, grant]
+  apiRef:
+    name: {{ $r }}-grant-facts
+    namespace: {{ $ns }}
+  resourcesRefs:
+    items:
+      - {id: page-header, apiVersion: {{ $w }}, resource: pageheaders, verb: GET, name: {{ $r }}-check-header, namespace: {{ $ns }}}
+      - {id: check-who, apiVersion: {{ $w }}, resource: paragraphs, verb: GET, name: {{ $r }}-check-who, namespace: {{ $ns }}}
+      - {id: check-rules-card, apiVersion: {{ $w }}, resource: cards, verb: GET, name: {{ $r }}-check-rules-card, namespace: {{ $ns }}}
+      - {id: check-answers-card, apiVersion: {{ $w }}, resource: cards, verb: GET, name: {{ $r }}-check-answers-card, namespace: {{ $ns }}}
+{{- range $s := $sentences }}{{ if ne $s.id "scope-note" }}
+      - {id: check-{{ $s.id }}, apiVersion: {{ $w }}, resource: paragraphs, verb: GET, name: {{ $r }}-check-{{ $s.id }}, namespace: {{ $ns }}}
+{{- end }}{{ end }}
+  widgetData:
+    allowedResources: [pageheaders, paragraphs, cards]
+    vertical: true
+    gap: middle
+    items:
+      - resourceRefId: page-header
+  widgetDataTemplate:
+    - forPath: items
+      expression: >
+        ${ (if .grant == "" or .ns == "" then "none" else .state end) as $s
+           | [ "page-header" ]
+             + (if .role != "" then [ "check-who" ] else [] end)
+             + (if $s != "asked" then [ "check-" + $s ] else [] end)
+             + (if (.rules | length) > 0 then [ "check-rules-card" ] else [] end)
+             + (if .urls then [ "check-urls" ] else [] end)
+             + (if $s == "asked" then (if .cut then [ "check-cut" ] else [] end) + (if .userSubject then [ "check-user-groups" ] else [] end) + [ "check-answers-card" ] else [] end)
+           | map({ resourceRefId: . }) }
+{{- end }}
