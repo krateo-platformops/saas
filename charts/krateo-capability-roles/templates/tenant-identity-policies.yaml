@@ -7,7 +7,7 @@ report (ValidatingPolicy tenant-identity-report, Audit, background only; with pe
 
 resync (MutatingPolicy tenant-person-resync; with source: person): a change of a Person is not an event of the tenant
   namespace, so this touches that one namespace (annotation krateo.io/tenant-person-sync) and the binding is evaluated again.
-  - Only when the state or the kind of identity changed: every sign-in writes the Person, and would touch the namespace.
+  - Only when the state, the kind of identity or (with tenantAdmin.groupRoles) the issued groups changed: every sign-in writes the Person, and would touch the namespace.
   - It starts from a Person and writes a Namespace; nothing here writes a Person, so it cannot wake itself.
   - failurePolicy Ignore: a sign-in never waits for this policy. A change that got lost is made up for by Kyverno's background
     controller, which evaluates every tenant namespace again at each scan interval (1 hour by default).
@@ -54,6 +54,9 @@ spec:
       expression: '{{ $ann }} != "" || {{ $lbl }} != ""'
   variables:
     {{- include "krateo-capability-roles.personVariables" (dict "namespace" $ti.peopleNamespace "user" $user) | nindent 4 }}
+    {{- if $ta.groupRoles }}
+    {{- include "krateo-capability-roles.groupVariables" . | nindent 4 }}
+    {{- end }}
     - name: accessEnded
       expression: '{{ include "krateo-capability-roles.accessEnded" (dict "person" true) }}'
     - name: isBound
@@ -74,6 +77,12 @@ spec:
       message: >-
         This namespace's user has no Person object: a machine, or a person authn has not recorded yet. With tenantIdentity.source
         person no new tenant role binding is made here until there is one; a binding that is there stays.
+    {{- if $ta.groupRoles }}
+    - expression: '!variables.isActivePerson || variables.areGroupsKnown'
+      message: >-
+        The Person object of this namespace's user has no list of groups, or one that is marked as incomplete. The tenant role is not
+        changed until a sign-in writes a complete list.
+    {{- end }}
 {{- end }}
 {{- if eq $ti.source "person" }}
 ---
@@ -113,6 +122,11 @@ spec:
         request.operation == "CREATE" ||
         request.object.?status.?state.orValue("") != request.oldObject.?status.?state.orValue("") ||
         request.object.?status.?principal.orValue("") != request.oldObject.?status.?principal.orValue("")
+        {{- if $ta.groupRoles }} ||
+        request.object.?status.?issuedGroups.hasValue() != request.oldObject.?status.?issuedGroups.hasValue() ||
+        request.object.?status.?issuedGroups.orValue([]) != request.oldObject.?status.?issuedGroups.orValue([]) ||
+        request.object.?status.?issuedGroupsIncomplete.orValue(false) != request.oldObject.?status.?issuedGroupsIncomplete.orValue(false)
+        {{- end }}
   targetMatchConstraints:
     resourceRules:
       - apiGroups: [""]
@@ -125,9 +139,10 @@ spec:
   variables:
     - name: isTheirs
       expression: '{{ $user }} == string(request.object.spec.username)'
-    # The generation changes with every write of the Person, so a state that comes back is a change too.
+    # The stored object's generation changes with every write of the Person, so a state that comes back is a change too, and so are other groups in
+    # the same state. Not the one in the request: a writer may leave it out.
     - name: revision
-      expression: 'request.object.?status.?state.orValue("") + "-" + string(request.object.metadata.?generation.orValue(0))'
+      expression: 'request.object.?status.?state.orValue("") + "-" + string(request.operation == "CREATE" ? 0 : request.oldObject.metadata.?generation.orValue(0))'
   mutations:
     - patchType: ApplyConfiguration
       applyConfiguration:

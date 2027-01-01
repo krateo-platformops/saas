@@ -237,6 +237,32 @@ jobs:
       - name: krateo-capability-roles tenant role binding from authn's Person object end to end on kind
         run: charts/krateo-capability-roles/tests/e2e-tenant-identity.sh
 
+  # The tenant role from the user's groups, and what the example capabilities allow. Changes Kyverno's scan interval, so a cluster of its own.
+  chart-e2e-tenant-group-roles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: tenant-group-roles-e2e
+
+      # The script refuses to run without an explicit KUBECONFIG; point it at this cluster only.
+      - name: Point KUBECONFIG at the kind cluster
+        run: |
+          kind get kubeconfig --name tenant-group-roles-e2e > "$RUNNER_TEMP/kind.kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kind.kubeconfig" >> "$GITHUB_ENV"
+
+      - name: krateo-capability-roles tenant role from the user's groups end to end on kind
+        run: charts/krateo-capability-roles/tests/e2e-tenant-group-roles.sh
+
   # The scheduled check of the access label: what is deleted, what stays, and that it stays away. Scales Kyverno's controllers and stops the API server once, so a cluster of its own.
   chart-e2e-tenant-access-cleanup:
     runs-on: ubuntu-latest
