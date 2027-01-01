@@ -505,6 +505,36 @@ jobs:
           export SCRATCH="$(mktemp -d)"
           bash charts/krateo-secret-stores/tests/e2e-secret-readers.sh
 
+  # The token Role of each store's account, with both settings of External Secrets' rbac.serviceAccountTokenCreate, from the published chart
+  # to this one and back: the chart's stores are Ready and a changed value arrives either way, a store without such a Role only with it on.
+  chart-e2e-secret-stores-account-token:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        external-secrets: ["2.15.0", "3.0.0"]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+
+      - name: Install kind (no cluster; the script creates its own)
+        uses: helm/kind-action@v1
+        with:
+          install_only: true
+
+      - name: krateo-secret-stores token Roles of the stores' accounts end to end
+        env:
+          ESO_CHART_VERSION: ${{ matrix.external-secrets }}
+        run: |
+          set -euo pipefail
+          export SCRATCH="$(mktemp -d)"
+          bash charts/krateo-secret-stores/tests/e2e-account-token.sh
+
   # `providerAccess` on the real path: the chart is installed as a composition under core-provider with External Secrets, and the
   # namespace, ServiceAccount, Role and RoleBinding it renders are created, adopted from hand-applied objects and changed; deleting the
   # composition or removing the option keeps the namespace and its Secret (same UIDs) and removes the access, which a reinstall restores.

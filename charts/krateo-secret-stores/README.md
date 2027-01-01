@@ -21,6 +21,7 @@ declare in the block.
 | `stores[].provider` | yes | object with exactly one key (the ESO provider name, for example `vault`, `ovh`, `gcpsm`, `aws`) whose value is a non-empty object, passed to `spec.provider` unchanged |
 | `stores[].providerAccess` | no | only for the `kubernetes` provider: renders the protected namespace and its narrow rights. See `providerAccess` below |
 | `externalSecrets[]` | no | top level: ExternalSecrets rendered from the same list that feeds the store's conditions and the Role. See `externalSecrets` below |
+| `externalSecretsController.name`, `.namespace` | no | the ServiceAccount External Secrets' controller runs as (default `external-secrets` in `krateo-system`). See "A token for the store's own account" below |
 | `stores[].conditions` | **yes** | at least one condition, passed to `spec.conditions`; each is `namespaces`, `namespaceRegexes` or `namespaceSelector`, none empty. See below |
 
 A store accepts no other keys than those above and `providerAccess` (below). Refusals at render time: empty `stores`, a `provider` that is not
@@ -86,6 +87,23 @@ The Secrets referenced are created out of band; this chart does not manage them.
 reference must name its `namespace`. An `ExternalSecret` then uses a store with
 `secretStoreRef: {kind: ClusterSecretStore, name: <name>}`.
 
+## A token for the store's own account
+
+Many providers let a store sign in as a Kubernetes ServiceAccount: `auth.serviceAccount` of the `kubernetes` provider, `serviceAccountRef` of the
+others (AWS, Google Cloud, Azure, Vault, OpenBao, ...). External Secrets then asks Kubernetes for a short-lived token of that account. For each
+such account the chart grants External Secrets a token for the store's own account: in the account's namespace, a Role `<account>-token`
+(`create` on `serviceaccounts/token`, `resourceNames` = that account only) and a RoleBinding of the same name to External Secrets' controller.
+Stores that share an account share the pair. A store that signs in with a Secret needs none and gets none.
+
+- **The controller's account** is `externalSecretsController` (`name`, `namespace`). The default, `external-secrets` in `krateo-system`, is where
+  the platform installer puts External Secrets. Installed another way it is usually `external-secrets` in the namespace `external-secrets`; read
+  it with `kubectl get deployments -A -l app.kubernetes.io/name=external-secrets -o custom-columns=NS:.metadata.namespace,SA:.spec.template.spec.serviceAccountName`.
+- It works with either setting of External Secrets' chart value `rbac.serviceAccountTokenCreate`. Before you set that to `false`, check that every
+  store with a ServiceAccount has such a Role, also the stores made outside this chart.
+- **The account's namespace must exist** when the chart is installed (with `providerAccess` the chart makes it).
+- **An account without a `namespace`** is, for a `ClusterSecretStore`, the account of that name in each ExternalSecret's own namespace. The chart
+  doesn't know those namespaces and renders nothing for it: name the namespace, or make the Role there yourself.
+
 ## `providerAccess`: the protected namespace for the `kubernetes` provider
 
 The External Secrets `kubernetes` provider reads Secrets from one namespace. A store of that provider may carry
@@ -99,7 +117,7 @@ The External Secrets `kubernetes` provider reads Secrets from one namespace. A s
 
 It renders the Namespace (`provider.kubernetes.remoteNamespace`), the ServiceAccount named in
 `provider.kubernetes.auth.serviceAccount` (no token mounted), a Role `<serviceaccount>-read` that allows **only `get`** on the
-listed Secret names, and a RoleBinding. Nothing cluster-scoped is rendered. Without `providerAccess` none of it is rendered, and
+listed Secret names, and a RoleBinding. (The Role `<serviceaccount>-token` comes with the store itself, see above.) Nothing cluster-scoped is rendered. Without `providerAccess` none of it is rendered, and
 the option is off by default. The service account's namespace must equal `remoteNamespace`. A store without a
 `kubernetes` provider, an empty or duplicate list, a name with a slash or `*`, a missing `remoteNamespace` or service account, or
 two stores on one namespace are refused at render and by the schema, each with a test.
@@ -216,7 +234,8 @@ No existing right becomes wider; a `ClusterSecretStore` and `providerAccess` are
 empty list would grant nothing), a wildcard, a slash, a duplicate entry, a missing `namespace`, `serviceAccount` or `remoteNamespace`, an unknown
 key, the same reader twice.
 
-- External Secrets' controller must be allowed to create tokens for the account (`serviceaccounts/token`). Its default install is.
+- External Secrets signs in as that account with a token, so whoever makes the account also grants External Secrets a token for it, in the
+  account's namespace (a Role as in "A token for the store's own account"). This chart renders none for it: the account isn't its own.
 - It applies to the `kubernetes` provider. For another secret manager (Vault, OpenBao, a cloud manager) nothing is rendered: the operator grants
   the consumer's store exactly the entries it needs, in that manager. Consumers only take `storeRef {name, kind}`.
 
@@ -309,6 +328,11 @@ differ), so no store is recreated or changed on upgrade; CI compares the two.
 
 ## Tests
 
+`tests/e2e-account-token.sh` (CI job `chart-e2e-secret-stores-account-token`, with External Secrets 2.15.0 and 3.0.0): three stores, two of them with
+one account in a namespace of its own, go from the published chart to this one and back. With either setting of
+`rbac.serviceAccountTokenCreate` the stores are Ready and a changed value arrives; a store whose account has no Role is not Ready without the
+general setting and Ready with it; with the previous chart, which renders no Role, the three are not Ready either.
+
 `tests/e2e-external-secrets.sh` (CI job `chart-e2e-secret-stores-external-secrets`): `externalSecrets` on a disposable kind cluster with External Secrets 2.15.0.
 A hand-made Secret exists before the chart is installed and is taken over in place (same uid, value unchanged, no ownerReference, never missing
 while polled every 0.5 s, a key the entry does not list removed); a Secret that did not exist is created; a second namespace is served; a rotation
@@ -328,7 +352,7 @@ with core-provider's own generator, applies it on kind, and requires deep `ovh`,
 read back identical, and the removed shape, two providers, an empty provider and a scalar provider value to be refused.
 
 `tests/e2e-provider-access.py` (CI job `chart-e2e-secret-stores-provider-access`): the chart installed as a composition under
-core-provider with External Secrets on kind. Arms: first install; adoption of hand-applied objects with a Secret in the namespace
+core-provider with External Secrets on kind (`rbac.serviceAccountTokenCreate: false`, so every store works through the Role this chart renders). Arms: first install; adoption of hand-applied objects with a Secret in the namespace
 (same UIDs, same rules, Helm owner, keep on the namespace only, the Secret unchanged and read by a store); adding a name (a store that lacked it reads it);
 deleting the composition (the namespace and the Secret survive with the same UIDs, the ServiceAccount, Role and RoleBinding and the
 ClusterSecretStore are gone, the service account can no longer read, a copy synced earlier stays but is not refreshed, a reinstall brings

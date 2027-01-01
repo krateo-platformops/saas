@@ -67,6 +67,15 @@
         "additionalProperties": false
       }
     },
+    "externalSecretsController": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The ServiceAccount External Secrets' controller runs as. For every ServiceAccount with a namespace that a store authenticates with, the chart renders, in that account's namespace, a Role (create on serviceaccounts/token, for that account alone) and a RoleBinding to this one. The default is the platform installer's own External Secrets; set both values where External Secrets was installed another way.",
+      "properties": {
+        "name": {"$ref": "#/$defs/dnsName", "default": "external-secrets", "description": "Name of the controller's ServiceAccount."},
+        "namespace": {"$ref": "#/$defs/dnsLabel", "default": "krateo-system", "description": "Namespace of the controller's ServiceAccount."}
+      }
+    },
     "externalSecrets": {
       "type": "array",
       "default": [],

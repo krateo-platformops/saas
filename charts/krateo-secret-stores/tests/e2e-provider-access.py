@@ -3,7 +3,9 @@
 CORE_PROVIDER_VERSION) with External Secrets, and measure what the composition controller does with the namespace,
 ServiceAccount, Role and RoleBinding the option renders.
 
-  1 first install     the four objects are created; keep is on the namespace ONLY; the store is Ready and reads a Secret
+  1 first install     the four objects are created; keep is on the namespace ONLY; the store is Ready and reads a Secret. External Secrets
+                      runs with rbac.serviceAccountTokenCreate=false, so this works through the account's token Role, which the
+                      composition controller has to be able to write
   2 adoption          the objects exist beforehand (applied by hand) with one Secret in the namespace: after the install the
                       namespace, Secret, ServiceAccount, Role and RoleBinding have the same UIDs, the Role has the same rules,
                       Helm ownership is set, keep is on the namespace only, the Secret is unchanged, and a store reads it.
@@ -86,6 +88,15 @@ def state(ns, sa):
             "owner": (meta.get("labels") or {}).get("app.kubernetes.io/managed-by"), "release": (meta.get("annotations") or {}).get("meta.helm.sh/release-name")}
 
 
+def TOKEN_RULES(sa): return [{"apiGroups": [""], "resources": ["serviceaccounts/token"], "verbs": ["create"], "resourceNames": [sa]}]
+
+
+def token_role(ns, sa):
+    """The rules of the account's token Role, None when the Role or its RoleBinding is missing."""
+    role, rb = kget("role", f"{sa}-token", ns), kget("rolebinding", f"{sa}-token", ns)
+    return role["rules"] if role and rb else None
+
+
 def check(fails, ok, msg):
     if not ok: fails.append(msg)
     return ok
@@ -116,7 +127,8 @@ def setup():
         log(f"installing {c} {VERSION}")
         sh("helm", "upgrade", "--install", c, f"oci://ghcr.io/krateo-platformops/charts/{c}", "--version", VERSION, "-n", CP, "--create-namespace", "--wait", "--timeout", "8m", *extra)
     log(f"installing external-secrets {ESO_VERSION}")
-    sh("helm", "install", "external-secrets", "oci://ghcr.io/external-secrets/charts/external-secrets", "--version", ESO_VERSION, "-n", "external-secrets", "--create-namespace", "--wait", "--timeout", "8m")
+    sh("helm", "install", "external-secrets", "oci://ghcr.io/external-secrets/charts/external-secrets", "--version", ESO_VERSION, "-n", "external-secrets", "--create-namespace",
+       "--set", "rbac.serviceAccountTokenCreate=false", "--wait", "--timeout", "8m")
     d = tempfile.mkdtemp()
     sh("helm", "package", CHART, "-d", d)
     t = os.listdir(d)[0]
@@ -151,7 +163,8 @@ class Comp:
     def __init__(self, arm_name, v, kind, plural, ns, sa, names, access=True):
         self.name, self.rel, self.v, self.kind, self.plural, self.ns, self.sa = arm_name, f"rel-{arm_name}", v, kind, plural, ns, sa
         self.store = f"e2e-{arm_name}"
-        spec = {"stores": [self.store_spec(names, access)]}
+        # External Secrets is in the namespace external-secrets here, not in the default one
+        spec = {"stores": [self.store_spec(names, access)], "externalSecretsController": {"namespace": "external-secrets"}}
         sh("kubectl", "apply", "-f", "-", inp=json.dumps({"apiVersion": f"composition.krateo.io/{v}", "kind": kind,
             "metadata": {"name": arm_name, "namespace": NS, "labels": {"krateo.io/release-name": self.rel, "krateo.io/composition-version": v}}, "spec": spec}))
 
@@ -231,6 +244,7 @@ def main():
         s = state("fresh-secrets", sa)
         check(f, all(s[k] for k in ("ns", "sa", "role", "rb")), f"objects missing: {s}")
         check(f, s["keep"] == ["keep", None, None, None] and s["owner"] == "Helm", f"keep (namespace, ServiceAccount, Role, RoleBinding) / owner: {s['keep']} {s['owner']}")
+        check(f, token_role("fresh-secrets", sa) == TOKEN_RULES(sa), f"the account's token Role: {token_role('fresh-secrets', sa)}")
         check(f, wait("store Ready", c.store_ready, 120), "the store is not Ready")
         pipe_secret("fresh-secrets", NAMES[0]); es(c.store, NAMES[0], "fresh-es")
         check(f, wait("ExternalSecret synced", lambda: es_ready("fresh-es"), 180, 3) and secret_sum(NS, "fresh-es", "SECRET_ACCESS_KEY") == secret_sum("fresh-secrets", NAMES[0]), f"a store did not read the Secret: {es_text('fresh-es')}")
@@ -288,6 +302,7 @@ def main():
         check(f, after["ns"] == before["ns"], "the namespace did not survive")
         check(f, uid(kget("secret", NAMES[0], ns)) == secret and secret_sum(ns, NAMES[0]) == total, "the Secret did not survive")
         rights_gone(ns, f, "after deleting the composition")
+        check(f, token_role(ns, sa) is None, "after deleting the composition the account's token Role is still there")
         gone_can = can_get(ns, sa, NAMES[0])
         check(f, kget("clustersecretstore", c.store) is None, "CONTROL: the ClusterSecretStore should be gone")
         # a copy synced earlier stays, but is not refreshed any more

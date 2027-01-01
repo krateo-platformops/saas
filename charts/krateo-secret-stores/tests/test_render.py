@@ -59,6 +59,12 @@ def docs_of(r):
     return [d for d in yaml.safe_load_all(r.stdout) if d]
 
 
+def split_token(ds):
+    """(everything else, the token Roles and RoleBindings of the stores' accounts)"""
+    tok = [d for d in ds if d["kind"] in ("Role", "RoleBinding") and d["metadata"]["name"].endswith("-token")]
+    return [d for d in ds if d not in tok], tok
+
+
 # ---- the ESO CRD schema (real, from the pinned ESO chart) ----
 def load_crd_schema():
     d = os.environ.get("ESO_CHART_DIR")
@@ -121,9 +127,10 @@ for name in ("gcpsm", "ovh", "vault", "aws"):
     with open(os.path.join(GOLDEN, f"{name}.rendered.yaml")) as f:
         want = f.read().replace("CHART_VERSION", ver)
     check(r.stdout == want, f"golden {name}: output equals tests/golden/{name}.rendered.yaml")
-    ds = docs_of(r)
+    ds, tok = split_token(docs_of(r))
+    check(len(tok) == (2 if name in ("gcpsm", "aws") else 0), f"golden {name}: one token Role and RoleBinding when the store names a ServiceAccount, none when it doesn't")
     check(len(ds) > 0 and all(d["kind"] == "ClusterSecretStore" and d["apiVersion"] == "external-secrets.io/v1" for d in ds),
-          f"golden {name}: only external-secrets.io/v1 ClusterSecretStores")
+          f"golden {name}: otherwise only external-secrets.io/v1 ClusterSecretStores")
     for d in ds:
         errs = crd_errors(d)
         check(not errs, f"golden {name}/{d['metadata']['name']}: valid against the ESO {ESO_VERSION} CRD"
@@ -156,7 +163,7 @@ spec:
             name: "external-secrets"
             namespace: "external-secrets"
 """
-new = docs_of(render(path=os.path.join(GOLDEN, "gcpsm.values.yaml")))
+new = split_token(docs_of(render(path=os.path.join(GOLDEN, "gcpsm.values.yaml"))))[0]
 check(len(new) == 1 and new[0]["spec"].get("conditions") == [{"namespaces": ["external-secrets"]}], "gcpsm: conditions rendered")
 for d in new:
     d["spec"].pop("conditions", None)
@@ -334,7 +341,9 @@ def access_problems(r):
     ServiceAccount, Role and RoleBinding (the keys stay, the rights go with the option), exactly get on the listed names, no
     cluster-scoped RBAC. Returns a list of problems, empty when the render is right."""
     out = []
-    ds = docs_of(r)
+    ds, tok = split_token(docs_of(r))
+    if sorted(d["kind"] for d in tok) != ["Role", "RoleBinding"] or any((d["metadata"].get("annotations") or {}).get(KEEP) for d in tok):
+        out.append("the account's token Role and RoleBinding are missing, doubled or carry a keep annotation")
     kinds = sorted(d["kind"] for d in ds)
     if kinds != sorted(["ClusterSecretStore", "Namespace", "Role", "RoleBinding", "ServiceAccount"]):
         out.append(f"kinds {kinds}")
@@ -455,7 +464,7 @@ rb = [d for d in rds if d["kind"] == "RoleBinding"][0]
 check(rb["subjects"] == [{"kind": "ServiceAccount", "name": "reader-store", "namespace": "scratch-a"}], "the RoleBinding names the ServiceAccount of the other namespace")
 v = sr_values(); v["stores"] = yaml.safe_load(open(os.path.join(GOLDEN, "gcpsm.values.yaml")))["stores"]
 both = render(v)
-check(both.returncode == 0 and sorted(d["kind"] for d in docs_of(both)) == ["ClusterSecretStore", "Role", "RoleBinding"],
+check(both.returncode == 0 and sorted(d["kind"] for d in split_token(docs_of(both))[0]) == ["ClusterSecretStore", "Role", "RoleBinding"],
       "with a ClusterSecretStore too: both render, the ClusterSecretStore unchanged")
 check("kind: ClusterSecretStore" in both.stdout and docs_of(both)[0]["kind"] in ("ClusterSecretStore", "Role"), "the ClusterSecretStore is still rendered")
 
@@ -530,7 +539,7 @@ check(all(not list(jsonschema.Draft7Validator(ES_CRD).iter_errors(d)) for d in e
       f"every ExternalSecret validates against the real ESO {ESO_VERSION} CRD")
 check(all(d["spec"]["target"]["creationPolicy"] == "Orphan" and d["spec"]["target"]["deletionPolicy"] == "Retain" for d in ess),
       "creationPolicy Orphan and deletionPolicy Retain on every ExternalSecret")
-role = [d for d in ds if d["kind"] == "Role"][0]
+role = [d for d in split_token(ds)[0] if d["kind"] == "Role"][0]
 check(role["rules"][0]["resourceNames"] == ["example-bucket-s3", "example-token-entry", "example-mail-entry"],
       "the Role lists the explicit name, then the keys of the entries, each once")
 store_doc = [d for d in ds if d["kind"] == "ClusterSecretStore"][0]
@@ -543,7 +552,7 @@ check(render(base).stdout == render({**base, "externalSecrets": []}).stdout, "an
 # only the list names the Secret: providerAccess without secretNames works when entries supply the names
 v = access_values(); st(v)["providerAccess"].pop("secretNames"); v["externalSecrets"] = [dict(name="solo", namespace="app-system", key="solo-entry", fields=["token"])]
 rr = render(v)
-check(rr.returncode == 0 and [d for d in docs_of(rr) if d["kind"] == "Role"][0]["rules"][0]["resourceNames"] == ["solo-entry"], "providerAccess without secretNames: the Role holds the entry keys")
+check(rr.returncode == 0 and [d for d in split_token(docs_of(rr))[0] if d["kind"] == "Role"][0]["rules"][0]["resourceNames"] == ["solo-entry"], "providerAccess without secretNames: the Role holds the entry keys")
 # a store that is not `kubernetes` needs no Role and accepts a key with a slash
 vv = {"stores": [dict(name="vault-store", conditions=[{"namespaces": ["app-system"]}], provider={"vault": {"server": "https://v.example", "path": "kv"}})],
       "externalSecrets": [dict(name="from-vault", namespace="team-a", key="team/entry", fields=["token"])]}
@@ -589,6 +598,80 @@ def second_vault(v):
 ex_refused("two stores and no store named", second_vault, "store is required when 2 stores", skip=True)
 v = ex_values(); second_vault(v); ex0(v)["store"] = "app-secrets"
 check(render(v).returncode == 0, "control: with two stores, an entry that names its store renders")
+
+# ---- a token for each store's own account: a Role in the account's namespace, bound to External Secrets' controller ----
+CONTROLLER = {"kind": "ServiceAccount", "name": "external-secrets", "namespace": "krateo-system"}
+
+
+def k8s_store(name, sa, ns, remote="remote-secrets"):
+    auth = {"name": sa}
+    if ns:
+        auth["namespace"] = ns
+    return dict(name=name, conditions=[{"namespaces": ["app-system"]}], provider={"kubernetes": {"remoteNamespace": remote, "auth": {"serviceAccount": auth},
+                "server": {"caProvider": {"type": "ConfigMap", "name": "kube-root-ca.crt", "key": "ca.crt", "namespace": remote}}}})
+
+
+def ref_store(name, provider, at, sa, ns, **extra):
+    spec = dict(extra)   # may hold a key `path` (vault), hence `at` for the place of the account
+    n = spec
+    for k in at[:-1]:
+        n = n.setdefault(k, {})
+    n[at[-1]] = {"name": sa, "namespace": ns}
+    return dict(name=name, conditions=[{"namespaces": ["app-system"]}], provider={provider: spec})
+
+
+def token_problems(ds, accounts, controller=CONTROLLER):
+    """Exactly one Role and one RoleBinding per (namespace, account), nothing more, each naming that account alone."""
+    tok = split_token(ds)[1]
+    out = []
+    for kind in ("Role", "RoleBinding"):
+        got = sorted((d["metadata"]["namespace"], d["metadata"]["name"]) for d in tok if d["kind"] == kind)
+        if got != sorted((ns, f"{sa}-token") for ns, sa in accounts):
+            out.append(f"{kind}s {got}")
+    for d in tok:
+        sa = d["metadata"]["name"][:-len("-token")]
+        if d["kind"] == "Role" and d["rules"] != [{"apiGroups": [""], "resources": ["serviceaccounts/token"], "verbs": ["create"], "resourceNames": [sa]}]:
+            out.append(f"rules {d['rules']}")
+        if d["kind"] == "RoleBinding" and (d["subjects"] != [controller] or d["roleRef"] != {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": f"{sa}-token"}):
+            out.append(f"binding {d['subjects']} {d['roleRef']}")
+    return out
+
+
+def token_case(label, stores, accounts, controller=CONTROLLER, **values):
+    r7 = render({"stores": stores, **values})
+    p = token_problems(docs_of(r7), accounts, controller) if r7.returncode == 0 else [r7.stderr.strip()[:300]]
+    check(p == [], f"token access: {label}" + (f" ({p})" if p else ""))
+    return r7
+
+
+r = token_case("the account's own namespace, not the release's nor the remote one", [k8s_store("one", "reader", "accounts")], [("accounts", "reader")])
+check(token_problems(docs_of(r), [("accounts", "other")]) != [], "control: the token check fails for another account")
+token_case("two stores that share an account get one Role and one RoleBinding", [k8s_store("one", "reader", "accounts"), k8s_store("two", "reader", "accounts", "more-secrets")], [("accounts", "reader")])
+token_case("the same account name in two namespaces gets one pair in each", [k8s_store("one", "reader", "a"), k8s_store("two", "reader", "b")], [("a", "reader"), ("b", "reader")])
+token_case("an account without a namespace gets nothing", [k8s_store("one", "reader", None)], [])
+token_case("the controller's account is a value", [k8s_store("one", "reader", "accounts")], [("accounts", "reader")],
+           {"kind": "ServiceAccount", "name": "eso", "namespace": "external-secrets"}, externalSecretsController={"name": "eso", "namespace": "external-secrets"})
+token_case("one of the two values alone keeps the other's default", [k8s_store("one", "reader", "accounts")], [("accounts", "reader")],
+           {"kind": "ServiceAccount", "name": "external-secrets", "namespace": "external-secrets"}, externalSecretsController={"namespace": "external-secrets"})
+# every provider of External Secrets names such an account as serviceAccountRef, at different depths
+for provider, path, extra in (("aws", ["auth", "jwt", "serviceAccountRef"], {"service": "SecretsManager", "region": "eu-west-1"}),
+                              ("gcpsm", ["auth", "workloadIdentity", "serviceAccountRef"], {"projectID": "example-project"}),
+                              ("azurekv", ["serviceAccountRef"], {"vaultUrl": "https://v.example", "authType": "WorkloadIdentity"}),
+                              ("vault", ["auth", "kubernetes", "serviceAccountRef"], {"server": "https://v.example", "path": "secret"}),
+                              ("vault", ["auth", "jwt", "kubernetesServiceAccountToken", "serviceAccountRef"], {"server": "https://v.example", "path": "secret"})):
+    r = token_case(f"{provider} {'.'.join(path)}", [ref_store("one", provider, path, "reader", "accounts", **extra)], [("accounts", "reader")])
+token_case("a kubernetes and a vault store with one account share the pair",
+           [k8s_store("one", "reader", "accounts"), ref_store("two", "vault", ["auth", "kubernetes", "serviceAccountRef"], "reader", "accounts", server="https://v.example", path="secret")],
+           [("accounts", "reader")])
+token_case("a store that signs in with a Secret gets nothing", good()["stores"], [])
+v = sr_values()
+check(split_token(docs_of(render(v)))[1] == [], "token access: secretReaders render none: that account belongs to the consumer")
+for label, c in (("an empty name", {"name": ""}), ("an empty namespace", {"namespace": ""})):
+    v = {"stores": [k8s_store("one", "reader", "accounts")], "externalSecretsController": c}
+    check("values don't meet the specifications of the schema" in render(v).stderr, f"refused by the schema: externalSecretsController with {label}")
+    check("externalSecretsController." in skip_schema(v).stderr and "is required" in skip_schema(v).stderr, f"refused by the template: externalSecretsController with {label}")
+v = {"stores": [k8s_store("one", "reader", "accounts")], "externalSecretsController": {"serviceAccount": "x"}}
+check("additional properties 'serviceAccount' not allowed" in render(v).stderr, "refused: an unknown key in externalSecretsController")
 
 print("FAIL" if failures else "PASS", f"({len(failures)} failures)")
 sys.exit(1 if failures else 0)

@@ -10,3 +10,9 @@ secretReaders: []
 # (creationPolicy Orphan, deletionPolicy Retain), allows `namespace` on the store's conditions and, for a kubernetes store, adds `key` to the
 # Role of providerAccess. See the README. Empty renders nothing.
 externalSecrets: []
+# The ServiceAccount External Secrets' controller runs as. For every account a store authenticates with (`auth.serviceAccount` of the kubernetes
+# provider, `serviceAccountRef` of any other), the chart grants it a token for that account alone. The default is the platform installer's own
+# External Secrets; set both where External Secrets was installed another way (its usual namespace is then `external-secrets`).
+externalSecretsController:
+  name: external-secrets
+  namespace: krateo-system
