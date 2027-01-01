@@ -53,8 +53,10 @@ ADMINS = [{"apiGroup": RBAC, "kind": "Group", "name": "admins"}]
 docs = render()
 check(not [n for n in list(by_kind(docs, "ClusterRole")) + list(by_kind(docs, "ClusterRoleBinding")) if n in MANAGE],
       "default: no manage ClusterRole or binding")
-check(not by_kind(docs, "ValidatingAdmissionPolicy") and not by_kind(docs, "ValidatingAdmissionPolicyBinding"),
-      "default: no ValidatingAdmissionPolicy or binding")
+# The one policy of tenantAccessCleanup: it matches the account of the scheduled check and nobody else.
+SCHEDULED_CHECK = {"krateo-tenant-access-check"}
+check(set(by_kind(docs, "ValidatingAdmissionPolicy")) == set(by_kind(docs, "ValidatingAdmissionPolicyBinding")) == SCHEDULED_CHECK,
+      "default: no ValidatingAdmissionPolicy or binding but the scheduled check's own")
 def catalog_grants(docs):
     return {(d["kind"], d["metadata"]["name"]): d for d in docs
             if d["kind"] in ("ClusterRole", "ClusterRoleBinding") and d["metadata"]["name"].startswith("cr-catalog")}
@@ -79,8 +81,8 @@ for n in MANAGE:
 on_catalog = catalog_grants(docs)
 check(on_catalog == off_catalog and len(on_catalog) == 4, "catalog-read and catalog-bind (and their bindings) are identical with manage on")
 
-check(not by_kind(docs, "ValidatingAdmissionPolicy") and not by_kind(docs, "ValidatingAdmissionPolicyBinding"),
-      "no admission policy renders: nothing is narrowed by one (admins already hold delete on RoleBindings)")
+check(set(by_kind(docs, "ValidatingAdmissionPolicy")) == set(by_kind(docs, "ValidatingAdmissionPolicyBinding")) == SCHEDULED_CHECK,
+      "manage on renders no further admission policy: nothing is narrowed by one (admins already hold delete on RoleBindings)")
 
 # Follows configuration.
 docs = render("catalog.manage.enabled=true", "catalog.adminGroups={platform-ops,sre}", "aggregationRoles.namePrefix=r-")

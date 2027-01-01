@@ -146,6 +146,9 @@ jobs:
       - name: krateo-capability-roles tenant role (kyverno test over the rendered policies)
         run: charts/krateo-capability-roles/tests/test_tenant_admin.sh
 
+      - name: krateo-capability-roles the scheduled check's script (what cannot be read decides nothing, with controls)
+        run: charts/krateo-capability-roles/tests/test_tenant_access_check.sh
+
       - name: krateo-scheduled-export render checks
         run: python charts/krateo-scheduled-export/tests/test_render.py
 
@@ -207,6 +210,90 @@ jobs:
 
       - name: krateo-capability-roles custom roles guard, portal read roles exception end to end on kind
         run: charts/krateo-capability-roles/tests/e2e-portal-read.sh
+
+  # The tenant role binding from authn's Person object, on a cluster of its own: the test changes Kyverno's scan interval and rights.
+  chart-e2e-tenant-identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: tenant-identity-e2e
+
+      # The script refuses to run without an explicit KUBECONFIG; point it at this cluster only.
+      - name: Point KUBECONFIG at the kind cluster
+        run: |
+          kind get kubeconfig --name tenant-identity-e2e > "$RUNNER_TEMP/kind.kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kind.kubeconfig" >> "$GITHUB_ENV"
+
+      - name: krateo-capability-roles tenant role binding from authn's Person object end to end on kind
+        run: charts/krateo-capability-roles/tests/e2e-tenant-identity.sh
+
+  # The scheduled check of the access label: what is deleted, what stays, and that it stays away. Scales Kyverno's controllers and stops the API server once, so a cluster of its own.
+  chart-e2e-tenant-access-cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: tenant-access-e2e
+
+      # The script refuses to run without an explicit KUBECONFIG; point it at this cluster only.
+      - name: Point KUBECONFIG at the kind cluster
+        run: |
+          kind get kubeconfig --name tenant-access-e2e > "$RUNNER_TEMP/kind.kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kind.kubeconfig" >> "$GITHUB_ENV"
+
+      - name: krateo-capability-roles scheduled check of the access label end to end on kind
+        run: charts/krateo-capability-roles/tests/e2e-tenant-access-cleanup.sh
+
+  # The same check with thousands of namespaces: memory and duration of a run, and that the alert for no successful run sees a killed one.
+  chart-e2e-tenant-access-load:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: tenant-access-load
+
+      - name: Point KUBECONFIG at the kind cluster
+        run: |
+          kind get kubeconfig --name tenant-access-load > "$RUNNER_TEMP/kind.kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kind.kubeconfig" >> "$GITHUB_ENV"
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: krateo-capability-roles scheduled check with thousands of namespaces on kind
+        run: |
+          pip install pyyaml
+          charts/krateo-capability-roles/tests/e2e-tenant-access-load.sh
 
   # Tag-policy scope on Kyverno 3.9.2: an untagged customer area is reported, an internal one is not (planted: scope
   # ignored), chosen tenants, recommended never blocks, admission by scope, Apply tag and Delegate on a Namespace.

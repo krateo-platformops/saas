@@ -84,11 +84,14 @@ spec:
     - name: has-tenant-user
       expression: {{ printf "%s != \"\" || %s != \"\"" $annotation $label | quote }}
   variables:
+    {{- if eq .Values.tenantIdentity.source "person" }}
+    {{- include "krateo-capability-roles.personVariables" (dict "namespace" .Values.tenantIdentity.peopleNamespace "user" $user) | nindent 4 }}
+    {{- end }}
     # A namespace carrying identity.krateo.io/access=none gets no generated access: the binding is applied as an empty list,
     # which removes the one this policy generated. Read from the trigger itself; any other value, or no label, leaves access
     # as before.
     - name: blocked
-      expression: 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'
+      expression: '{{ include "krateo-capability-roles.accessEnded" (dict "person" (eq .Values.tenantIdentity.source "person")) }}'
     - name: binding
       expression: >-
         [

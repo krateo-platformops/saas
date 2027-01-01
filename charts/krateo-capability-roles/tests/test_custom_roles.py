@@ -232,7 +232,7 @@ check(not [d for d in default if d["metadata"]["name"] == "cr-catalog-bind-custo
 # --- the chart gives the Kyverno controllers nothing ----------------------------------------------------
 kyverno_subjects = [d["metadata"]["name"] for d in docs if d["kind"] in ("RoleBinding", "ClusterRoleBinding")
                     for s in d.get("subjects", []) if s["kind"] == "ServiceAccount" and s.get("namespace") == "kyverno"]
-check(not kyverno_subjects, f"nothing in the chart is bound to a Kyverno ServiceAccount {kyverno_subjects}")
+check(kyverno_subjects == [], f"nothing in the chart is bound to a Kyverno ServiceAccount {kyverno_subjects}")
 every_verb = [(d["metadata"]["name"], r) for d in docs if d["kind"] in ("Role", "ClusterRole") for r in d.get("rules", [])
               if "escalate" in r.get("verbs", []) or "bind" in r.get("verbs", []) and not r.get("resourceNames")]
 check(not every_verb, f"no rendered role has escalate, or bind without resourceNames {every_verb}")

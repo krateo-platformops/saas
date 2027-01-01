@@ -1,0 +1,143 @@
+{{- /*
+What tenant-admin-binding needs around authn's Person object (tenantIdentity; see the README).
+
+report (ValidatingPolicy tenant-identity-report, Audit, background only; with peopleNamespace set): a result for each tenant
+  namespace that still has a binding although it is marked or its user is blocked, that has the binding without an active
+  Person, or whose user has no Person. It refuses nothing. It runs with source: secret too, so the numbers can be read before the switch.
+
+resync (MutatingPolicy tenant-person-resync; with source: person): a change of a Person is not an event of the tenant
+  namespace, so this touches that one namespace (annotation krateo.io/tenant-person-sync) and the binding is evaluated again.
+  - Only when the state or the kind of identity changed: every sign-in writes the Person, and would touch the namespace.
+  - It starts from a Person and writes a Namespace; nothing here writes a Person, so it cannot wake itself.
+  - failurePolicy Ignore: a sign-in never waits for this policy. A change that got lost is made up for by Kyverno's background
+    controller, which evaluates every tenant namespace again at each scan interval (1 hour by default).
+  - request.*, not object: in the background, `object` is each target Namespace and `request` is still the Person's admission
+    request. The scan has no such request, so the conditions are false there and nothing is written.
+*/ -}}
+{{- if .Values.tenantAdmin.enabled }}
+{{- $ta := .Values.tenantAdmin }}
+{{- $tr := .Values.tenantReader }}
+{{- $ti := .Values.tenantIdentity }}
+{{- $boundRoles := list }}
+{{- range .Values.aggregationRoles.roles }}{{- $boundRoles = append $boundRoles (printf "%s%s" $.Values.aggregationRoles.namePrefix .name) }}{{- end }}
+{{- $ann := printf "object.metadata.?annotations[%s].orValue(\"\")" ($ta.tenantUsernameAnnotation | toJson) }}
+{{- $lbl := printf "object.metadata.?labels[%s].orValue(\"\")" ($tr.tenantUserLabel | toJson) }}
+{{- $user := printf "(%s != \"\" ? %s : %s)" $ann $ann $lbl }}
+{{- if $ti.peopleNamespace }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: tenant-identity-report
+  annotations:
+    policies.kyverno.io/title: Tenant identity report
+    policies.kyverno.io/description: >-
+      Reports each tenant namespace whose bindings don't fit its user's Person object, and each one whose user has none. Nothing
+      is refused.
+spec:
+  validationActions: [Audit]
+  evaluation:
+    admission:
+      enabled: false
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+    objectSelector:
+      matchLabels:
+        {{ $tr.tenantNamespaceLabel }}: "true"
+  matchConditions:
+    - name: has-tenant-user
+      expression: '{{ $ann }} != "" || {{ $lbl }} != ""'
+  variables:
+    {{- include "krateo-capability-roles.personVariables" (dict "namespace" $ti.peopleNamespace "user" $user) | nindent 4 }}
+    - name: accessEnded
+      expression: '{{ include "krateo-capability-roles.accessEnded" (dict "person" true) }}'
+    - name: isBound
+      expression: >-
+        {{- include "krateo-capability-roles.isBound" (dict "policy" "tenant-admin-binding" "role" (printf "b.roleRef.name in %s" ($boundRoles | toJson))) | nindent 8 }}
+    - name: isReaderBound
+      expression: >-
+        {{- include "krateo-capability-roles.isBound" (dict "policy" (printf "%sbinding" $tr.policyNamePrefix) "role" (printf "b.roleRef.name == %s" (printf "%s%s" $.Values.aggregationRoles.namePrefix $tr.roleName | toJson))) | nindent 8 }}
+  validations:
+    # In this order: a namespace gets the first result that applies.
+    - expression: '!variables.accessEnded || !(variables.isBound || variables.isReaderBound)'
+      message: >-
+        This namespace carries identity.krateo.io/access=none or its user is blocked, and a tenant role binding or tenant reader
+        binding is still there.
+    - expression: variables.isActivePerson || !variables.isBound
+      message: This namespace has a tenant role binding, and its user has no active Person object.
+    - expression: variables.isRecorded
+      message: >-
+        This namespace's user has no Person object: a machine, or a person authn has not recorded yet. With tenantIdentity.source
+        person no new tenant role binding is made here until there is one; a binding that is there stays.
+{{- end }}
+{{- if eq $ti.source "person" }}
+---
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: tenant-person-resync
+  labels:
+    # No reports about it. Without this label Kyverno's reports controller watches every Person in the cluster, or tries to.
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Tenant person resync
+    policies.kyverno.io/description: >-
+      When a Person's state or kind of identity changes, touches that user's tenant namespace so that the tenant role binding
+      and the tenant reader binding are evaluated again.
+spec:
+  failurePolicy: Ignore
+  evaluation:
+    mutateExisting:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [person.authn.krateo.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [people]
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ $ti.peopleNamespace }}
+  matchConditions:
+    - name: is-a-person
+      expression: request.resource.resource == "people" && request.namespace == {{ $ti.peopleNamespace | toJson }}
+    - name: state-or-principal-changed
+      expression: >-
+        request.operation == "CREATE" ||
+        request.object.?status.?state.orValue("") != request.oldObject.?status.?state.orValue("") ||
+        request.object.?status.?principal.orValue("") != request.oldObject.?status.?principal.orValue("")
+  targetMatchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+    objectSelector:
+      matchLabels:
+        {{ $tr.tenantNamespaceLabel }}: "true"
+  variables:
+    - name: isTheirs
+      expression: '{{ $user }} == string(request.object.spec.username)'
+    # The generation changes with every write of the Person, so a state that comes back is a change too.
+    - name: revision
+      expression: 'request.object.?status.?state.orValue("") + "-" + string(request.object.metadata.?generation.orValue(0))'
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          variables.isTheirs
+            ? Object{
+                metadata: Object.metadata{
+                  annotations: {"krateo.io/tenant-person-sync": variables.revision}
+                }
+              }
+            : Object{}
+{{- end }}
+{{- end }}

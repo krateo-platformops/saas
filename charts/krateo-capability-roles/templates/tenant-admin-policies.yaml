@@ -26,6 +26,12 @@ binding (GeneratingPolicy <tenantAdmin.bindingPolicyName>): in each tenant names
     the same rule the trial reaper uses. Only that annotation is read. A login without the
     annotation, or no such Secret, is not provably a machine and is bound as before. A Secret that
     cannot be read fails the evaluation, so nothing changes.
+  - tenantIdentity.source: person replaces the Secret by authn's Person object (see the README). authn
+    writes one for a person only, so no Person means "a machine, or not recorded yet": a binding that
+    is there stays, and no new one is made. That is a result of its own (the binding is generated
+    again) and not a condition that stops matching, because Kyverno deletes what it generated for a
+    namespace that no longer matches. A Person that cannot be read fails the evaluation, so nothing
+    changes. A Blocked person is bound nothing, as with the access label; each of the two is enough.
   - One binding name per role (<bindingNamePrefix><role>, krateo-tenant-admin for tenant-admin).
     A RoleBinding's roleRef is immutable, so a role change generates a new binding and
     synchronize deletes the old one; for a moment the user holds both.
@@ -68,6 +74,11 @@ escalation prevention), for every role it may bind: policies/kyverno/kyverno-val
 {{- $lbl := printf "object.metadata.?labels[%s].orValue(\"\")" ($tr.tenantUserLabel | toJson) }}
 {{- $cmNs := $ta.rolesConfigMap.namespace }}
 {{- $cmName := $ta.rolesConfigMap.name }}
+{{- $person := eq .Values.tenantIdentity.source "person" }}
+{{- $peopleNs := .Values.tenantIdentity.peopleNamespace }}
+{{- if and $person (not $peopleNs) }}
+{{- fail "tenantIdentity.source person needs tenantIdentity.peopleNamespace: the namespace authn writes its Person objects to (authn's people.namespace)" }}
+{{- end }}
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
@@ -102,11 +113,14 @@ spec:
     - name: has-tenant-user
       expression: '{{ $ann }} != "" || {{ $lbl }} != ""'
   variables:
+    {{- if $person }}
+    {{- include "krateo-capability-roles.personVariables" (dict "namespace" $peopleNs "user" (printf "(%s != \"\" ? %s : %s)" $ann $ann $lbl)) | nindent 4 }}
+    {{- end }}
     # A namespace carrying identity.krateo.io/access=none gets no generated access: the binding is applied as an empty list,
     # which removes the one this policy generated. Read from the trigger itself; any other value, or no label, leaves access
     # as before.
     - name: blocked
-      expression: 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'
+      expression: '{{ include "krateo-capability-roles.accessEnded" (dict "person" $person) }}'
     - name: user
       expression: '({{ $ann }} != "" ? {{ $ann }} : {{ $lbl }})'
     - name: roles
@@ -120,7 +134,12 @@ spec:
         variables.user in variables.tenantRoles.data
           ? string(variables.tenantRoles.data[variables.user])
           : {{ $ta.defaultRole | toJson }}
-    {{- if $ta.machineIdentities.strategies }}
+    {{- if $person }}
+    # The binding with the listed role is there. Another role does not count: without an active Person nobody gets a role they don't have.
+    - name: isBound
+      expression: >-
+        {{- include "krateo-capability-roles.isBound" (dict "policy" "tenant-admin-binding" "role" (printf "b.roleRef.name == %s + variables.role" ($prefix | toJson))) | nindent 8 }}
+    {{- else if $ta.machineIdentities.strategies }}
     # null when the login's Secret does not exist; an error (and no generation) when it cannot be read.
     - name: clientConfig
       expression: 'dyn(resource.Get("v1", "secrets", {{ $ta.machineIdentities.clientConfigNamespace | toJson }}, variables.user + "-clientconfig"))'
@@ -132,7 +151,7 @@ spec:
     {{- end }}
     - name: bindings
       expression: >-
-        {{ if $ta.machineIdentities.strategies }}!variables.isMachine && {{ end }}!variables.blocked && variables.role in variables.roles && variables.role != {{ $tr.roleName | toJson }}
+        {{ if $person }}(variables.isActivePerson || variables.isBound) && {{ else if $ta.machineIdentities.strategies }}!variables.isMachine && {{ end }}!variables.blocked && variables.role in variables.roles && variables.role != {{ $tr.roleName | toJson }}
         ? [
             {
               "apiVersion": dyn("rbac.authorization.k8s.io/v1"),

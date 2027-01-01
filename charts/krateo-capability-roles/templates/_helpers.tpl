@@ -217,3 +217,45 @@ spec:
   resourcesRefs:
     items: []
 {{- end -}}
+
+{{- /*
+Whether the access to a tenant namespace has ended: the ONE place for the tenant role binding, the tenant reader binding and the report.
+Another reason is one more line here, and one in files/tenant-access-check.sh, which asks the same with jq. Arguments: person (true where the
+variables of krateo-capability-roles.personVariables are defined).
+*/ -}}
+{{- define "krateo-capability-roles.accessEnded" -}}
+object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"
+{{- if .person }} || variables.isBlockedPerson{{ end }}
+{{- end }}
+
+{{- /*
+The Person of a tenant user, as CEL variables of a Kyverno policy. authn names the object "person-" and the first 16 hex characters of
+the SHA-256 of the exact username. Arguments: namespace (of the Person objects), user (CEL: the username).
+*/ -}}
+{{- define "krateo-capability-roles.personVariables" -}}
+- name: personUser
+  expression: '{{ .user }}'
+# null when there is no Person; an error (and no change) when it cannot be read.
+- name: person
+  expression: 'dyn(resource.Get("person.authn.krateo.io/v1alpha1", "people", {{ .namespace | toJson }}, "person-" + sha256(variables.personUser).substring(0, 16)))'
+# The name is a shortened hash, so the Person counts only when it names this very user.
+- name: isRecorded
+  expression: 'variables.person != null && string(variables.person.spec.username) == variables.personUser'
+- name: isActivePerson
+  expression: >-
+    variables.isRecorded && has(variables.person.status) &&
+    variables.person.status.?state.orValue("") == "Active" &&
+    variables.person.status.?principal.orValue("") == "human"
+- name: isBlockedPerson
+  expression: >-
+    variables.isRecorded && has(variables.person.status) && variables.person.status.?state.orValue("") == "Blocked"
+{{- end }}
+
+{{- /*
+Whether a policy's RoleBinding for the Person's user is in the tenant namespace (CEL). Arguments: policy (its name), role (CEL: which role, with
+`b` the binding). The label alone is no proof: who may create a RoleBinding in the namespace may also label it.
+*/ -}}
+{{- define "krateo-capability-roles.isBound" -}}
+dyn(resource.List("rbac.authorization.k8s.io/v1", "rolebindings", object.metadata.name, {"generate.kyverno.io/policy-name": {{ .policy | toJson }}}).items)
+.exists(b, b.roleRef.kind == "ClusterRole" && {{ .role }} && has(b.subjects) && b.subjects.exists(s, s.kind == "User" && s.name == variables.personUser))
+{{- end }}

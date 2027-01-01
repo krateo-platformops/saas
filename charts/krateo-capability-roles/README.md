@@ -341,6 +341,37 @@ Secrets, and must never hold a cluster-scoped grant. With `tenantReader.enabled`
 
 **Access label.** A tenant namespace carrying `identity.krateo.io/access: none` (exact value) gets no generated tenant reader and no generated tenant role binding, and the ones generated earlier are removed; any other value, or no label, leaves access as it was. The bindings are removed because `synchronize` is on for both policies: the policy applies an empty list for that namespace. A policy with `synchronize` off cannot remove what it generated, so there the label only stops new objects.
 
+**The scheduled check (`tenantAccessCleanup`, on by default).** Every 5 minutes (`everyMinutes`) the CronJob `tenant-access-check` looks at the
+generated bindings of every tenant namespace and deletes those whose access has ended, by the same rule as above (with
+`tenantIdentity.source: person` also a blocked person's). It works while Kyverno does not run. Each run starts fresh, never beside another one,
+and ends after `activeDeadlineSeconds` at the latest, so a run that failed has no effect on the next. After a deletion the namespace is
+evaluated again, so the binding stays away.
+
+- **What it may do.** Its own ServiceAccount may list namespaces and RoleBindings, and delete RoleBindings of the names this chart generates:
+  `krateo-tenant-reader` and `krateo-tenant-` with `admin`, `org-admin`, `operator`, `read-only` or `auditor` (by default). With source
+  `person` it may also list the `Person` objects in `peopleNamespace`. The ValidatingAdmissionPolicy `krateo-tenant-access-check` narrows this
+  one account further: only a RoleBinding with Kyverno's label of one of our two policies, in a tenant namespace. It reads no Secret.
+- **What cannot be read decides nothing.** Without the `Person` objects the access label still counts, and nobody counts as blocked. Without the
+  namespaces or the RoleBindings nothing is deleted. Each read and each deletion is tried three times. If something is still missing then, the run
+  says what in its last line and the Job fails.
+- **It deletes only the object it judged** (by uid and resource version). One that was replaced meanwhile is left for the next run.
+- **What can be seen.** One JSON line per deletion (`krateo.tenant-access.deleted`, with the reason) and one per run (`krateo.tenant-access.run`) in
+  the Job's log, `kubectl get cronjob tenant-access-check` with the last success, and the annotation `krateo.io/tenant-access-cleanup` (binding
+  and uid) on the namespace.
+- **Switch the alerts on** (`tenantAccessCleanup.alerts.enabled: true`) where the kind `Alert` is installed and pod logs are collected: one for a run
+  with an error, one for no successful run in three periods.
+- **Kyverno's background controller needs `update` on `namespaces`** (core API group) to have the namespace evaluated again. The platform values,
+  `policies/kyverno/kyverno-values.yaml`, give it. Without it the check still deletes, but Kyverno can put a binding back, which the next run
+  deletes again.
+- **How much it can hold.** A run reads three whole lists into memory; its limit is `memoryLimit` (256Mi). `tests/e2e-tenant-access-load.sh`
+  measures a run with 3000 tenant namespaces, 6000 bindings and 3000 `Person` objects: 164 MiB at most and 17 s, on kind on a 4-CPU test
+  machine; 128Mi was not enough for it. A run over the limit is killed, and so is one over
+  `activeDeadlineSeconds`; the next run is no better off, so raise the value. Such a run has no successful run line, perhaps no line at all:
+  the alert for no successful run reports it, not the one for a run with an error.
+- When the access starts again, both bindings come back by themselves.
+- The image is `docker.io/alpine/k8s`, pinned by digest; `image` takes a copy in another registry.
+- `tenantAccessCleanup.enabled: false` removes the check, its account and the admission policy.
+
 Both policies use the `policies.kyverno.io/v1` API. The legacy `kyverno.io/v1`
 ClusterPolicy is deprecated from Kyverno 1.19 and is being removed (kyverno#17493).
 
@@ -440,7 +471,82 @@ sign-in. That is harmless: the annotation only wakes the binding up, nothing put
 ConfigMap changes again, and the bindings stay (checked on a cluster with Kyverno 3.9.2 and the legacy
 onboarding policy: no rewriting over idle minutes, and a later role change still takes effect).
 
-Tests: `tests/test_tenant_admin.sh` (rendered structure, the guard, and the default binding). A
+### Who is a person (`tenantIdentity`)
+
+`tenantIdentity.source` says how the binding tells a person from a machine:
+
+- `secret` (default): from the annotation `authn.krateo.io/strategy` on `<user>-clientconfig`, as described above.
+- `person`: from authn's `Person` object, and no Secret is read. It needs authn 0.122.0 or later with `people.namespace` set, the same
+  namespace in `tenantIdentity.peopleNamespace`.
+
+With `peopleNamespace` set, the chart lets Kyverno's background and reports controllers read `Person` objects: a Role with `get` on `people` in
+that one namespace, and no right on Secrets. The namespace must exist before (authn's chart creates it). A ClusterRole with `list` on
+RoleBindings lets the same two find the binding a tenant namespace has. If Kyverno's ServiceAccounts have other names, set them in
+`customRoles.kyverno`. What the background controller needs to write the bindings is in `policies/kyverno/kyverno-values.yaml`, as before.
+
+With `person`, per tenant namespace, the first line that applies:
+
+| The namespace's user | Tenant role binding | Tenant reader binding |
+|---|---|---|
+| The namespace carries `identity.krateo.io/access=none`, or the `Person` is `Blocked` | none | none |
+| `Person` with state `Active` and principal `human` | yes, with the role the ConfigMap lists | yes |
+| No `Person`, another state, or a `Person` whose `spec.username` is not exactly this user | one with the listed role stays; no new one is made | yes |
+| The `Person` cannot be read | nothing changes | nothing changes |
+
+The label and the `Person` are only read: neither is ever written from the other. The object is looked up by the name authn gives it:
+`person-` and the first 16 lowercase hex characters of the SHA-256 of the exact username.
+
+A missing `Person` is not a statement about the user. authn writes one for people only, so a service never has one, nor has a user of a
+sign-in method that authn does not count as a person's. A person can be without one for a while: a write that failed (authn tries again
+after 5, 15 and 45 seconds, then about every 5 minutes), a sign-in Secret from an authn before 0.67.0 until the next sign-in, a restore, or
+`people.namespace` switched off. The report tells which namespaces that concerns. An `Active` `Person` without a principal counts the same: a
+step-up can write one before the sign-in itself is recorded, and authn fills the principal in.
+
+Without an active `Person` the listed role is not given to anybody who does not have it yet. So when the ConfigMap lists another role for such a
+user, the old binding goes and the new one comes with the `Person`; until then the user keeps the tenant reader binding only.
+
+**Before switching to `person`**
+
+1. Set `people.namespace` in authn and wait until its log says `people reconcile done`: every person who signed in before has an object then.
+2. Set `tenantIdentity.peopleNamespace` and leave `source` at `secret`. The report (`tenant-identity-report`, in the policy reports) then has a
+   result for each tenant namespace whose bindings don't fit its user's `Person`, or whose user has none.
+3. List the tenant namespaces whose user has no `Person` of exactly that name. The list must be empty, or each line explained (a service, for
+   example). A namespace of a service that has a binding keeps it after the switch: remove it first. The command reads namespaces, `Person`
+   objects and RoleBindings, no Secret, and prints counts and namespace names:
+
+   ```bash
+   # people-check: PEOPLE is authn's people.namespace
+   PEOPLE="${PEOPLE:-authn-people}"; T="$(mktemp -d)"
+   kubectl get namespaces -l krateo.io/tenant=true -o json > "$T/ns" &&
+   kubectl -n "$PEOPLE" get people.person.authn.krateo.io -o json > "$T/people" &&
+   kubectl get rolebindings -A -l generate.kyverno.io/policy-name=tenant-admin-binding -o json > "$T/rb" &&
+   jq -rn --slurpfile ns "$T/ns" --slurpfile p "$T/people" --slurpfile rb "$T/rb" '
+     ($p[0].items | map({key: .spec.username, value: (.status.state // "")}) | from_entries) as $people
+     | ($rb[0].items | map({key: .metadata.namespace, value: true}) | from_entries) as $bound
+     | [$ns[0].items[] | {name: .metadata.name,
+         user: ([.metadata.annotations["krateo.io/tenant-username"], .metadata.labels["krateo.io/tenant-user"]] | map(select(. != null and . != "")) | first // "")}
+       | select(.user != "")] as $areas
+     | [$areas[] | select(.user as $u | $people | has($u) | not)] as $missing
+     | "tenant namespaces: \($areas | length)", "people: \($people | length)",
+       (if ($people | length) == 0 then "WARNING: no Person object at all. Wrong namespace, or authn has written none yet: the list below is no finding." else empty end),
+       "without a Person: \($missing | length)",
+       ($missing[] | "  \(.name)\(if $bound[.name] then "  (has a tenant role binding)" else "" end)")' ||
+     echo "NO ANSWER: something could not be read"; rm -rf "$T"
+   ```
+4. Set `source: person`. Existing bindings keep their UID. Going back to `secret` is the same step the other way.
+
+**What changes with `person`**
+
+- After `identity.krateo.io/access=none` is taken off a namespace, the binding comes back only if its user has an active `Person`. With
+  `secret` it always comes back, except for a machine.
+- After an unblock the `Person` is `Active` at once if the person had signed in before, so both bindings come back right away, before the
+  next sign-in. Somebody who never signed in is not `Active` then, and gets the tenant role binding with the first sign-in. A name that
+  authn has retired stays blocked and never gets a binding back.
+- A change of the state or the kind of identity touches that user's namespace (`tenant-person-resync`, annotation
+  `krateo.io/tenant-person-sync`); another sign-in does not. A change that was missed is made up for when Kyverno's background controller
+  evaluates all tenant namespaces again, every hour unless `BACKGROUND_SCAN_INTERVAL` says otherwise.
+
+Tests: `tests/test_tenant_admin.sh` (rendered structure, the guard, and the default binding) and `tests/e2e-tenant-identity.sh` (on kind). A
 role change through the ConfigMap and the machine rule need a cluster and are verified on a live
 install.
 

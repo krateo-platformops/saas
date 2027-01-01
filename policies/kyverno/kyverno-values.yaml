@@ -12,6 +12,8 @@
 # through RBAC aggregation, which is asynchronous, so the policy is rejected.
 # Granting them in the Kyverno install guarantees they exist before any policy chart
 # is installed. Add them under <controller>.rbac.clusterRole.extraResources.
+# One exception: krateo-capability-roles brings what its tenantIdentity reads itself (authn's Person
+# objects, the list of RoleBindings), bound directly (no aggregation) and not among the things checked.
 #
 # Upgrade proof (chart 3.3.7 -> 3.9.2 against the demo's live onboarding policy and
 # tenants): upgrade/README.md.

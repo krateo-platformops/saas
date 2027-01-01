@@ -30,7 +30,7 @@ helm template cr "$CHART" --set catalog.enabled=false > "$WORK/all.yaml"
 python3 -I - "$WORK/policies.yaml" "$WORK/all.yaml" "$CHART/values.yaml" <<'PY'
 import json, sys, yaml
 pol = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
-allk = [d.get("kind") for d in yaml.safe_load_all(open(sys.argv[2])) if d]
+alld = [d for d in yaml.safe_load_all(open(sys.argv[2])) if d]
 vals = yaml.safe_load(open(sys.argv[3]))
 want = [r["name"] for r in vals["aggregationRoles"]["roles"]] + [vals["tenantReader"]["roleName"]]
 byname = {p["metadata"]["name"]: p for p in pol}
@@ -60,8 +60,10 @@ assert "&& !variables.blocked &&" in bvars["bindings"] and bvars["bindings"].lst
 assert bvars["blocked"].endswith('== "none"') and "lowerAscii" not in bvars["blocked"] and "upperAscii" not in bvars["blocked"], \
     "FAIL  tenant-admin-binding: the access label match must be exact, value none"
 print("PASS  the admin binding reads the access label exactly (none)")
-assert "ClusterRoleBinding" not in allk, "FAIL  the chart renders a ClusterRoleBinding; tenant grants must be namespaced"
-print("PASS  chart renders no ClusterRoleBinding")
+crbs = [(d["metadata"]["name"], [(s["kind"], s.get("namespace"), s["name"]) for s in d["subjects"]]) for d in alld if d["kind"] == "ClusterRoleBinding"]
+assert crbs == [("krateo-capability-roles:tenant-access-check", [("ServiceAccount", "default", "tenant-access-check")])], \
+    "FAIL  the chart renders another ClusterRoleBinding than the scheduled check's; tenant grants must be namespaced: %s" % crbs
+print("PASS  the only ClusterRoleBinding is the scheduled check's")
 PY
 
 if helm template cr "$CHART" --set tenantAdmin.defaultRole=emperor >/dev/null 2>&1; then
@@ -74,6 +76,92 @@ if helm template cr "$CHART" --set-json 'tenantAdmin.machineIdentities.strategie
   echo "FAIL  with no machine strategies the binding still looks a Secret up"; exit 1
 fi
 echo "PASS  with no machine strategies no Secret is looked up"
+
+# Who is a person (tenantIdentity). At the defaults nothing about a Person is rendered; with source person no Secret is looked up,
+# and "no Person" is an explicit result (an existing binding is generated again), never a condition that stops matching.
+helm template cr "$CHART" > "$WORK/default.yaml"
+# The script of the scheduled check is the same at every setting and names the kind; whether it asks is PEOPLE_NS (below).
+python3 -I -c 'import sys, yaml
+print(yaml.safe_dump_all(d for d in yaml.safe_load_all(open(sys.argv[1])) if d and (d["kind"], d["metadata"]["name"]) != ("ConfigMap", "tenant-access-check")))' \
+  "$WORK/default.yaml" > "$WORK/default-objects.yaml" || { echo "FAIL  the default render cannot be read"; exit 1; }
+grep -c '^kind: GeneratingPolicy' "$WORK/default-objects.yaml" >/dev/null || { echo "FAIL  control: no policy in what is searched"; exit 1; }
+if grep -E 'person\.authn\.krateo\.io|tenant-person-resync|tenant-identity-report' "$WORK/default-objects.yaml" >/dev/null; then
+  echo "FAIL  the default render mentions the Person object"; exit 1
+fi
+echo "PASS  at the defaults nothing about a Person is rendered"
+if helm template cr "$CHART" --set tenantIdentity.source=person > /dev/null 2> "$WORK/no-ns.txt"; then
+  echo "FAIL  source person rendered without peopleNamespace"; exit 1
+fi
+grep 'tenantIdentity.source person needs tenantIdentity.peopleNamespace' "$WORK/no-ns.txt" >/dev/null \
+  || { echo "FAIL  the render failed for another reason"; cat "$WORK/no-ns.txt"; exit 1; }
+echo "PASS  source person without peopleNamespace fails the render and says why"
+helm template cr "$CHART" --set tenantIdentity.peopleNamespace=authn-people > "$WORK/report.yaml"
+helm template cr "$CHART" --set tenantAccessCleanup.enabled=false > "$WORK/off.yaml"
+helm template cr "$CHART" --set tenantIdentity.source=person --set tenantIdentity.peopleNamespace=authn-people > "$WORK/person.yaml"
+python3 -I - "$WORK/default.yaml" "$WORK/report.yaml" "$WORK/person.yaml" "$CHART/../../policies/kyverno/kyverno-values.yaml" "$WORK/off.yaml" <<'PY'
+import sys, yaml
+def load(p): return {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(open(p)) if d}
+default, report, person, off = (load(p) for p in (*sys.argv[1:4], sys.argv[5]))
+REPORT, RESYNC, BIND = ("ValidatingPolicy", "tenant-identity-report"), ("MutatingPolicy", "tenant-person-resync"), ("GeneratingPolicy", "tenant-admin-binding")
+READER = ("GeneratingPolicy", "krateo-tenant-reader-binding")
+NAME = "krateo-capability-roles:kyverno-people"
+NAMED, CHECK, VAP = "tenant-access-check", "krateo-capability-roles:tenant-access-check", "krateo-tenant-access-check"
+JOB, THEIRS = ("CronJob", NAMED), {("Role", CHECK), ("RoleBinding", CHECK)}
+PARTS = {JOB, ("ServiceAccount", NAMED), ("ConfigMap", NAMED), ("ClusterRole", CHECK), ("ClusterRoleBinding", CHECK), ("ValidatingAdmissionPolicy", VAP),
+         ("ValidatingAdmissionPolicyBinding", VAP), ("MutatingPolicy", "tenant-access-resync")}
+LIST = "krateo-capability-roles:kyverno-rolebindings"
+RIGHT = {("Role", NAME), ("RoleBinding", NAME), ("ClusterRole", LIST), ("ClusterRoleBinding", LIST)}
+def must(ok, what):
+    if not ok: sys.exit("FAIL  " + what)
+    print("PASS  " + what)
+must({k: v for k, v in report.items() if k not in {REPORT} | RIGHT} == default and {REPORT} | RIGHT <= set(report), "peopleNamespace alone adds the report and the right to read a Person, and changes nothing else")
+changed = {k for k in person if person[k] != default.get(k)}
+must(changed == {REPORT, RESYNC, BIND, READER, JOB} | RIGHT | THEIRS and set(default) <= set(person), "source person changes the two binding policies and the scheduled check, and adds the report, the resync and the rights, nothing else")
+def narrow(d):
+    role, binding = d.get(("Role", NAME)), d.get(("RoleBinding", NAME))
+    return role is not None and binding is not None and role["rules"] == [{"apiGroups": ["person.authn.krateo.io"], "resources": ["people"], "verbs": ["get"]}] \
+        and role["metadata"]["namespace"] == binding["metadata"]["namespace"] == "authn-people" and binding["roleRef"]["name"] == NAME \
+        and [(s["kind"], s["namespace"], s["name"]) for s in binding["subjects"]] == [("ServiceAccount", "kyverno", "kyverno-background-controller"), ("ServiceAccount", "kyverno", "kyverno-reports-controller")] \
+        and not [k for k, v in d.items() if k[0] == "ClusterRole" and "person.authn.krateo.io" in str(v)]
+must(narrow(person) and narrow(report), "Kyverno may get a Person in the one namespace, and nothing more")
+def lists(d):
+    return d[("ClusterRole", LIST)]["rules"] == [{"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["rolebindings"], "verbs": ["list"]}] \
+        and d[("ClusterRoleBinding", LIST)]["roleRef"]["name"] == LIST and d[("ClusterRoleBinding", LIST)]["subjects"] == d[("RoleBinding", NAME)]["subjects"][:2]
+must(lists(person) and lists(report), "the same two controllers may list RoleBindings, and nothing more")
+wide = yaml.safe_load(yaml.safe_dump(person[("Role", NAME)])); wide["rules"][0]["verbs"].append("list")
+must(not narrow({**person, ("Role", NAME): wide}), "PLANTED: the same check refuses a wider right")
+must("person.authn.krateo.io" not in open(sys.argv[4]).read(), "that right stands in one place: Kyverno's own values don't carry it")
+must(person[RESYNC]["metadata"]["labels"]["reports.kyverno.io/disabled"] == "true", "Kyverno's reports controller is not made to watch Person objects")
+def keeps(d):
+    v = {x["name"]: x["expression"] for x in d["spec"]["variables"]}
+    return v["bindings"].lstrip().startswith("(variables.isActivePerson || variables.isBound) && !variables.blocked &&") and "secrets" not in str(d["spec"]) \
+        and [c["name"] for c in d["spec"]["matchConditions"]] == ["has-tenant-user"]
+ended = lambda d: [x["expression"] for x in d["spec"]["variables"] if x["name"] in ("blocked", "accessEnded")]
+mark = 'object.metadata.?labels[?"identity.krateo.io/access"].orValue("") == "none"'
+must(ended(default[BIND]) == ended(default[READER]) == [mark], "by default the access has ended by the label only, for both bindings")
+def env(d): return {e["name"]: e["value"] for e in d[JOB]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+must(env(default)["PEOPLE_NS"] == env(report)["PEOPLE_NS"] == "" and env(person)["PEOPLE_NS"] == "authn-people", "the scheduled check asks for Person objects with source person only")
+names = ["krateo-tenant-reader", "krateo-tenant-org-admin", "krateo-tenant-admin", "krateo-tenant-operator", "krateo-tenant-read-only", "krateo-tenant-auditor"]
+def rights(d): return d[("ClusterRole", CHECK)]["rules"] == [{"apiGroups": [""], "resources": ["namespaces"], "verbs": ["list"]},
+    {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["rolebindings"], "verbs": ["list"]},
+    {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["rolebindings"], "resourceNames": names, "verbs": ["delete"]}]
+must(rights(default) and rights(person), "the scheduled check may list namespaces and RoleBindings and delete exactly the generated names")
+loose = yaml.safe_load(yaml.safe_dump(default[("ClusterRole", CHECK)])); del loose["rules"][2]["resourceNames"]
+must(not rights({("ClusterRole", CHECK): loose}), "PLANTED: the same check refuses the right without names")
+must(person[("Role", CHECK)]["rules"] == [{"apiGroups": ["person.authn.krateo.io"], "resources": ["people"], "verbs": ["list"]}] and person[("Role", CHECK)]["metadata"]["namespace"] == "authn-people", "with source person it may list Person objects in the one namespace, and nothing more")
+job = default[JOB]["spec"]
+must(job["concurrencyPolicy"] == "Forbid" and job["startingDeadlineSeconds"] == 60 and job["jobTemplate"]["spec"]["activeDeadlineSeconds"] == 240 and job["jobTemplate"]["spec"]["backoffLimit"] == 0, "one run at a time, with a deadline")
+must(job["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"] == {"memory": "256Mi"}, "the memory limit of a run is the value's")
+asks = lambda d: [e["value"] for e in d[JOB]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] == "PEOPLE_NS"]
+must(asks(default) == [""] and asks(person) == ["authn-people"], "the scheduled check asks for Person objects with source person only")
+must(set(default) - set(off) == PARTS and all(default[k] == v for k, v in off.items()), "switched off, exactly these eight objects are missing")
+must(not [k for k in default if k[0] == "DeletingPolicy"], "no DeletingPolicy at the defaults")
+must(ended(person[BIND]) == ended(person[READER]) == ended(person[REPORT]) == ended(report[REPORT]) == [mark + " || variables.isBlockedPerson"], "source person: the label or a blocked person, the same words in both bindings and the report")
+must(keeps(person[BIND]), "source person: not blocked, and active or already bound, no Secret, and no match condition about the Person")
+must(not keeps(default[BIND]), "PLANTED: the same check refuses the policy that reads the Secret")
+r = person[RESYNC]["spec"]
+must(r["failurePolicy"] == "Ignore" and person[REPORT]["spec"]["validationActions"] == ["Audit"], "a sign-in never waits for the resync, and the report refuses nothing")
+PY
 
 for c in "$HERE"/tenant-admin/*/; do
   name="$(basename "$c")"

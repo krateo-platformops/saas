@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regression test for the tenant reader.
 #
-# 1. The chart never renders a ClusterRoleBinding: tenants get only namespaced grants.
+# 1. The chart renders no ClusterRoleBinding for a tenant: tenants get only namespaced grants (the one it renders is Kyverno's).
 # 2. The binding policy evaluates admission requests from Kyverno's background
 #    controller (evaluation.skipBackgroundRequests: false). Tenant onboarding creates the
 #    tenant namespace through that controller, and Kyverno v1.19.2 skips its requests by
@@ -25,12 +25,12 @@ trap 'rm -rf "$WORK"' EXIT
 
 # catalog.enabled=false: the catalog admin grants are the only ClusterRoleBindings the chart renders, bound to
 # platform admin groups (tests/test_catalog_admin.py); this check is about tenant grants.
-crbs=$(helm template cr "$CHART" --set catalog.enabled=false | grep -c '^kind: ClusterRoleBinding' || true)
+crbs=$(helm template cr "$CHART" --set catalog.enabled=false --set tenantAccessCleanup.enabled=false | grep -c '^kind: ClusterRoleBinding' || true)
 if [ "$crbs" != "0" ]; then
   echo "FAIL  chart renders $crbs ClusterRoleBinding(s); tenant grants must be namespaced"
   exit 1
 fi
-echo "PASS  chart renders no ClusterRoleBinding"
+echo "PASS  chart renders no ClusterRoleBinding (without the scheduled check's, see test_tenant_admin.sh)"
 
 cp "$HERE"/tenant-reader/* "$WORK"/
 helm template cr "$CHART" --show-only templates/tenant-reader-policies.yaml > "$WORK/policies.yaml"

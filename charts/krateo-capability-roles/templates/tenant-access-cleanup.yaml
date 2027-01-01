@@ -1,0 +1,285 @@
+{{- /*
+The scheduled second check of the access label (tenantAccessCleanup; see the README). The two binding policies remove what they generated as
+soon as the access to a tenant namespace has ended. This looks again on a schedule, independently of Kyverno's controllers.
+
+CronJob tenant-access-check: files/tenant-access-check.sh, one fresh run each time, never two at once, with a deadline. A run that failed
+  has no effect on the next one.
+Its ServiceAccount may list namespaces and RoleBindings (and, with tenantIdentity.source person, the Person objects in authn's one namespace)
+  and delete RoleBindings of the names this chart generates. RBAC cannot look at labels, so the ValidatingAdmissionPolicy narrows this one
+  account further: a RoleBinding in a tenant namespace that carries Kyverno's label of one of our two binding policies. Nothing else it could
+  ever be granted on RBAC objects passes.
+resync (MutatingPolicy tenant-access-resync): after such a deletion, touches that namespace, and the binding policies evaluate it again.
+  Kyverno puts a deleted object back from memory, without asking the policy; evaluated again, it is no longer wanted and stays away.
+  - Only deletions by the check count, so what the background controller deletes afterwards cannot wake it again.
+  - The annotation krateo.io/tenant-access-cleanup names the last binding deleted here (name and uid).
+  - A deletion it misses is made up for by the next run, which deletes again.
+*/ -}}
+{{- $tc := .Values.tenantAccessCleanup }}
+{{- if and $tc.enabled (or .Values.tenantAdmin.enabled .Values.tenantReader.enabled) }}
+{{- $ta := .Values.tenantAdmin }}
+{{- $tr := .Values.tenantReader }}
+{{- $person := eq .Values.tenantIdentity.source "person" }}
+{{- $policies := list "tenant-admin-binding" (printf "%sbinding" $tr.policyNamePrefix) }}
+{{- $names := list $tr.bindingName }}
+{{- range .Values.aggregationRoles.roles }}
+{{- $names = append $names (printf "%s%s" $ta.bindingNamePrefix (ternary "admin" .name (eq .name "tenant-admin"))) }}
+{{- end }}
+{{- $names = $names | uniq }}
+{{- $sa := "tenant-access-check" }}
+{{- $right := "krateo-capability-roles:tenant-access-check" }}
+{{- $account := printf "system:serviceaccount:%s:%s" .Release.Namespace $sa }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $right }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [list]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [list]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    resourceNames: {{ $names | toJson }}
+    verbs: [delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $right }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $right }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+---
+{{- if $person }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $right }}
+  namespace: {{ .Values.tenantIdentity.peopleNamespace }}
+rules:
+  - apiGroups: [person.authn.krateo.io]
+    resources: [people]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $right }}
+  namespace: {{ .Values.tenantIdentity.peopleNamespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $right }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+---
+{{- end }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: krateo-tenant-access-check
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [rolebindings, clusterrolebindings, roles, clusterroles]
+  matchConditions:
+    - name: caller-is-the-check
+      expression: request.userInfo.username == {{ $account | toJson }}
+  validations:
+    - expression: >-
+        request.operation == "DELETE" && request.resource.resource == "rolebindings" &&
+        oldObject.metadata.name in {{ $names | toJson }} &&
+        has(oldObject.metadata.labels) && "generate.kyverno.io/policy-name" in oldObject.metadata.labels &&
+        oldObject.metadata.labels["generate.kyverno.io/policy-name"] in {{ $policies | toJson }} &&
+        has(namespaceObject.metadata.labels) && {{ $tr.tenantNamespaceLabel | toJson }} in namespaceObject.metadata.labels &&
+        namespaceObject.metadata.labels[{{ $tr.tenantNamespaceLabel | toJson }}] == "true"
+      message: "krateo: the tenant access check may only delete a generated tenant RoleBinding in a tenant namespace"
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: krateo-tenant-access-check
+spec:
+  policyName: krateo-tenant-access-check
+  validationActions: [Deny]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace }}
+data:
+  check.sh: |-
+    {{- .Files.Get "files/tenant-access-check.sh" | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $sa }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: {{ printf "*/%d * * * *" (int $tc.everyMinutes) | quote }}
+  concurrencyPolicy: Forbid
+  # Runs missed longer ago than this are not counted or made up for; the next one on the schedule starts as usual.
+  startingDeadlineSeconds: 60
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ int $tc.activeDeadlineSeconds }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ $sa }}
+          annotations:
+            # The log collector takes service.name from this annotation; the Alerts below look for it.
+            resource.opentelemetry.io/service.name: krateo-tenant-access-check
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ $sa }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            seccompProfile: {type: RuntimeDefault}
+          containers:
+            - name: check
+              image: {{ $tc.image | quote }}
+              command: [sh, /scripts/check.sh]
+              env:
+                - {name: TENANT_LABEL, value: {{ $tr.tenantNamespaceLabel | quote }}}
+                - {name: USER_LABEL, value: {{ $tr.tenantUserLabel | quote }}}
+                - {name: USER_ANNOTATION, value: {{ $ta.tenantUsernameAnnotation | quote }}}
+                - {name: POLICIES, value: {{ $policies | toJson | quote }}}
+                - {name: NAMES, value: {{ $names | toJson | quote }}}
+                - {name: PEOPLE_NS, value: {{ ternary .Values.tenantIdentity.peopleNamespace "" $person | quote }}}
+                # kubectl keeps its cache under $HOME, and the root file system is read-only.
+                - {name: HOME, value: /work}
+              volumeMounts:
+                - {name: scripts, mountPath: /scripts, readOnly: true}
+                - {name: work, mountPath: /work}
+              resources:
+                requests: {cpu: 20m, memory: 32Mi}
+                limits: {memory: {{ $tc.memoryLimit | quote }}}
+              securityContext:
+                readOnlyRootFilesystem: true
+                allowPrivilegeEscalation: false
+                capabilities: {drop: [ALL]}
+          volumes:
+            - name: scripts
+              configMap: {name: {{ $sa }}}
+            - name: work
+              emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: tenant-access-resync
+  labels:
+    # No reports about it, so Kyverno's reports controller has no reason to watch RoleBindings.
+    reports.kyverno.io/disabled: "true"
+  annotations:
+    policies.kyverno.io/title: Tenant access resync
+    policies.kyverno.io/description: >-
+      When the tenant access check has deleted a role binding, touches that tenant namespace so that the binding policies evaluate it again.
+spec:
+  failurePolicy: Ignore
+  evaluation:
+    mutateExisting:
+      enabled: true
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [DELETE]
+        resources: [rolebindings]
+    namespaceSelector:
+      matchLabels:
+        {{ $tr.tenantNamespaceLabel }}: "true"
+  # request.*, not object: in the background, `object` is each target Namespace.
+  matchConditions:
+    - name: deleted-by-the-check
+      expression: >-
+        request.operation == "DELETE" && request.resource.resource == "rolebindings" &&
+        request.userInfo.username == {{ $account | toJson }}
+    - name: generated-by-our-policies
+      expression: 'request.oldObject.metadata.?labels[?"generate.kyverno.io/policy-name"].orValue("") in {{ $policies | toJson }}'
+  targetMatchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [namespaces]
+    objectSelector:
+      matchLabels:
+        {{ $tr.tenantNamespaceLabel }}: "true"
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          object.metadata.name == request.namespace
+            ? Object{
+                metadata: Object.metadata{
+                  annotations: {"krateo.io/tenant-access-cleanup": string(request.oldObject.metadata.name) + "/" + string(request.oldObject.metadata.uid)}
+                }
+              }
+            : Object{}
+{{- if $tc.alerts.enabled }}
+{{- $from := printf "ServiceName = 'krateo-tenant-access-check' AND ResourceAttributes['k8s.namespace.name'] = '%s' AND JSONExtractString(Body, 'event') = 'krateo.tenant-access.run'" .Release.Namespace }}
+---
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: tenant-access-check-failed
+  namespace: {{ $tc.alerts.namespace }}
+spec:
+  displayName: "The tenant access check could not read or delete something"
+  description: "A run of the scheduled tenant access check ended with an error. What it could not read or delete is in its run line (unreadable, failed). The next run tries again."
+  where: {{ printf "%s AND JSONExtractString(Body, 'result') != 'success'" $from | quote }}
+  interval: 15m
+  threshold: 1
+  thresholdType: above
+  maintenancePolicy: Ignore
+  severity: High
+  runbook: {{ printf "Read the log of the last failed Job of CronJob %s in namespace %s: the lines on standard error say what the API server answered. One failed run during a short outage needs nothing if the next one succeeded." $sa .Release.Namespace | quote }}
+---
+{{- /* No successful run line in the window. The count stands inside the condition, so a window without any line counts 0 and fires. */}}
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: tenant-access-check-silent
+  namespace: {{ $tc.alerts.namespace }}
+spec:
+  displayName: "The tenant access check has not succeeded for a while"
+  description: "No successful run of the scheduled tenant access check within its last 3 periods: the CronJob is suspended, deleted or failing, or its lines do not reach the log store."
+  where: {{ printf "(SELECT count() FROM otel_logs WHERE %s AND JSONExtractString(Body, 'result') = 'success' AND Timestamp >= now() - INTERVAL %d SECOND) > 0" $from (mul 180 (int $tc.everyMinutes)) | quote }}
+  interval: 15m
+  threshold: 1
+  thresholdType: below
+  maintenancePolicy: Ignore
+  severity: High
+  runbook: {{ printf "kubectl -n %s get cronjob %s shows the last schedule and the last success; then read the last Job's log. If other log alerts fire too, start with the log collection." .Release.Namespace $sa | quote }}
+{{- end }}
+{{- end }}
