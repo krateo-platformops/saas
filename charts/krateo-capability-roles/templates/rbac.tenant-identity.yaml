@@ -1,0 +1,65 @@
+{{- /*
+What Kyverno needs to read for tenantIdentity. Rendered with peopleNamespace set, so that it is there before the switch to source: person.
+
+kyverno-people (Role in the ONE namespace of authn's Person objects): get, nothing else. Each read is one object by its name: resource.Get in
+  the two binding policies and the report, and the Person that woke tenant-person-resync. No Secret.
+kyverno-rolebindings (ClusterRole, because tenant namespaces come and go): list, nothing else. resource.List, one plain list in one tenant
+  namespace, finds the binding that is there (isBound in tenant-admin-binding and in the report). It is not watched.
+
+Both are for the background controller (the bindings and the resync) and the reports controller (the report); the admission controller
+evaluates neither. They are bound directly to the ServiceAccounts, not aggregated into Kyverno's own roles: aggregation takes effect only later.
+*/ -}}
+{{- with .Values.tenantIdentity.peopleNamespace }}
+{{- $kv := $.Values.customRoles.kyverno }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: krateo-capability-roles:kyverno-people
+  namespace: {{ . }}
+rules:
+  - apiGroups: [person.authn.krateo.io]
+    resources: [people]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: krateo-capability-roles:kyverno-people
+  namespace: {{ . }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: krateo-capability-roles:kyverno-people
+subjects:
+  - kind: ServiceAccount
+    name: {{ $kv.backgroundServiceAccount }}
+    namespace: {{ $kv.namespace }}
+  - kind: ServiceAccount
+    name: {{ $kv.reportsServiceAccount }}
+    namespace: {{ $kv.namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: krateo-capability-roles:kyverno-rolebindings
+rules:
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: krateo-capability-roles:kyverno-rolebindings
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: krateo-capability-roles:kyverno-rolebindings
+subjects:
+  - kind: ServiceAccount
+    name: {{ $kv.backgroundServiceAccount }}
+    namespace: {{ $kv.namespace }}
+  - kind: ServiceAccount
+    name: {{ $kv.reportsServiceAccount }}
+    namespace: {{ $kv.namespace }}
+{{- end }}

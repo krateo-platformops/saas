@@ -280,7 +280,7 @@ customRoles:
   # @schema
   webhookTimeoutSeconds: 10
   # @schema
-  # description: Where Kyverno runs and the ServiceAccounts the ValidatingAdmissionPolicy narrows
+  # description: Where Kyverno runs and its ServiceAccounts. The ValidatingAdmissionPolicy narrows the background and the cleanup controller; tenantIdentity lets the background and the reports controller read Person objects.
   # type: object
   # @schema
   kyverno:
@@ -302,6 +302,12 @@ customRoles:
     # default: kyverno-cleanup-controller
     # @schema
     cleanupServiceAccount: kyverno-cleanup-controller
+    # @schema
+    # description: ServiceAccount of the reports controller (it runs the background report of tenantIdentity)
+    # type: string
+    # default: kyverno-reports-controller
+    # @schema
+    reportsServiceAccount: kyverno-reports-controller
   # @schema
   # description: The one narrow second exception in the ValidatingAdmissionPolicy that narrows the Kyverno controllers. It lets Kyverno's BACKGROUND controller (and no other requester) write the per-group read ClusterRoles of the portal's administrators-read policy, and nothing else. Every condition must hold together: ClusterRole only, create, update or delete only, name <release>-admins-read-api-<version>.<group>, label portal.krateo.io/aggregate-to-admins-read equal to <release>, label portal.krateo.io/admins-read-group holding 32 hex characters, and exactly one rule that reads (get, list, watch) every resource of the one API group named in the role's name, never the core group and never a wildcard group. An empty release switches the exception off.
   # type: object
@@ -451,3 +457,81 @@ tenantAdmin:
     # default: krateo-system
     # @schema
     clientConfigNamespace: krateo-system
+# @schema
+# description: A scheduled second check of the access label. The binding policies remove the generated role bindings of a tenant namespace as soon as its access has ended; this CronJob looks again on a schedule and deletes what is still there. Its own ServiceAccount may delete RoleBindings of exactly the names this chart generates, and a ValidatingAdmissionPolicy narrows it to the generated ones in tenant namespaces.
+# type: object
+# additionalProperties: false
+# @schema
+tenantAccessCleanup:
+  # @schema
+  # description: Render the CronJob, its ServiceAccount and rights, the admission policy that narrows it, and the policy that has the namespace evaluated again after a deletion
+  # type: boolean
+  # default: true
+  # @schema
+  enabled: true
+  # @schema
+  # description: A run every this many minutes
+  # type: integer
+  # minimum: 1
+  # maximum: 30
+  # default: 5
+  # @schema
+  everyMinutes: 5
+  # @schema
+  # description: The longest a run may take; Kubernetes ends it then, and the next one starts fresh
+  # type: integer
+  # minimum: 30
+  # maximum: 1800
+  # default: 240
+  # @schema
+  activeDeadlineSeconds: 240
+  # @schema
+  # description: Memory limit of a run. It holds the lists of tenant namespaces, generated RoleBindings and Person objects at once (README).
+  # type: string
+  # pattern: ^[1-9][0-9]*(Mi|Gi)$
+  # default: 256Mi
+  # @schema
+  memoryLimit: 256Mi
+  # @schema
+  # description: Image of the check: a shell, kubectl, jq, timeout and sha256sum, running as a user that is not root. Pinned by digest.
+  # type: string
+  # minLength: 1
+  # @schema
+  image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
+  # @schema
+  # description: Two Alerts over the lines of the check: a run with an error, and no successful run in three periods. They need the kind Alert (alerts.observability.krateo.io) and the collection of pod logs.
+  # type: object
+  # additionalProperties: false
+  # @schema
+  alerts:
+    # @schema
+    # description: Render the two Alerts
+    # type: boolean
+    # default: false
+    # @schema
+    enabled: false
+    # @schema
+    # description: The namespace the alert provider reads
+    # type: string
+    # default: krateo-system
+    # @schema
+    namespace: krateo-system
+# @schema
+# description: How the chart tells whether a tenant user is a person. It decides who gets the tenant role binding (tenantAdmin).
+# type: object
+# additionalProperties: false
+# @schema
+tenantIdentity:
+  # @schema
+  # description: secret reads the sign-in method from the annotation on <user>-clientconfig (tenantAdmin.machineIdentities). person reads authn's Person object and no Secret; it needs authn 0.122.0 or later with people.namespace set, and peopleNamespace below.
+  # type: string
+  # enum: [secret, person]
+  # default: secret
+  # @schema
+  source: secret
+  # @schema
+  # description: The namespace of authn's Person objects (authn's people.namespace). Set it while source is still secret to get the report of tenant namespaces without an active Person first. The namespace must exist. Setting it also lets Kyverno read (get) the Person objects in it and list RoleBindings. Empty renders none of this.
+  # type: string
+  # default: ""
+  # @schema
+  peopleNamespace: ""

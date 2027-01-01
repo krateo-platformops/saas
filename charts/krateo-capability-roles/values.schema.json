@@ -336,7 +336,7 @@
         "kyverno": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Where Kyverno runs and the ServiceAccounts the ValidatingAdmissionPolicy narrows",
+          "description": "Where Kyverno runs and its ServiceAccounts. The ValidatingAdmissionPolicy narrows the background and the cleanup controller; tenantIdentity lets the background and the reports controller read Person objects.",
           "properties": {
             "namespace": {
               "type": "string",
@@ -355,6 +355,12 @@
               "description": "ServiceAccount of the cleanup controller (it runs the DeletingPolicy)",
               "default": "kyverno-cleanup-controller",
               "title": "cleanupServiceAccount"
+            },
+            "reportsServiceAccount": {
+              "type": "string",
+              "description": "ServiceAccount of the reports controller (it runs the background report of tenantIdentity)",
+              "default": "kyverno-reports-controller",
+              "title": "reportsServiceAccount"
             }
           },
           "title": "kyverno"
@@ -569,6 +575,93 @@
             "type": "string",
             "minLength": 1
           }
+        }
+      }
+    },
+    "tenantAccessCleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A scheduled second check of the access label. The binding policies remove the generated role bindings of a tenant namespace as soon as its access has ended; this CronJob looks again on a schedule and deletes what is still there. Its own ServiceAccount may delete RoleBindings of exactly the names this chart generates, and a ValidatingAdmissionPolicy narrows it to the generated ones in tenant namespaces.",
+      "title": "tenantAccessCleanup",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true,
+          "title": "enabled",
+          "description": "Render the CronJob, its ServiceAccount and rights, the admission policy that narrows it, and the policy that has the namespace evaluated again after a deletion"
+        },
+        "everyMinutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 5,
+          "title": "everyMinutes",
+          "description": "A run every this many minutes"
+        },
+        "activeDeadlineSeconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 1800,
+          "default": 240,
+          "title": "activeDeadlineSeconds",
+          "description": "The longest a run may take; Kubernetes ends it then, and the next one starts fresh"
+        },
+        "memoryLimit": {
+          "type": "string",
+          "pattern": "^[1-9][0-9]*(Mi|Gi)$",
+          "default": "256Mi",
+          "title": "memoryLimit",
+          "description": "Memory limit of a run. It holds the lists of tenant namespaces, generated RoleBindings and Person objects at once (README)."
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "title": "image",
+          "description": "Image of the check: a shell, kubectl, jq, timeout and sha256sum, running as a user that is not root. Pinned by digest."
+        },
+        "alerts": {
+          "type": "object",
+          "additionalProperties": false,
+          "title": "alerts",
+          "description": "Two Alerts over the lines of the check: a run with an error, and no successful run in three periods. They need the kind Alert (alerts.observability.krateo.io) and the collection of pod logs.",
+          "properties": {
+            "enabled": {
+              "type": "boolean",
+              "default": false,
+              "title": "enabled",
+              "description": "Render the two Alerts"
+            },
+            "namespace": {
+              "type": "string",
+              "default": "krateo-system",
+              "title": "namespace",
+              "description": "The namespace the alert provider reads"
+            }
+          }
+        }
+      }
+    },
+    "tenantIdentity": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How the chart tells whether a tenant user is a person. It decides who gets the tenant role binding (tenantAdmin).",
+      "title": "tenantIdentity",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "secret",
+            "person"
+          ],
+          "default": "secret",
+          "title": "source",
+          "description": "secret reads the sign-in method from the annotation on <user>-clientconfig (tenantAdmin.machineIdentities). person reads authn's Person object and no Secret; it needs authn 0.122.0 or later with people.namespace set, and peopleNamespace below."
+        },
+        "peopleNamespace": {
+          "type": "string",
+          "default": "",
+          "title": "peopleNamespace",
+          "description": "The namespace of authn's Person objects (authn's people.namespace). Set it while source is still secret to get the report of tenant namespaces without an active Person first. The namespace must exist. Setting it also lets Kyverno read (get) the Person objects in it and list RoleBindings. Empty renders none of this."
         }
       }
     }

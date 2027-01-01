@@ -3,6 +3,7 @@
 # Kyverno 3.9.2 (v1.19.2) and the platform values:
 #   1. CONTROL, exception off: customRoles on together with the portal's GeneratingPolicy, no read role is written and Kyverno
 #      reports the refusals (the finding).
+#   (5. with LEFTOVER=1, printed and not judged: a role whose API group went while it could not be removed.)
 #   2. exception on (the default): the portal's policy writes one read role per local APIService, no policy error stays, the roles
 #      cover every local group; a role is updated and deleted by the background controller.
 #   3. every condition broken once by itself is refused (the planted negatives), and a person gets nothing from it.
@@ -138,6 +139,14 @@ spec:
 EOF2
 waitFor 60 k get clusterrole portal-admins-read-api-v1-2-3.e2ehyphen.example.com \
   && pass "a group whose version has hyphens (v1-2-3) gets its read role from the policy" || fail "no role for the hyphenated version"
+# an UPDATE of that role: the controller puts a changed role back (the real write), and the guard admits the same write sent in its name
+H=portal-admins-read-api-v1-2-3.e2ehyphen.example.com; HU="$(k get clusterrole $H -o jsonpath='{.metadata.uid}')"
+# the answer of the patch itself: the controller can be faster than a second read
+expect "$(k patch clusterrole $H --type=json -p '[{"op":"replace","path":"/rules/0/verbs","value":["get"]}]' -o json | jq -c '.rules[0].verbs')" '["get"]' "control: the role of the hyphenated version was changed"
+waitFor 90 sh -c "[ \"\$(kubectl get clusterrole $H -o jsonpath='{.rules[0].verbs}')\" = '[\"get\",\"list\",\"watch\"]' ]" \
+  && pass "the changed role of a hyphenated version is put back (a real UPDATE by the background controller)" || fail "the role of the hyphenated version is not put back"
+expect "$(k get clusterrole $H -o jsonpath='{.metadata.uid}')" "$HU" "...in place: the same role (an UPDATE, not a new one)"
+out=$(k get clusterrole $H -o json | jq '.rules[0].verbs=["get","list"]' | k replace $BGSA -f - 2>&1); echo "$out" | grep -q replaced && pass "...and the same kind of UPDATE in the controller's name is admitted" || fail "UPDATE of the hyphenated version refused :: $out"
 k delete crd widgets.e2ehyphen.example.com >/dev/null
 waitFor 60 sh -c "! kubectl get clusterrole portal-admins-read-api-v1-2-3.e2ehyphen.example.com" \
   && pass "...and loses it again with its APIService" || fail "the role of the hyphenated version stays"
@@ -243,6 +252,45 @@ printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metad
 k -n krateo-custom-roles delete cm e2e-lead >/dev/null
 waitFor 150 sh -c "! kubectl get clusterrole $CR && ! kubectl get clusterrole $CR-bind" \
   && pass "deleting the request removes the role and its sibling (the GC, cleanup controller)" || fail "the role stays after its request is gone"
+
+if [ "${LEFTOVER:-}" = 1 ]; then
+  # Printed, not judged: is a role removed later when its API group went at a moment the controller could not remove it?
+  # LEFTOVER_WAIT = seconds to wait each time (default 300; Kyverno looks at everything again once an hour).
+  W="${LEFTOVER_WAIT:-300}"; PREV="${PREV:-v0.11.0}"; BGD=deploy/kyverno-background-controller
+  step "5. A role whose API group went while it could not be removed (previous release $PREV, wait $W s)"
+  crd() { k apply -f - >/dev/null <<EOF2
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: widgets.$1.example.com}
+spec:
+  group: $1.example.com
+  scope: Namespaced
+  names: {kind: Widget, plural: widgets}
+  versions: [{name: v1-2-3, served: true, storage: true, schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}}]
+EOF2
+  }
+  rn() { echo "portal-admins-read-api-v1-2-3.$1.example.com"; }
+  there() { k get clusterrole "$(rn "$1")" -o name >/dev/null 2>&1; }
+  gone() { local s; s=$(date +%s); while [ $(( $(date +%s) - s )) -lt "$2" ]; do there "$1" || { echo "gone after $(( $(date +%s) - s )) s"; return; }; sleep 5; done; echo "STILL THERE after $2 s"; }
+  enforced() { for _ in $(seq 1 60); do [[ "$(foreign)" == *"denied request: krateo"* ]] && return 0; k delete clusterrole e2e-foreign --ignore-not-found >/dev/null 2>&1; sleep 2; done; fail "the guard does not enforce"; return 1; }
+  helm uninstall cr --wait >/dev/null 2>&1; sleep 10
+  for g in lefta leftb; do crd $g; waitFor 90 there $g && pass "$g has its role" || fail "$g has no role"; done
+  mkdir -p "$S/prev"; curl -fsSL "https://codeload.github.com/krateo-platformops/saas/tar.gz/refs/tags/$PREV" | tar -xz -C "$S/prev" --strip-components=1
+  helm install cr "$S/prev/charts/krateo-capability-roles" -f "$S/values.yaml" --set customRoles.enabled=true --wait > "$S/prev.log" 2>&1 && pass "$PREV installed" || { fail "$PREV does not install"; tail -5 "$S/prev.log"; }
+  enforced; k delete crd widgets.lefta.example.com >/dev/null; sleep 60
+  there lefta && pass "control: with $PREV the role of lefta is still there 60 s after its group went" || fail "lefta: nothing is left over, so this measures nothing"
+  k -n kyverno rollout restart $BGD >/dev/null; k -n kyverno rollout status $BGD --timeout=180s >/dev/null
+  helm upgrade cr "$CHART" -f "$S/values.yaml" --set customRoles.enabled=true --wait > "$S/new.log" 2>&1 && pass "upgraded to this checkout" || fail "upgrade"
+  for _ in $(seq 1 60); do k get clusterrole "$(rn leftb)" -o json | jq '.rules[0].verbs=["get","list"]' | k replace --dry-run=server $BGSA -f - >/dev/null 2>&1 && break; sleep 2; done
+  k get clusterrole "$(rn leftb)" -o json | jq '.rules[0].verbs=["get","list"]' | k replace --dry-run=server $BGSA -f - >/dev/null 2>&1 && pass "control: this checkout admits the write on a hyphenated version" || fail "this checkout refuses the write"
+  echo "MEASURED lefta (removal refused, restart, then this checkout): $(gone lefta "$W")"
+  k -n kyverno scale $BGD --replicas=0 >/dev/null; waitFor 120 sh -c "[ -z \"\$(kubectl -n kyverno get pod -l app.kubernetes.io/component=background-controller -o name)\" ]" && pass "the background controller is away" || fail "the background controller still runs"
+  k delete crd widgets.leftb.example.com >/dev/null; sleep 10; k -n kyverno scale $BGD --replicas=1 >/dev/null; k -n kyverno rollout status $BGD --timeout=180s >/dev/null
+  echo "MEASURED leftb (group went while the controller was away, then started): $(gone leftb "$W")"
+  for g in lefta leftb; do there $g || continue
+    k annotate generatingpolicy portal-admins-read e2e-touch=$g --overwrite >/dev/null; echo "MEASURED $g, the policy written once: $(gone $g 120)"; done
+  for g in lefta leftb; do there $g && { echo "MEASURED $g: labels $(k get clusterrole "$(rn $g)" -o json | jq -c '.metadata.labels')"; k delete clusterrole "$(rn $g)" >/dev/null; sleep 20; there $g && echo "MEASURED $g: back after a delete by hand" || echo "MEASURED $g: a delete by hand is final"; }; done
+fi
 
 k delete generatingpolicy portal-admins-read --ignore-not-found >/dev/null 2>&1
 k delete -f "$CHART/tests/fixtures/portal-admins-read.yaml" --ignore-not-found >/dev/null 2>&1
