@@ -355,6 +355,31 @@ jobs:
       - name: krateo-tag-governance policy scope end to end on kind
         run: charts/krateo-tag-governance/tests/e2e-scope-kind.sh
 
+  # The tag form changes tags only: the guard on a real Kyverno, with controls.
+  chart-e2e-tag-form-guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.19.0
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: tag-form-guard-e2e
+
+      - name: Point KUBECONFIG at the kind cluster
+        run: |
+          kind get kubeconfig --name tag-form-guard-e2e > "$RUNNER_TEMP/kind.kubeconfig"
+          echo "KUBECONFIG=$RUNNER_TEMP/kind.kubeconfig" >> "$GITHUB_ENV"
+
+      - name: krateo-tag-governance tag form guard end to end on kind
+        run: charts/krateo-tag-governance/tests/e2e-tag-form-guard.sh
+
   # The page lives in its own namespace, readable by readerGroups only: a real install on kind, then
   # SubjectAccessReviews as a user in `tenants` alone (denied) and in `admins` (allowed), with a control.
   chart-e2e-page-placement:

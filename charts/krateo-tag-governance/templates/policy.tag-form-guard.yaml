@@ -1,0 +1,106 @@
+{{- /*
+Admission guard for the tag form: the form changes tags only. It comes with the grant of the form (tag-remediator in rbac.admin.yaml: `patch` on
+governance.remediation.targets), because RBAC cannot limit a patch to labels. The Namespace has a guard of its own (policy.namespace-guard.yaml).
+
+What it does: for an UPDATE of a target kind by a member of rbac.groups, only label keys of the object itself that a tag policy names may change.
+The keys are read live from the tag policies' annotation krateo.io/tag-keys; the keys that are never allowed are the Namespace guard's (any key
+containing kubernetes.io/, k8s.io/ or krateo.io/, the tenant label, governance.namespaceGuard.neverAllowedKeys). Everything else has to stay as it is:
+the spec with the labels of its pod template, data, other labels, annotations, owner references, finalizers. A mixed patch is refused as a whole.
+
+Who is not affected:
+  - service accounts and everybody outside rbac.groups;
+  - somebody who may also `update` the object. This chart grants `patch` alone, so `update` comes from another role, whose holder is not limited here.
+    The cluster is asked (a SubjectAccessReview) only when a change would otherwise be refused.
+
+What it leaves out:
+  - governance.remediation.guard.exceptNamespace (default krateo-system): left out by default, because the portal's own actions patch Deployments there.
+  - governance.remediation.guard.exceptGroups (default composition.krateo.io): API groups whose objects the portal itself edits with `patch`.
+*/}}
+{{- $g := .Values.governance.remediation.guard }}
+{{- $rules := list }}
+{{- range (include "krateo-tag-governance.targets" . | fromJsonArray) }}
+{{- if and (ne .kind "Namespace") (not (has .group ($g.exceptGroups | default list))) }}
+{{- $rules = append $rules (dict "apiGroups" (list .group) "apiVersions" (list "*") "operations" (list "UPDATE") "resources" (list .resource)) }}
+{{- end }}
+{{- end }}
+{{- if and .Values.rbac.enabled $rules }}
+{{- /* Only a real cluster lists single kinds ("v1/Namespace"); a plain `helm template` does not, and renders. */}}
+{{- if and (.Capabilities.APIVersions.Has "v1/Namespace") (not (.Capabilities.APIVersions.Has "policies.kyverno.io/v1/ValidatingPolicy")) }}
+{{- fail "krateo-tag-governance needs Kyverno 1.19 or later (chart 3.9.2): this cluster does not serve the kind ValidatingPolicy of policies.kyverno.io/v1, which limits the tag form to tags. Install Kyverno first. Without the tag form (rbac.enabled=false) the chart does not need it for this." }}
+{{- end }}
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: {{ .Release.Name }}-tag-form-guard
+  annotations:
+    krateo.io/title: Tag form guard
+spec:
+  validationActions: ["Deny"]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      {{- toYaml $rules | nindent 6 }}
+  matchConditions:
+    - name: tag-form-group-and-not-a-service-account
+      expression: >-
+        has(request.userInfo.groups)
+        && request.userInfo.groups.exists(g, g in {{ .Values.rbac.groups | toJson }})
+        && !request.userInfo.groups.exists(g, g == 'system:serviceaccounts')
+    - name: not-the-portals-own-namespace
+      expression: request.?namespace.orValue('') != {{ required "governance.remediation.guard.exceptNamespace is required" $g.exceptNamespace | toJson }}
+  variables:
+    - name: tagKeyLists
+      expression: >-
+        dyn(resource.List('policies.kyverno.io/v1', 'validatingpolicies', '').items)
+          .filter(p, p.metadata.?labels['krateo.io/tag-policy'].orValue('') == 'true')
+          .map(p, p.metadata.?annotations['krateo.io/tag-keys'].orValue(''))
+    - name: oldLabels
+      expression: oldObject.metadata.?labels.orValue({})
+    - name: newLabels
+      expression: object.metadata.?labels.orValue({})
+    - name: changedKeys
+      expression: >-
+        variables.newLabels.filter(k, !(k in variables.oldLabels) || variables.oldLabels[k] != variables.newLabels[k])
+        + variables.oldLabels.filter(k, !(k in variables.newLabels))
+    - name: refusedKeys
+      expression: >-
+        variables.changedKeys.filter(k,
+          k.lowerAscii().contains('krateo.io/') || k.lowerAscii().contains('kubernetes.io/') || k.lowerAscii().contains('k8s.io/')
+          || k.lowerAscii() in {{ include "krateo-tag-governance.neverKeys" . }}
+          || !variables.tagKeyLists.exists(s, k in s.split(',')))
+    - name: refusedFields
+      expression: >-
+        object.filter(k, k != 'metadata' && (!(k in oldObject) || oldObject[k] != object[k]))
+        + oldObject.filter(k, k != 'metadata' && !(k in object))
+        + object.metadata.filter(k, !(k in ['labels', 'managedFields', 'resourceVersion', 'generation'])
+            && (!(k in oldObject.metadata) || oldObject.metadata[k] != object.metadata[k])).map(k, 'metadata.' + k)
+        + oldObject.metadata.filter(k, !(k in ['labels', 'managedFields', 'resourceVersion', 'generation'])
+            && !(k in object.metadata)).map(k, 'metadata.' + k)
+    - name: onlyTags
+      expression: size(variables.refusedKeys) == 0 && size(variables.refusedFields) == 0
+    # asked only when a change would otherwise be refused: may this person `update` the object? This chart never grants it.
+    - name: mayUpdate
+      expression: >-
+        resource.Post('authorization.k8s.io/v1', 'subjectaccessreviews', {
+          'apiVersion': dyn('authorization.k8s.io/v1'),
+          'kind': dyn('SubjectAccessReview'),
+          'spec': dyn({
+            'user': dyn(request.userInfo.username),
+            'groups': dyn(request.userInfo.groups),
+            'resourceAttributes': dyn({
+              'group': dyn(request.resource.group),
+              'resource': dyn(request.resource.resource),
+              'namespace': dyn(request.?namespace.orValue('')),
+              'name': dyn(object.metadata.name),
+              'verb': dyn('update')
+            })
+          })
+        }).?status.?allowed.orValue(false)
+  validations:
+    - expression: variables.onlyTags || variables.mayUpdate
+      messageExpression: >-
+        'The tag form changes tags only: label keys that a tag policy names (never kubernetes.io/, k8s.io/, krateo.io/ or the tenant label; a tag policy made before krateo.io/tag-keys existed must be saved again to name its key). Refused on '
+        + object.metadata.name + ': ' + (variables.refusedKeys.map(k, 'label ' + k) + variables.refusedFields).join(', ')
+{{- end }}

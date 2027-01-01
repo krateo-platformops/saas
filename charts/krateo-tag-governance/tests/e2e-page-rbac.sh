@@ -40,19 +40,19 @@ helm template "$REL" "$CHART" -n "$SHELLNS" "${VALUES[@]}" > "$S/render.yaml" ||
 python3 -I - "$S/render.yaml" "$S/crds.yaml" "$S/objects.tsv" <<'PY'
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
-plural = lambda k: {"Listy": "listies"}.get(k) or k.lower() + ("es" if k.endswith("x") else "" if k.endswith("s") else "s")
+plural = lambda k: {"Listy": "listies", "ValidatingPolicy": "validatingpolicies"}.get(k) or k.lower() + ("es" if k.endswith("x") else "" if k.endswith("s") else "s")
 builtin = ("v1", "rbac.authorization.k8s.io/v1")
 crds, rows, seen = [], [], set()
 for d in docs:
     av = d["apiVersion"]
     g, _, v = av.rpartition("/")
-    if g == "" or g.endswith(".k8s.io") or "." not in g or g.startswith("policies.kyverno.io"):
+    if g == "" or g.endswith(".k8s.io") or "." not in g:
         continue   # core, apps, rbac, admissionregistration...: built in, no stub
     if (g, d["kind"]) not in seen:
         seen.add((g, d["kind"]))
         crds.append({"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition",
             "metadata": {"name": f"{plural(d['kind'])}.{g}"},
-            "spec": {"group": g, "scope": "Namespaced",
+            "spec": {"group": g, "scope": "Cluster" if g == "policies.kyverno.io" else "Namespaced",
                      "names": {"kind": d["kind"], "plural": plural(d["kind"])},
                      "versions": [{"name": v, "served": True, "storage": True,
                                    "schema": {"openAPIV3Schema": {"type": "object", "x-kubernetes-preserve-unknown-fields": True}}}]}})
@@ -61,6 +61,11 @@ for d in docs:
 yaml.safe_dump_all(crds, open(sys.argv[2], "w"))
 open(sys.argv[3], "w").write("\n".join(rows) + "\n")
 PY
+# before the kind exists: the chart says what it needs, and leaves nothing behind
+if helm install "$REL" "$CHART" -n "$SHELLNS" "${VALUES[@]}" > "$S/nokind.log" 2>&1; then fail "the chart installs without Kyverno's kind"
+elif grep "needs Kyverno 1.19 or later" "$S/nokind.log" >/dev/null; then pass "without Kyverno's kind the install stops and says what it needs"
+else fail "without Kyverno's kind the answer is not clear: $(tail -1 "$S/nokind.log")"; fi
+expect "$(helm list -a -q -n "$SHELLNS" --filter "^$REL\$" | wc -l | tr -d ' ')" "0" "and no release is left"
 kubectl apply -f "$S/crds.yaml" >/dev/null && kubectl wait --for=condition=Established --timeout=60s -f "$S/crds.yaml" >/dev/null \
   && pass "stub CRDs for the rendered kinds established" || fail "stub CRDs"
 kubectl apply -f - >/dev/null <<'YAML'

@@ -679,3 +679,87 @@ spec:
   apiRef:
     name: tg-tag-compliance
     namespace: krateo-tag-governance
+---
+# Source: krateo-tag-governance/templates/policy.tag-form-guard.yaml
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: tg-tag-form-guard
+  annotations:
+    krateo.io/title: Tag form guard
+spec:
+  validationActions: ["Deny"]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups:
+        - apps
+        apiVersions:
+        - '*'
+        operations:
+        - UPDATE
+        resources:
+        - deployments
+  matchConditions:
+    - name: tag-form-group-and-not-a-service-account
+      expression: >-
+        has(request.userInfo.groups)
+        && request.userInfo.groups.exists(g, g in ["admins"])
+        && !request.userInfo.groups.exists(g, g == 'system:serviceaccounts')
+    - name: not-the-portals-own-namespace
+      expression: request.?namespace.orValue('') != "krateo-system"
+  variables:
+    - name: tagKeyLists
+      expression: >-
+        dyn(resource.List('policies.kyverno.io/v1', 'validatingpolicies', '').items)
+          .filter(p, p.metadata.?labels['krateo.io/tag-policy'].orValue('') == 'true')
+          .map(p, p.metadata.?annotations['krateo.io/tag-keys'].orValue(''))
+    - name: oldLabels
+      expression: oldObject.metadata.?labels.orValue({})
+    - name: newLabels
+      expression: object.metadata.?labels.orValue({})
+    - name: changedKeys
+      expression: >-
+        variables.newLabels.filter(k, !(k in variables.oldLabels) || variables.oldLabels[k] != variables.newLabels[k])
+        + variables.oldLabels.filter(k, !(k in variables.newLabels))
+    - name: refusedKeys
+      expression: >-
+        variables.changedKeys.filter(k,
+          k.lowerAscii().contains('krateo.io/') || k.lowerAscii().contains('kubernetes.io/') || k.lowerAscii().contains('k8s.io/')
+          || k.lowerAscii() in ["krateo.io/tenant"]
+          || !variables.tagKeyLists.exists(s, k in s.split(',')))
+    - name: refusedFields
+      expression: >-
+        object.filter(k, k != 'metadata' && (!(k in oldObject) || oldObject[k] != object[k]))
+        + oldObject.filter(k, k != 'metadata' && !(k in object))
+        + object.metadata.filter(k, !(k in ['labels', 'managedFields', 'resourceVersion', 'generation'])
+            && (!(k in oldObject.metadata) || oldObject.metadata[k] != object.metadata[k])).map(k, 'metadata.' + k)
+        + oldObject.metadata.filter(k, !(k in ['labels', 'managedFields', 'resourceVersion', 'generation'])
+            && !(k in object.metadata)).map(k, 'metadata.' + k)
+    - name: onlyTags
+      expression: size(variables.refusedKeys) == 0 && size(variables.refusedFields) == 0
+    # asked only when a change would otherwise be refused: may this person `update` the object? This chart never grants it.
+    - name: mayUpdate
+      expression: >-
+        resource.Post('authorization.k8s.io/v1', 'subjectaccessreviews', {
+          'apiVersion': dyn('authorization.k8s.io/v1'),
+          'kind': dyn('SubjectAccessReview'),
+          'spec': dyn({
+            'user': dyn(request.userInfo.username),
+            'groups': dyn(request.userInfo.groups),
+            'resourceAttributes': dyn({
+              'group': dyn(request.resource.group),
+              'resource': dyn(request.resource.resource),
+              'namespace': dyn(request.?namespace.orValue('')),
+              'name': dyn(object.metadata.name),
+              'verb': dyn('update')
+            })
+          })
+        }).?status.?allowed.orValue(false)
+  validations:
+    - expression: variables.onlyTags || variables.mayUpdate
+      messageExpression: >-
+        'The tag form changes tags only: label keys that a tag policy names (never kubernetes.io/, k8s.io/, krateo.io/ or the tenant label; a tag policy made before krateo.io/tag-keys existed must be saved again to name its key). Refused on '
+        + object.metadata.name + ': ' + (variables.refusedKeys.map(k, 'label ' + k) + variables.refusedFields).join(', ')
