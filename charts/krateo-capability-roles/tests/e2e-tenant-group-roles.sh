@@ -88,7 +88,7 @@ expect "$(becomes ben auditor)" auditor "ben: the role of the group"
 expect "$(becomes cat read-only)" read-only "cat: the role of the group"
 
 step "2. a change of the groups changes the role, both ways; another sign-in with the same groups writes nothing"
-M="$(mark ben)"; person ben Active '{"issuedGroups": ["/operators"]}'; for _ in $(seq 1 15); do [ "$(mark ben)" != "$M" ] && break; sleep 1; done; [ "$(mark ben)" != "$M" ]; expect $? 0 "ben: the change itself touches the namespace, without waiting for a scan, though the writer sends no generation"
+M="$(mark ben)"; person ben Active '{"issuedGroups": ["/operators"]}'; for _ in $(seq 1 15); do [ "$(mark ben)" != "$M" ] && break; sleep 1; done; [ "$(mark ben)" != "$M" ]; expect $? 0 "ben: the change itself touches the namespace, without waiting for a scan, though the writer sends no generation ($M -> $(mark ben))"
 expect "$(becomes ben operator)" operator "ben: another group, another role, and the old one is gone"
 M="$(mark ben)"; person ben Active '{"issuedGroups": ["/operators"], "credentialUntil": "2031-01-01T00:00:00Z"}'; sleep 20
 expect "$(mark ben)" "$M" "ben: the same groups, no touch of the namespace"
@@ -97,7 +97,7 @@ person ben Active '{"issuedGroups": ["/auditors"]}'; expect "$(becomes ben audit
 # In both objects the Person is new, in the same state; only the groups differ. A user of its own, gone afterwards: later steps count users.
 mkns fay; person fay Active '{"issuedGroups": ["/auditors"]}'; expect "$(becomes fay auditor)" auditor "fay: the role of the group"
 k -n $NS delete people "$(pname fay)" >/dev/null; sleep 20; M="$(mark fay)"; person fay Active '{"issuedGroups": ["/operators"]}'
-for _ in $(seq 1 15); do [ "$(mark fay)" != "$M" ] && break; sleep 1; done; [ -n "$M" ] && [ "$(mark fay)" != "$M" ]; expect $? 0 "fay: deleted and created again with other groups, the namespace is touched at once"
+for _ in $(seq 1 15); do [ "$(mark fay)" != "$M" ] && break; sleep 1; done; [ -n "$M" ] && [ "$(mark fay)" != "$M" ]; expect $? 0 "fay: deleted and created again with other groups, the namespace is touched at once ($M -> $(mark fay))"
 expect "$(becomes fay operator 30)" operator "fay: the role of the new group, and the old one is gone"
 k -n $NS delete people "$(pname fay)" >/dev/null; k delete ns tenant-fay --wait=true >/dev/null
 

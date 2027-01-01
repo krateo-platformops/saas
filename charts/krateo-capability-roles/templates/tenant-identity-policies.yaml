@@ -144,10 +144,11 @@ spec:
   variables:
     - name: isTheirs
       expression: '{{ $user }} == string(request.object.spec.username)'
-    # The API server gives every request a uid of its own. So each change that matters gives the namespace a new text: a state that comes back, other
-    # groups in the same state, a Person deleted and created again. Nothing of this depends on what the writer of the Person sends.
+    # Each change that matters gives the namespace a new text: a state that comes back, other groups in the same state, a Person deleted and created
+    # again. The stored object's resourceVersion is another one at every write, and the API server gives a new object a uid of its own. Nothing of this
+    # depends on what the writer of the Person sends. The request's own uid would do, but Kyverno doesn't know that field and refuses the policy.
     - name: revision
-      expression: 'request.object.?status.?state.orValue("") + "-" + string(request.?uid.orValue(""))'
+      expression: 'request.object.?status.?state.orValue("") + "-" + (request.operation == "CREATE" ? "new-" + string(request.object.metadata.?uid.orValue("")) : string(request.oldObject.metadata.?resourceVersion.orValue("")))'
   mutations:
     - patchType: ApplyConfiguration
       applyConfiguration:

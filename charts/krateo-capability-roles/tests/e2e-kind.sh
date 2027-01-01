@@ -447,8 +447,9 @@ gcCycle() { # wait for the DeletingPolicy to run once more
 
 helm upgrade --install cr "$CHART" -f "$S/values.catalog.yaml" --set catalog.manage.enabled=true --set customRoles.enabled=true --set tenantAccessCleanup.enabled=false --wait > "$S/custom-roles.log" 2>&1 \
   && pass "chart installed with customRoles.enabled" || { fail "customRoles install"; cat "$S/custom-roles.log"; }
-# The install notes say when the schedule of the custom roles' own clean-up has no effect, and only then.
-notes() { helm upgrade cr "$CHART" -f "$S/values.catalog.yaml" --set catalog.manage.enabled=true --set customRoles.enabled=true "$@" --dry-run=server > "$S/notes.log" 2>&1 \
+# The install notes say when the schedule of the custom roles' own clean-up has no effect, and only then. The scheduled check needs the tenant reader or
+# the tenant role, and these values have both off.
+notes() { helm upgrade cr "$CHART" -f "$S/values.catalog.yaml" --set catalog.manage.enabled=true --set customRoles.enabled=true --set tenantReader.enabled=true "$@" --dry-run=server > "$S/notes.log" 2>&1 \
   || { echo "refused: $(tail -1 "$S/notes.log")"; return; }; grep -c 'customRoles.gcSchedule (.*) has no effect' "$S/notes.log"; }
 expect "$(notes)|$(notes --set 'customRoles.gcSchedule=*/2 * * * *')|$(notes --set 'customRoles.gcSchedule=*/2 * * * *' --set tenantAccessCleanup.enabled=false)" "0|1|0" "the install notes name customRoles.gcSchedule when it is set and has no effect"
 waitFor 90 sh -c "kubectl get validatingpolicy cr-custom-role-requests -o json | jq -e '.status.conditionStatus.ready == true' && kubectl get generatingpolicy cr-custom-roles -o json | jq -e '.status.conditionStatus.ready == true'"
