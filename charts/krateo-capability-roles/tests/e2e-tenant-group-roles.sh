@@ -78,7 +78,8 @@ expect "$(becomes ben auditor)" auditor "ben: the role of the group"
 expect "$(becomes cat read-only)" read-only "cat, two groups: the entry that stands first, whatever the order in the Person"
 
 step "2. a change of the groups changes the role, both ways; another sign-in with the same groups writes nothing"
-person ben Active '{"issuedGroups": ["/operators"]}'; expect "$(becomes ben operator)" operator "ben: another group, another role, and the old one is gone"
+M="$(mark ben)"; person ben Active '{"issuedGroups": ["/operators"]}'; for _ in $(seq 1 15); do [ "$(mark ben)" != "$M" ] && break; sleep 1; done; [ "$(mark ben)" != "$M" ]; expect $? 0 "ben: the change itself touches the namespace, without waiting for a scan"
+expect "$(becomes ben operator)" operator "ben: another group, another role, and the old one is gone"
 M="$(mark ben)"; person ben Active '{"issuedGroups": ["/operators"], "credentialUntil": "2031-01-01T00:00:00Z"}'; sleep 20
 expect "$(mark ben)" "$M" "ben: the same groups, no touch of the namespace"
 person ben Active '{"issuedGroups": []}'; expect "$(becomes ben tenant-admin)" tenant-admin "ben: the last group gone, the default"

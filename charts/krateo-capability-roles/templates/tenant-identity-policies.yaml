@@ -139,9 +139,10 @@ spec:
   variables:
     - name: isTheirs
       expression: '{{ $user }} == string(request.object.spec.username)'
-    # The generation changes with every write of the Person, so a state that comes back is a change too.
+    # The stored object's generation changes with every write of the Person, so a state that comes back is a change too, and so are other groups in
+    # the same state. Not the one in the request: a writer may leave it out.
     - name: revision
-      expression: 'request.object.?status.?state.orValue("") + "-" + string(request.object.metadata.?generation.orValue(0))'
+      expression: 'request.object.?status.?state.orValue("") + "-" + string(request.operation == "CREATE" ? 0 : request.oldObject.metadata.?generation.orValue(0))'
   mutations:
     - patchType: ApplyConfiguration
       applyConfiguration:
