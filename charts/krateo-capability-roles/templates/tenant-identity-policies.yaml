@@ -139,10 +139,10 @@ spec:
   variables:
     - name: isTheirs
       expression: '{{ $user }} == string(request.object.spec.username)'
-    # The stored object's generation changes with every write of the Person, so a state that comes back is a change too, and so are other groups in
-    # the same state. Not the one in the request: a writer may leave it out.
+    # The API server gives every request a uid of its own. So each change that matters gives the namespace a new text: a state that comes back, other
+    # groups in the same state, a Person deleted and created again. Nothing of this depends on what the writer of the Person sends.
     - name: revision
-      expression: 'request.object.?status.?state.orValue("") + "-" + string(request.operation == "CREATE" ? 0 : request.oldObject.metadata.?generation.orValue(0))'
+      expression: 'request.object.?status.?state.orValue("") + "-" + string(request.?uid.orValue(""))'
   mutations:
     - patchType: ApplyConfiguration
       applyConfiguration:

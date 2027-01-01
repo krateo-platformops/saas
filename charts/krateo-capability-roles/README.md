@@ -478,6 +478,10 @@ data:
   globex: read-only
 ```
 
+The namespace of that ConfigMap (`tenantAdmin.rolesConfigMap.namespace`) must exist before the chart is installed, the ConfigMap need not: the
+scheduled check gets its right to read it there. Without the namespace helm stops
+with `namespaces "krateo-system" not found`.
+
 | Object | What it does |
 |---|---|
 | GeneratingPolicy `tenant-admin-binding` | In each tenant namespace (label `tenantReader.tenantNamespaceLabel=true`, user from `tenantReader.tenantUserLabel`), one RoleBinding to `<aggregationRoles.namePrefix><role>`: the user's entry in the ConfigMap, else `tenantAdmin.defaultRole`. Binding names are per role (`krateo-tenant-admin`, `krateo-tenant-auditor`, ...) because a RoleBinding's roleRef cannot change. A role change creates the new binding first, then removes the old one. An entry that names no catalog role binds nothing (the user keeps only the tenant reader binding). A **machine** is bound nothing: an identity whose `<user>-clientconfig` carries an `authn.krateo.io/strategy` listed in `tenantAdmin.machineIdentities.strategies` (`serviceaccount`, `self`). |
