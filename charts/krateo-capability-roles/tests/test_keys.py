@@ -74,7 +74,7 @@ def keyed(node, path=""):
 docs = render()
 found, computed, problems = {}, {}, []
 for d in docs:
-    if not d["apiVersion"].startswith("widgets.templates.krateo.io/"):
+    if d["apiVersion"].split("/")[0] != "widgets.templates.krateo.io":
         continue
     name = f"{d['kind']}/{d['metadata']['name']}"
     spec = d["spec"]
@@ -110,7 +110,7 @@ for k in ra_keys:
 # keys a widget's template writes into its rows (stringValueKey and friends): invisible to the walk above, so pinned per widget
 in_rows = {}
 for d in docs:
-    if not d["apiVersion"].startswith("widgets.templates.krateo.io/"):
+    if d["apiVersion"].split("/")[0] != "widgets.templates.krateo.io":
         continue
     ks = sorted({k for t in d["spec"].get("widgetDataTemplate") or [] if not t["forPath"].endswith("Key") for k in KEY_IN_TEXT.findall(str(t.get("expression", "")))})
     if ks:

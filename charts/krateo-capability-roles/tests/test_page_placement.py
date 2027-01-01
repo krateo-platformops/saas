@@ -42,7 +42,7 @@ def docs(*sets):
 
 
 def is_portal(d):
-    return d["apiVersion"].startswith(GROUP) or d["apiVersion"].startswith("templates.krateo.io/")
+    return d["apiVersion"].split("/")[0] in (GROUP, "templates.krateo.io")
 
 
 def placement(label, ds, page_ns=PAGE_NS):

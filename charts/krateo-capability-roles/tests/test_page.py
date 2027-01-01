@@ -41,7 +41,7 @@ def render(*sets):
     return [d for d in yaml.safe_load_all(r.stdout) if d]
 
 def widgets_of(docs):
-    return [d for d in docs if d["apiVersion"].startswith("widgets.templates.krateo.io/")]
+    return [d for d in docs if d["apiVersion"].split("/")[0] == "widgets.templates.krateo.io"]
 
 docs = render(*SETS)
 wds = widgets_of(docs)
@@ -76,11 +76,11 @@ for d in wds:
     name = f"{d['kind']}/{d['metadata']['name']}"
     refs = ((d["spec"].get("resourcesRefs") or {}).get("items")) or []
     for r in refs:
-        if not r.get("apiVersion", "").startswith("widgets.templates.krateo.io/"):
+        if r.get("apiVersion", "").split("/")[0] != "widgets.templates.krateo.io":
             continue  # a write target (rolebindings, clusterroles), not a child widget
         check((r["resource"], r["name"], r["namespace"]) in index,
               f"{name}: ref {r['id']} -> {r['resource']}/{r['name']} is rendered by the chart")
-    refs = [r for r in refs if r.get("apiVersion", "").startswith("widgets.templates.krateo.io/")]
+    refs = [r for r in refs if r.get("apiVersion", "").split("/")[0] == "widgets.templates.krateo.io"]
     ids = {r["id"] for r in refs}
     wd = d["spec"].get("widgetData") or {}
     laid = {i["resourceRefId"] for i in (wd.get("items") or []) if isinstance(i, dict) and "resourceRefId" in i}
@@ -107,7 +107,7 @@ def reachable(root):
             continue
         seen.add(key)
         for r in ((d["spec"].get("resourcesRefs") or {}).get("items")) or []:
-            if not r.get("apiVersion", "").startswith("widgets.templates.krateo.io/"):
+            if r.get("apiVersion", "").split("/")[0] != "widgets.templates.krateo.io":
                 continue
             t = index.get((r["resource"], r["name"], r["namespace"]))
             if t is not None:
