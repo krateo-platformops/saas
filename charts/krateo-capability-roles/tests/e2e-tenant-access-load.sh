@@ -25,7 +25,7 @@ PY
 helm upgrade --install authn-crds oci://ghcr.io/krateo-platformops/charts/authn-crds --version "${AUTHN_CRDS:-0.122.0}" >"$S/crds.log" 2>&1 || { tail -5 "$S/crds.log"; exit 2; }
 k wait --for=condition=Established crd/people.person.authn.krateo.io --timeout=60s >/dev/null || exit 2
 k create namespace $NS >/dev/null; k create namespace krateo-system >/dev/null; k apply -f "$S/check.json" >/dev/null || exit 2
-# User 1 is marked and user 2 is blocked; every other namespace stays as it is. Names and labels as long as real ones.
+# User 1 is marked, user 2 is blocked, user 3 is in the group /auditors and user 4 has no list of groups; every other namespace stays as it is. Names and labels as long as real ones.
 python3 - "$S" "$COUNT" $NS <<'PY'
 import hashlib, json, sys
 s, n, people = sys.argv[1], int(sys.argv[2]), sys.argv[3]
@@ -40,7 +40,8 @@ def binding(u, name, role, policy): return {"apiVersion": "rbac.authorization.k8
     "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": role}, "subjects": [{"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": u}]}
 save("rb", [b for u in U for b in (binding(u, "krateo-tenant-admin", "krateo-role-tenant-admin", "tenant-admin-binding"), binding(u, "krateo-tenant-reader", "krateo-role-tenant-reader", "krateo-tenant-reader-binding"))])
 save("pe", [{"apiVersion": "person.authn.krateo.io/v1alpha1", "kind": "Person", "metadata": {"name": "person-" + hashlib.sha256(u.encode()).hexdigest()[:16], "namespace": people}, "spec": {"username": u},
-    "status": {"state": "Blocked" if i == 1 else "Active", "strategy": "oidc", "principal": "human"}} for i, u in enumerate(U)])
+    "status": {"state": "Blocked" if i == 1 else "Active", "strategy": "oidc", "principal": "human", **({} if i == 3 else {"issuedGroups": [f"/customers/one-of-them/team-{g}" for g in range(5)] + (["/auditors"] if i == 2 else [])})}}
+    for i, u in enumerate(U)])
 PY
 for kind in ns rb pe; do pids=""; for p in 0 1 2 3; do k create -f "$S/$kind-$p.json" >/dev/null 2>"$S/$kind-$p.err" & pids="$pids $!"; done; for p in $pids; do wait "$p" || { echo "FAIL  creating $kind"; head -3 "$S/$kind"-*.err; exit 1; }; done; done
 have() { k get rolebinding -A -l generate.kyverno.io/policy-name -o name | wc -l | tr -d ' '; }
@@ -64,6 +65,19 @@ expect "$(jq -c 'select(.event == "krateo.tenant-access.run") | [.result, .names
 expect "$(have)" $((2*COUNT-4)) "the others are still there"
 peak="$(sed -n 's/^PEAK //p' "$S/full.log")"; echo "MEASURED peak memory of the container, page cache included: ${peak:-unknown} MiB of $(jq -r "$C.resources.limits.memory" "$S/job.json"), run $(k get job full -o json | jq -r '(.status.completionTime | fromdate) - (.status.startTime | fromdate)') s of $(jq .activeDeadlineSeconds "$S/job.json") s"
 job half "$C.resources.limits.memory = \"128Mi\" | $PEAK"; echo "MEASURED the same run with 128Mi: $(ended half), container $(cat "$S/half.pod"), $(sed -n 's/^PEAK //p' "$S/half.log") MiB"
+
+step "2b. with the roles from the groups (tenantAdmin.groupRoles)"
+secs() { k get job "$1" -o json | jq -r 'if .status.completionTime then ((.status.completionTime | fromdate) - (.status.startTime | fromdate)) else "not completed" end'; }
+measured() { echo "MEASURED $2: $(ended "$1"), $(secs "$1") s of $(jq .activeDeadlineSeconds "$S/job.json") s, $(sed -n 's/^PEAK //p' "$S/$1.log") MiB"; }
+counts() { jq -c 'select(.event == "krateo.tenant-access.run") | [.result, .deleted, .waiting, .unknownGroups]' <(grep '^{' "$S/$1.log"); }
+BY_GROUPS="$C.env |= (map(select(.name | startswith(\"LISTED_\") | not)) + [{name: \"GROUP_ROLES\", value: \"[{\\\"group\\\":\\\"/auditors\\\",\\\"role\\\":\\\"auditor\\\"}]\"}])"
+job groups "$BY_GROUPS | $PEAK"; expect "$(counts groups)" '["success",0,1,1]' "nobody loses a role; one waits for another role, one has no list"; measured groups "a run by the groups"
+k create namespace no-people >/dev/null; k -n no-people create role reads --verb=list --resource=people.person.authn.krateo.io >/dev/null; k -n no-people create rolebinding reads --role reads --serviceaccount default:$JOB >/dev/null
+job nobody "$BY_GROUPS | ($C.env[] | select(.name == \"PEOPLE_NS\") | .value) = \"no-people\" | $PEAK"
+expect "$(counts nobody)" "[\"success\",0,0,$((COUNT-2))]" "nobody's groups are known: nothing changes, and the run ends in time"; expect "$(grep -c unknown-groups "$S/nobody.log")" 1 "with one line about it"; measured nobody "a run where nobody's groups are known"
+expect "$(have)" $((2*COUNT-4)) "all the bindings are still there"
+# The default changed and Kyverno not there yet: every namespace waits, and each one costs a few programs. Measured, not asserted.
+job everybody "($C.env[] | select(.name == \"DEFAULT_ROLE\") | .value) = \"auditor\" | $PEAK"; measured everybody "a run where every namespace waits for another role"
 
 step "3. PLANTED: runs that are killed"
 job memory "$C.resources.limits.memory = \"24Mi\" | $C.resources.requests.memory = \"24Mi\""

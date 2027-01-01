@@ -185,15 +185,23 @@ refuses 'groupRoles needs tenantIdentity.source person' "groupRoles without sour
 refuses "is not one of the catalog's roles" "a role outside the catalog is refused" "${P[@]}" --set 'tenantAdmin.groupRoles[0].group=/a' --set 'tenantAdmin.groupRoles[0].role=nobody'
 refuses 'is listed twice' "a group listed twice is refused" "${P[@]}" "${G[@]}" --set 'tenantAdmin.groupRoles[1].group=/auditors' --set 'tenantAdmin.groupRoles[1].role=operator'
 python3 -I - "$WORK/person.yaml" "$WORK/groups.yaml" <<'PY'
-import sys, yaml
+import json, sys, yaml
 person, groups = ({(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(open(p)) if d} for p in sys.argv[1:3])
 def must(ok, what):
     if not ok: sys.exit("FAIL  " + what)
     print("PASS  " + what)
 BIND, GUARD, LIST = ("GeneratingPolicy", "tenant-admin-binding"), ("ValidatingPolicy", "tenant-roles-guard"), ("MutatingPolicy", "tenant-roles-resync")
 RESYNC, REPORT = ("MutatingPolicy", "tenant-person-resync"), ("ValidatingPolicy", "tenant-identity-report")
-must(set(person) - set(groups) == {LIST} and not set(groups) - set(person) and {k for k in groups if groups[k] != person[k]} == {BIND, GUARD, RESYNC, REPORT},
-     "groupRoles changes the binding, the guard, the person resync and the report, and leaves out the list's resync")
+JOB, RIGHT = ("CronJob", "tenant-access-check"), {(k, "krateo-capability-roles:tenant-access-check-roles") for k in ("Role", "RoleBinding")}
+must(set(person) - set(groups) == {LIST} | RIGHT and not set(groups) - set(person) and {k for k in groups if groups[k] != person[k]} == {BIND, GUARD, RESYNC, REPORT, JOB},
+     "groupRoles changes the binding, the guard, the person resync, the report and the scheduled check, and leaves out the list's resync and the check's right to read the list")
+env = lambda d: {e["name"]: e["value"] for e in d[JOB]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+words = {x["name"]: x["expression"] for x in groups[BIND]["spec"]["variables"]}
+g, p = env(groups), env(person)
+must(json.loads(g["GROUP_ROLES"]) == json.loads(words["groupRoles"]) == [{"group": "/auditors", "role": "auditor"}] and json.dumps(g["DEFAULT_ROLE"]) in words["groupRole"] and g["PEOPLE_NS"] == "authn-people",
+     "the scheduled check goes by the policy's own groups and default, and reads the Person objects")
+must(not {"LISTED_NS", "LISTED_NAME"} & set(g) and "GROUP_ROLES" not in p and {k: v for k, v in g.items() if k != "GROUP_ROLES"} == {k: v for k, v in p.items() if not k.startswith("LISTED_")},
+     "it has either the groups or the list, never both, and the rest is the same")
 must("configmaps" not in str(groups[BIND]["spec"]) and "secrets" not in str(groups[BIND]["spec"]), "the binding reads neither the list nor a Secret")
 changed = lambda d: [c["expression"] for c in d[RESYNC]["spec"]["matchConditions"] if c["name"] == "state-or-principal-changed"][0]
 must("issuedGroupsIncomplete" in changed(groups) and "issuedGroups" not in changed(person), "the resync reacts to the groups, and only with groupRoles")

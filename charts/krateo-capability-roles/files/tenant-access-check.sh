@@ -5,20 +5,23 @@
 #      (krateo-capability-roles.accessEnded):
 #        marked   the namespace carries identity.krateo.io/access=none
 #        blocked  PEOPLE_NS set: authn's Person of exactly the namespace's user is Blocked. A missing Person means nothing.
-#   2. LISTED_NS set: a tenant role binding of another role than the listed one (or the default) goes, once the wanted one is there, or when it
-#      will not come by itself. Until then it stays and counts as waiting.
+#   2. LISTED_NS or GROUP_ROLES set: a tenant role binding of another role than the wanted one goes, once the wanted one is there, or when it
+#      will not come by itself. Until then it stays and counts as waiting. The wanted role is the one the binding policy takes:
+#        LISTED_NS    the user's entry in the ConfigMap, else the default
+#        GROUP_ROLES  the first entry whose group the user's Person has, else the default. Groups that are not known (no active Person of exactly
+#                     this user, no list, or one marked as incomplete) change nothing and count as unknownGroups.
 #   3. CUSTOM_NS set: a custom role whose request is gone goes, as long as the API server proves that it narrows this account.
 # Writes one JSON line per deletion and always exactly one run line. Exit status 1 when something could not be read or deleted.
 # Environment: TENANT_LABEL, USER_LABEL, USER_ANNOTATION, POLICIES and NAMES (JSON lists), PEOPLE_NS, WORK_DIR, KUBECTL_TIMEOUT, RETRY_SLEEP;
-# rule 2: LISTED_NS, LISTED_NAME, ADMIN_POLICY, ROLE_PREFIX, ROLES (JSON list), DEFAULT_ROLE, READER_ROLE; rule 3: CUSTOM_NS, CUSTOM_PREFIX, PROBE, REFUSAL.
+# rule 2: LISTED_NS and LISTED_NAME, or GROUP_ROLES (JSON list of {group, role}); ADMIN_POLICY, ROLE_PREFIX, ROLES (JSON list), DEFAULT_ROLE, READER_ROLE; rule 3: CUSTOM_NS, CUSTOM_PREFIX, PROBE, REFUSAL.
 set -u
 W="${WORK_DIR:-/work}"; T="${KUBECTL_TIMEOUT:-30}"; PAUSE="${RETRY_SLEEP:-5}"; RBAC=/apis/rbac.authorization.k8s.io/v1
-areas=0; bindings=0; deleted=0; changed=0; failed=0; waiting=0; unknown=0; unreadable=""; written=""
+areas=0; bindings=0; deleted=0; changed=0; failed=0; waiting=0; unknown=0; nogroups=0; unreadable=""; written=""
 
 finish() { # finish <result>: the run line, then the exit status that fits
   written=yes
-  jq -nc --arg r "$1" --argjson a "$areas" --argjson b "$bindings" --argjson d "$deleted" --argjson c "$changed" --argjson f "$failed" --argjson w "$waiting" --argjson k "$unknown" --arg u "$unreadable" \
-    '{event: "krateo.tenant-access.run", result: $r, namespaces: $a, bindings: $b, deleted: $d, changed: $c, failed: $f, waiting: $w, unknownRoles: $k, unreadable: ($u | split(" ") | map(select(. != "")))}'
+  jq -nc --arg r "$1" --argjson a "$areas" --argjson b "$bindings" --argjson d "$deleted" --argjson c "$changed" --argjson f "$failed" --argjson w "$waiting" --argjson k "$unknown" --argjson g "$nogroups" --arg u "$unreadable" \
+    '{event: "krateo.tenant-access.run", result: $r, namespaces: $a, bindings: $b, deleted: $d, changed: $c, failed: $f, waiting: $w, unknownRoles: $k, unknownGroups: $g, unreadable: ($u | split(" ") | map(select(. != "")))}'
   [ "$1" = success ]; exit $?
 }
 trap '[ -n "$written" ] || finish failed' EXIT
@@ -49,8 +52,9 @@ one() {
 }
 
 get() { printf '%s' "$line" | jq -r "$1"; }
-# authn names the object after the username: another object that names this user does not count.
-named() { want="person-$(get .user | tr -d '\n' | sha256sum | cut -c1-16)"; [ "$(printf '%s' "$line" | jq --arg p "$want" '.persons | index($p) != null')" = true ]; }
+# named [field]: authn names the object after the username, so another object that names this user does not count. True when the right one is in
+# that list of $line (persons).
+named() { want="person-$(get .user | tr -d '\n' | sha256sum | cut -c1-16)"; [ "$(printf '%s' "$line" | jq --arg p "$want" ".${1:-persons} | index(\$p) != null")" = true ]; }
 
 # remove <path>: deletes the object of $line there. Only the object that was judged: one that was replaced or written since is left for the next run.
 remove() {
@@ -86,30 +90,45 @@ access_ended() {
   done <"$W/ended.json"
 }
 
-# The list of roles is read after the bindings, so a binding made meanwhile for a new entry is never judged by the old one.
+# The list of roles, or the Person objects, are read after the bindings, so a binding made meanwhile for a new role is never judged by the old one.
 other_role() {
-  one tenant-roles configmaps "$LISTED_NAME" -n "$LISTED_NS" || return
+  if [ -n "$groups" ]; then
+    [ -n "$people_read" ] || { [ -n "$PEOPLE_NS" ] || { echo "no namespace given" >"$W/err"; missing "the groups of the Person objects" people; }; return; }
+    echo '{}' >"$W/tenant-roles.json"
+  else one tenant-roles configmaps "$LISTED_NAME" -n "$LISTED_NS" || return; fi
   jq -nc --slurpfile ns "$W/namespaces.json" --slurpfile rb "$W/rolebindings.json" --slurpfile pe "$W/people.json" --slurpfile cm "$W/tenant-roles.json" \
     --argjson names "$NAMES" --argjson roles "$ROLES" --arg ul "$USER_LABEL" --arg ua "$USER_ANNOTATION" --arg policy "$ADMIN_POLICY" \
-    --arg prefix "$ROLE_PREFIX" --arg default "$DEFAULT_ROLE" --arg reader "$READER_ROLE" '
+    --arg prefix "$ROLE_PREFIX" --arg default "$DEFAULT_ROLE" --arg reader "$READER_ROLE" --argjson groups "${groups:-null}" '
     ($cm[0].data // {}) as $listed
-    | (reduce ($pe[0].items[] | select(.status.state == "Active" and .status.principal == "human")) as $p ({}; .[$p.spec.username // ""] += [$p.metadata.name])) as $active
+    | (reduce ($pe[0].items[] | select(.status.state == "Active" and .status.principal == "human")) as $p ({}; .[$p.spec.username // ""] += [$p])) as $active
+    | ($pe[0].items | map(select(.status.state == "Blocked") | {key: (.spec.username // ""), value: true}) | from_entries) as $blocked
     | ($rb[0].items | map(select(.metadata.labels["generate.kyverno.io/policy-name"] == $policy and (.metadata.name | IN($names[])))) | group_by(.metadata.namespace)
       | map({key: .[0].metadata.namespace, value: .}) | from_entries) as $bound
     | $ns[0].items[] | select(.metadata.labels["identity.krateo.io/access"] != "none") | .metadata.name as $n
     | ((.metadata.annotations[$ua] // "") as $a | if $a != "" then $a else (.metadata.labels[$ul] // "") end) as $user | select($user != "")
     | $bound[$n] | select(. != null) | . as $b
-    | (if $listed | has($user) then $listed[$user] else $default end) as $want
-    | if $want | IN($roles[]) | not then {namespace: $n, unknown: true} else
+    | ($active[$user] // []) as $persons
+    # Known groups: authn wrote the list (an empty one too) and did not mark it. A list that is missing or incomplete is not an empty one.
+    | ($persons | map(select((.status.issuedGroups | type) == "array" and (.status.issuedGroupsIncomplete // false) == false))) as $known
+    # What to go by: the list of roles, or each Person that names this user. Which of them has the right name is asked below, where it matters.
+    | (if $groups == null then {want: (if $listed | has($user) then $listed[$user] else $default end), persons: ($persons | map(.metadata.name)), known: null}
+       elif $known == [] then (if $blocked[$user] then empty else {nogroups: true} end)
+       else $known[] | .status.issuedGroups as $has | {want: (first($groups[] | select(.group | IN($has[])) | .role) // $default), persons: [.metadata.name], known: ($known | map(.metadata.name))} end) as $by
+    | $by.want as $want
+    | if $by.nogroups then {namespace: $n, unknown: "groups"} elif $want | IN($roles[]) | not then {namespace: $n, unknown: "role", user: $user, persons: $by.persons, known: $by.known} else
         {kind: "ClusterRole", name: ($prefix + $want)} as $ref
         | ($want == $reader or any($b[]; (.roleRef | {kind, name}) == $ref and any(.subjects[]?; .kind == "User" and .name == $user))) as $there
         | $b[] | select((.roleRef | {kind, name}) != $ref)
-        | {namespace: $n, name: .metadata.name, uid: .metadata.uid, resourceVersion: .metadata.resourceVersion, user: $user, wanted: $want, there: $there, persons: ($active[$user] // []), reason: "role"}
+        | {namespace: $n, name: .metadata.name, uid: .metadata.uid, resourceVersion: .metadata.resourceVersion, user: $user, wanted: $want, there: $there, persons: $by.persons, known: $by.known, reason: "role"}
       end' >"$W/other.json" || finish failed
-  held=""
+  held=""; : >"$W/nogroups"
   while IFS= read -r line; do
+    # No program is started for these: it can be every tenant namespace.
+    case "$line" in *'"unknown":"groups"'*) printf '%s\n' "$line" >>"$W/nogroups"; continue ;; esac
     space="$(get .namespace)"
-    if [ "$(get .unknown)" = true ]; then unknown=$((unknown + 1)); printf '%s' "$line" | jq -c '{event: "krateo.tenant-access.unknown-role", namespace}'; continue; fi
+    # This Person is not the user's. If the user's own one is among the others it has lines of its own, or nothing to change.
+    if [ -n "$groups" ] && ! named; then named known || printf '%s\n' "$line" >>"$W/nogroups"; continue; fi
+    if [ "$(get .unknown)" = role ]; then unknown=$((unknown + 1)); printf '%s' "$line" | jq -c '{event: "krateo.tenant-access.unknown-role", namespace}'; continue; fi
     # The wanted binding is not there. Without an active Person none will be made, so the old one does not wait for it.
     if [ "$(get .there)" != true ] && { [ -z "$people_read" ] || named; }; then
       [ "$held" = "$space" ] || waiting=$((waiting + 1)); held="$space"
@@ -117,6 +136,9 @@ other_role() {
     fi
     remove "$RBAC/namespaces/$space/rolebindings/$(get .name)"
   done <"$W/other.json"
+  # One line for all of them, with the first 20 names: a platform where nobody has signed in yet has one per tenant namespace.
+  jq -sc '[.[].namespace] | unique | {event: "krateo.tenant-access.unknown-groups", count: length, namespaces: .[:20]}' "$W/nogroups" >"$W/nogroups.json" || finish failed
+  nogroups="$(jq .count "$W/nogroups.json")"; [ "$nogroups" = 0 ] || cat "$W/nogroups.json"
 }
 
 # This account may delete any ClusterRole as far as RBAC goes; the admission policy narrows it. So before the rule does anything it asks, as a dry
@@ -149,13 +171,13 @@ custom_roles() {
   while IFS= read -r line; do remove "$RBAC/clusterroles/$(get .name)"; done <"$W/orphans.json"
 }
 
-echo '{"items": []}' >"$W/people.json"; people_read=""
+echo '{"items": []}' >"$W/people.json"; people_read=""; groups="${GROUP_ROLES:-}"
 if list namespaces namespaces -l "$TENANT_LABEL=true" \
   && list rolebindings rolebindings.rbac.authorization.k8s.io --all-namespaces -l "generate.kyverno.io/policy-name in ($(printf '%s' "$POLICIES" | jq -r 'join(",")'))"; then
   if [ -n "$PEOPLE_NS" ] && list people people.person.authn.krateo.io -n "$PEOPLE_NS"; then people_read=yes; fi
   areas="$(jq '.items | length' "$W/namespaces.json")"; bindings="$(jq '.items | length' "$W/rolebindings.json")"
   access_ended
-  [ -z "${LISTED_NS:-}" ] || other_role
+  [ -z "${LISTED_NS:-}$groups" ] || other_role
 fi
 [ -z "${CUSTOM_NS:-}" ] || custom_roles
 

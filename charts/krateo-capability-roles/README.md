@@ -354,6 +354,8 @@ evaluated again, so the binding stays away. It has two more rules, each judged b
   binding, that binding is deleted once the binding of the new role is there, so nobody is without a role meanwhile. If the new one will not come
   (source `person` and no active `Person`, or the listed role is the tenant reader), the old one goes at once. Otherwise it stays and is counted as
   `waiting`. A listed role that the chart does not know changes nothing and is counted as `unknownRoles`.
+  With `tenantAdmin.groupRoles` the new role is the one the user's groups give, and the ConfigMap is not read. Where the groups are not known (see
+  "The role from the user's groups") nothing changes; these namespaces are counted as `unknownGroups` and named, the first 20 of them, in one line.
 - **Custom roles whose request is gone** (`customRoles.enabled`). The namespace of the requests must be there and not be ending. Before it touches
   a custom role the check asks the API server, as a dry run, to delete the ClusterRole `krateo-capability-roles:tenant-access-check-probe`, which
   gives nothing and is there only for this. Only the refusal of its own admission policy lets it go on; otherwise no custom role is touched and the
@@ -368,7 +370,7 @@ evaluated again, so the binding stays away. It has two more rules, each judged b
   `krateo-tenant-reader` and `krateo-tenant-` with `admin`, `org-admin`, `operator`, `read-only` or `auditor` (by default). With source
   `person` it may also list the `Person` objects in `peopleNamespace`. The ValidatingAdmissionPolicy `krateo-tenant-access-check` narrows this
   one account further: only a RoleBinding with Kyverno's label of one of our two policies, in a tenant namespace. It may read the one ConfigMap
-  that lists the tenants' roles. With `customRoles.enabled` it may also list and delete ClusterRoles, which the same admission policy narrows to the
+  that lists the tenants' roles (not with `tenantAdmin.groupRoles`). With `customRoles.enabled` it may also list and delete ClusterRoles, which the same admission policy narrows to the
   prefix AND the label of a custom role, and list the requests in their namespace. It reads no Secret.
 - **What cannot be read decides nothing**, and the other rules go on. Without the `Person` objects the access label still counts, and nobody counts as blocked. Without the
   namespaces or the RoleBindings no binding is deleted, without the ConfigMap no role is judged (that there is none means that everybody has the
@@ -376,7 +378,7 @@ evaluated again, so the binding stays away. It has two more rules, each judged b
   says what in its last line and the Job fails.
 - **It deletes only the object it judged** (by uid and resource version). One that was replaced meanwhile is left for the next run.
 - **What can be seen.** One JSON line per deletion (`krateo.tenant-access.deleted`, with the reason `marked`, `blocked`, `role` or `request-gone`),
-  one per binding that waits (`krateo.tenant-access.waiting`), one per unknown role (`krateo.tenant-access.unknown-role`) and one per run (`krateo.tenant-access.run`) in
+  one per binding that waits (`krateo.tenant-access.waiting`), one per unknown role (`krateo.tenant-access.unknown-role`), one for all namespaces whose user's groups are not known (`krateo.tenant-access.unknown-groups`) and one per run (`krateo.tenant-access.run`) in
   the Job's log, `kubectl get cronjob tenant-access-check` with the last success, and the annotation `krateo.io/tenant-access-cleanup` (binding
   and uid) on the namespace.
 - **Switch the alerts on** (`tenantAccessCleanup.alerts.enabled: true`) where the kind `Alert` is installed and pod logs are collected: one for a run
@@ -596,6 +598,8 @@ The groups are the ones authn issued at the last sign-in (`status.issuedGroups` 
 - **A change of the groups takes effect at the user's next sign-in**, then within seconds, for their other sessions too. To take a role away
   at once, in this order: first block the user or end their session at the identity provider, then remove the binding. In the other order a
   new sign-in can bring the binding back.
+- **The scheduled check goes by the same groups.** It removes the binding of an earlier role once the one of the present role is there, also while
+  Kyverno does not run, and it changes nothing where the groups are not known.
 - **After an unblock** the role comes with the next sign-in, because authn drops the list when it blocks. The reader binding comes back at once.
 - **Before the switch**, make sure every user has signed in since `people.includeGroups` is on. After it, the report names the users without a list.
 - **Way back:** empty `groupRoles`. The ConfigMap and `defaultRole` decide again; fill the ConfigMap right after, since its entries are refused before.

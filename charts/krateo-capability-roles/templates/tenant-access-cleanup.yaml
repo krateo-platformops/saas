@@ -9,7 +9,8 @@ Its ServiceAccount may list namespaces and RoleBindings (and, with tenantIdentit
   and delete RoleBindings of the names this chart generates. RBAC cannot look at labels, so the ValidatingAdmissionPolicy narrows this one
   account further: a RoleBinding in a tenant namespace that carries Kyverno's label of one of our two binding policies. Nothing else it could
   ever be granted on RBAC objects passes.
-  With tenantAdmin it may also get the one ConfigMap that lists the tenants' roles. With customRoles.enabled it may list and delete ClusterRoles,
+  With tenantAdmin it may also get the one ConfigMap that lists the tenants' roles, unless the roles come from the groups (tenantAdmin.groupRoles):
+  then it takes them from the Person objects, which it lists anyway. With customRoles.enabled it may list and delete ClusterRoles,
   and list the requests; the same policy then lets it delete a ClusterRole with the custom roles' prefix AND label only. ClusterRole
   tenant-access-check-probe is there for the question whether that policy holds: the check asks it before every run of that rule.
 resync (MutatingPolicy tenant-access-resync): after such a deletion, touches that namespace, and the binding policies evaluate it again.
@@ -115,7 +116,7 @@ subjects:
     namespace: {{ .Release.Namespace }}
 ---
 {{- end }}
-{{- if $ta.enabled }}
+{{- if and $ta.enabled (not $ta.groupRoles) }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -263,8 +264,12 @@ spec:
                 - {name: NAMES, value: {{ $names | toJson | quote }}}
                 - {name: PEOPLE_NS, value: {{ ternary .Values.tenantIdentity.peopleNamespace "" $person | quote }}}
                 {{- if $ta.enabled }}
+                {{- if $ta.groupRoles }}
+                - {name: GROUP_ROLES, value: {{ $ta.groupRoles | toJson | quote }}}
+                {{- else }}
                 - {name: LISTED_NS, value: {{ $listed.namespace | quote }}}
                 - {name: LISTED_NAME, value: {{ $listed.name | quote }}}
+                {{- end }}
                 - {name: ADMIN_POLICY, value: tenant-admin-binding}
                 - {name: ROLE_PREFIX, value: {{ .Values.aggregationRoles.namePrefix | quote }}}
                 - {name: ROLES, value: {{ $roles | toJson | quote }}}

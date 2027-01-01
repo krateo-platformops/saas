@@ -38,9 +38,10 @@ A=krateo-tenant-admin; R=krateo-tenant-reader
 { pe "$(pname open)" open Active; pe "$(pname block)" block Blocked; pe "$(pname twin)" somebody-else Blocked; pe person-0000000000000000 gone Blocked; pe "$(pname 'Odd Name@x')" 'Odd Name@x' Blocked; } | items > "$S/people.json"
 export TENANT_LABEL=krateo.io/tenant USER_LABEL=krateo.io/tenant-user USER_ANNOTATION=krateo.io/tenant-username RETRY_SLEEP=0
 export POLICIES='["tenant-admin-binding","krateo-tenant-reader-binding"]' NAMES='["krateo-tenant-reader","krateo-tenant-admin"]'
+CHECK="$HERE/../files/tenant-access-check.sh"
 # run [people namespace]: prints the exit status; the deletions are in $S/deleted, the run line in $S/line
 run() { rm -rf "$S/work" "$S/deleted" "$S/asked" "$S/read" "$S/dry"; mkdir "$S/work"; touch "$S/deleted" "$S/asked" "$S/read" "$S/dry"
-  PEOPLE_NS="${1:-}" WORK_DIR="$S/work" sh "$HERE/../files/tenant-access-check.sh" > "$S/out" 2> "$S/err"; local rc=$?; grep '"krateo.tenant-access.run"' "$S/out" > "$S/line"; echo $rc; }
+  PEOPLE_NS="${1:-}" WORK_DIR="$S/work" sh "$CHECK" > "$S/out" 2> "$S/err"; local rc=$?; grep '"krateo.tenant-access.run"' "$S/out" > "$S/line"; echo $rc; }
 who() { sort "$S/deleted" | xargs; }
 line() { jq -c "$1" "$S/line"; }
 MARKED="tenant-mark/$A tenant-mark/$R"; ALL="tenant-block/$A $MARKED tenant-odd/$A"
@@ -92,6 +93,53 @@ echo '{"kind": "Status"}' > "$S/listed.json"; expect "$(run authn-people)" 1 "an
 list "$LISTED"; touch "$S/absent-listed"; expect "$(run authn-people)" 0 "no such ConfigMap: success"; rm "$S/absent-listed"
 B="krateo-tenant-auditor"; expect "$(who)" "tenant-alien/$B tenant-both/$B $EVER" "everybody has the default then: the auditor role goes where the default is there"; expect "$(line '[.waiting,.unknownRoles]')" '[1,0]' "and waits where it is not"
 list '{}'; expect "$(run authn-people)" 0 "nobody is listed: success"; expect "$(who) $(line .waiting)" "tenant-alien/$B tenant-both/$B $EVER 1" "the same"
+echo; echo "== another role than the one of the person's groups =="
+LISTED_KEEP="$LISTED_NS"; unset LISTED_NS
+export GROUP_ROLES='[{"group":"/auditors","role":"auditor"},{"group":"/operators","role":"operator"},{"group":"/readers","role":"tenant-reader"}]'
+# hum <user> <more status> [object name] [state] [principal]: a Person with what authn says about the groups
+hum() { jq -nc --arg n "${3:-$(pname "$1")}" --arg u "$1" --arg s "${4:-Active}" --arg k "${5:-human}" --argjson m "$2" '{metadata: {name: $n}, spec: {username: $u}, status: ({state: $s, principal: $k} + $m)}'; }
+two() { role "$1" tenant-admin; role "$1" auditor; } # the old binding and the one of a new role
+{ for u in same both wait first deflt read twin nolist part idle none alias robot nil shut; do ns $u $u ""; done; ns bare bare ""; ns mark mark none; } | items > "$S/namespaces.json"
+# same: the role of the group only. both: old and new. wait: the old one only. first: in two groups, the first entry counts. deflt: in no group of the
+# list. read: the reader role is enough. twin: a second object with this username says something else. The next eight are not known: no list, a list
+# marked as incomplete, not active, no Person, only an object of another name, a machine, a list that is null. shut: blocked. bare: no binding.
+{ role same auditor; two both; role wait tenant-admin; role first auditor; role first operator; role deflt tenant-admin; role deflt operator; role read tenant-admin; role twin operator
+  for u in nolist part idle none alias robot nil; do two $u; done; role shut tenant-admin; role mark tenant-admin; } | items > "$S/rolebindings.json"
+L='{"issuedGroups": ["/tenants", "/auditors"]}'
+{ for u in same both wait alias; do case $u in alias) hum $u "$L" person-0000000000000000;; *) hum $u "$L";; esac; done; hum first '{"issuedGroups": ["/operators", "/auditors"]}'; hum deflt '{"issuedGroups": []}'
+  hum read '{"issuedGroups": ["/readers"], "issuedGroupsIncomplete": false}'; hum twin "$L" person-1111111111111111; hum twin '{"issuedGroups": ["/operators"]}'; hum nolist '{}'
+  hum part '{"issuedGroups": ["/auditors"], "issuedGroupsIncomplete": true}'; hum idle "$L" "" Inactive; hum robot "$L" "" Active service; hum nil '{"issuedGroups": null}'; hum shut "$L" "" Blocked; } | items > "$S/people.json"
+EVER="tenant-mark/$A tenant-shut/$A"; O=krateo-tenant-operator
+NOW="tenant-both/$A tenant-deflt/$O tenant-first/$O tenant-mark/$A tenant-read/$A tenant-shut/$A"
+expect "$(run authn-people)" 0 "roles from the groups: success"; expect "$(who)" "$NOW" "the old one goes where the new one is, and where the reader role is enough; nobody else loses one"
+expect "$(line '[.deleted,.waiting,.unknownRoles,.unknownGroups]')" '[6,1,0,7]' "the run line counts who waits and whose groups are not known"
+expect "$(grep '"krateo.tenant-access.waiting"' "$S/out" | jq -r '.namespace + "/" + .name + " " + .wanted' | xargs)" "tenant-wait/$A auditor" "who waits is named with the old binding and the wanted role"
+expect "$(grep '"krateo.tenant-access.unknown-groups"' "$S/out" | jq -c '[.count, .namespaces]')" '[7,["tenant-alias","tenant-idle","tenant-nil","tenant-nolist","tenant-none","tenant-part","tenant-robot"]]' "whose groups are not known is named, in one line; not a blocked one, and not one whose own Person is known"
+expect "$(grep -n '^rolebindings$\|^people$' "$S/read" | cut -d: -f2 | xargs) $(grep -c '^listed$' "$S/read")" "rolebindings people 0" "the Person objects are read after the bindings, and the list of roles is not read"
+echo 9 > "$S/fail-people"; expect "$(run authn-people)" 1 "Person objects unreadable: the run fails"; expect "$(who) $(line '[.unreadable,.waiting,.unknownGroups]')" "tenant-mark/$A [[\"people\"],0,0]" "no role is judged, and the mark still counts"; rm "$S/fail-people"
+expect "$(run)" 1 "no namespace of Person objects given: the run fails"; expect "$(who) $(line .unreadable)" "tenant-mark/$A [\"people\"]" "and no role is judged"
+cp "$S/people.json" "$S/keep"; echo '{"items": []}' > "$S/people.json"; expect "$(run authn-people)" 0 "no Person at all: success"; expect "$(who) $(line .unknownGroups)" "tenant-mark/$A 15" "nothing is known, so nothing changes"; cp "$S/keep" "$S/people.json"
+expect "$(GROUP_ROLES='[{"group":"/auditors","role":"emperor"}]' run authn-people)" 0 "a role the chart does not know: success"; expect "$(line .unknownRoles) $(grep -c "tenant-both\|tenant-wait" "$S/deleted")" "4 0" "counted by the user's own Person, and nothing changes there"
+expect "$(GROUP_ROLES='not json' run authn-people)" 1 "PLANTED: groups that are no JSON fail the run"; expect "$(who)" "$EVER" "and no role is judged"
+# Faults planted in a copy of the script. Each must delete a binding that stays above; a fault that changes nothing would mean that the rows are blind.
+REAL="$CHECK"
+fault() { # fault <what> <text> <replacement> <the binding that wrongly goes>
+  python3 -I - "$REAL" "$S/faulty.sh" "$2" "$3" <<'PY' || { echo "FAIL  PLANTED $1: the text to change is not there exactly once"; FAILS=$((FAILS+1)); return; }
+import sys
+text = open(sys.argv[1]).read()
+if text.count(sys.argv[3]) != 1: sys.exit(1)
+open(sys.argv[2], "w").write(text.replace(sys.argv[3], sys.argv[4]))
+PY
+  CHECK="$S/faulty.sh"; run authn-people > /dev/null; CHECK="$REAL"; expect "$(grep -cx "$4" "$S/deleted")" 1 "PLANTED $1: seen, $4 goes wrongly"; }
+fault "the mark for an incomplete list is ignored" ' and (.status.issuedGroupsIncomplete // false) == false' '' "tenant-part/$A"
+fault "a missing list counts as an empty one" 'map(select((.status.issuedGroups | type) == "array"' 'map(.status.issuedGroups //= [] | select(true' "tenant-nolist/krateo-tenant-auditor"
+fault "the object's name is not asked" 'if [ -n "$groups" ] && ! named; then' 'if false; then' "tenant-alias/$A"
+fault "the order of the entries is turned round" 'first($groups[] |' 'last($groups[] |' "tenant-first/krateo-tenant-auditor"
+fault "the new binding is not waited for" 'if [ "$(get .there)" != true ] &&' 'if false &&' "tenant-wait/$A"
+fault "the groups are not looked at" 'if $groups == null then {want' 'if true then {want' "tenant-both/krateo-tenant-auditor"
+expect "$(run authn-people)" 0 "control: the script itself again: success"; expect "$(who)" "$NOW" "and the same deletions as before"
+export LISTED_NS="$LISTED_KEEP"; unset GROUP_ROLES
+
 echo; echo "== custom roles whose request is gone =="
 unset LISTED_NS; P=krateo-custom-role-; export CUSTOM_NS=krateo-custom-roles CUSTOM_PREFIX=$P PROBE=the-probe REFUSAL="krateo: may only delete a custom role"
 cr() { jq -nc --arg n "$1" --arg l "$2" '{metadata: {name: $n, uid: ("uid-" + $n), resourceVersion: "3", labels: {($l): "true"}}}'; }

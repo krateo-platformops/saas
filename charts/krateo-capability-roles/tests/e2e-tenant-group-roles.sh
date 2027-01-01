@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The tenant role from the user's groups (tenantAdmin.groupRoles), end to end on a disposable kind cluster: first entry that fits, the default,
-# what is not known changes nothing, one touch per change of the groups, the roles ConfigMap refused, and what the example capabilities allow.
+# what is not known changes nothing, one touch per change of the groups, the roles ConfigMap refused, what the example capabilities allow, and the
+# scheduled check going by the same groups, without Kyverno too.
 #   KUBECONFIG=<disposable kind cluster> tests/e2e-tenant-group-roles.sh        (AUTHN_CRDS = version of the authn-crds chart)
 # The Person objects are written by this script, in the form authn gives them; no authn runs here.
 set -uo pipefail
@@ -9,7 +10,7 @@ CHART="$(cd "$(dirname "$0")/.." && pwd)"; SAAS="$(cd "$CHART/../.." && pwd)"
 case "$(kubectl config current-context 2>/dev/null)" in kind-*) ;; *) echo "refusing: not a kind cluster"; exit 2;; esac
 S="$(mktemp -d)"; trap 'rm -rf "$S"' EXIT
 export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data"
-NS=authn-people; FAILS=0; AUTHN_CRDS="${AUTHN_CRDS:-0.122.0}"; CRD=people.person.authn.krateo.io
+NS=authn-people; JOB=tenant-access-check; SUSPEND=true; FAILS=0; AUTHN_CRDS="${AUTHN_CRDS:-0.122.0}"; CRD=people.person.authn.krateo.io
 T0=$(date +%s); step() { echo; echo "== [$(( $(date +%s) - T0 ))s] $* =="; }
 k() { kubectl "$@"; }
 expect() { if [ "$1" = "$2" ]; then echo "PASS  $3 ($1)"; else echo "FAIL  $3 (got '$1', want '$2')"; FAILS=$((FAILS+1)); fi; }
@@ -48,8 +49,8 @@ tenantAdmin:
     - {group: /operators, role: operator}
 YAML
 try() { helm upgrade --install cr "$CHART" -f "$CHART/tests/fixtures/tenant-capabilities.yaml" "$@" --wait >"$S/cr.log" 2>&1 || return 1
-  # Here the policies are tested alone: the scheduled check would make up for what they miss.
-  k patch cronjob tenant-access-check --type merge -p '{"spec":{"suspend":true}}' >/dev/null; }
+  # Up to step 7 the policies are tested alone: the scheduled check would make up for what they miss. Step 8 is about the check.
+  k patch cronjob $JOB --type merge -p "{\"spec\":{\"suspend\":$SUSPEND,\"successfulJobsHistoryLimit\":200,\"failedJobsHistoryLimit\":200}}" >/dev/null; }
 cr() { try -f "$S/groups.yaml" "$@" || { echo "FAIL  the chart does not install"; tail -5 "$S/cr.log"; FAILS=$((FAILS+1)); }; }
 said() {
   k get policyreports,clusterpolicyreports -A -o json 2>/dev/null | jq -r --arg n "tenant-$1" '[.items[] | (.scope.name // "") as $s | .results[]?
@@ -146,5 +147,74 @@ for u in ann ben cat; do expect "$(by $u tenant-$u)" "no no no" "$u ($(roles $u)
 echo '{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": {"name": "every-kind", "namespace": "tenant-cat"}, "rules": [{"apiGroups": ["composition.krateo.io"], "resources": ["*"], "verbs": ["*"]}]}' > "$S/every.json"
 k create -f "$S/every.json" >/dev/null; k -n tenant-cat create rolebinding every-kind --role every-kind --user cat >/dev/null; for _ in $(seq 1 30); do [ "$(can cat create $P)" = yes ] && break; sleep 1; done
 expect "$(can cat create $P) $(can cat delete $P)" "yes yes" "control: a grant on every kind of compositions reaches cat"; expect "$(by cat tenant-cat)" "no no no" "and does not bring the right by name"
+
+step "8. the scheduled check goes by the same groups"
+# Kyverno's default scan interval from here on (1 hour), so that no scan does the check's work.
+kk() { kubectl -n kyverno "$@"; }
+kk set env deploy/kyverno-background-controller BACKGROUND_SCAN_INTERVAL- >/dev/null; kk rollout status deploy/kyverno-background-controller --timeout=180s >/dev/null
+expect "$(kk get deploy kyverno-background-controller -o yaml | grep -c BACKGROUND_SCAN_INTERVAL)" 0 "the scan interval is the default"
+scale() { kk scale "deploy/kyverno-$1-controller" --replicas="$2" >/dev/null
+  if [ "$2" = 0 ]; then for _ in $(seq 1 120); do [ "$(kk get pod -l "app.kubernetes.io/component=$1-controller" -o name | wc -l | tr -d ' ')" = 0 ] && return; sleep 1; done; echo "FAIL  $1 is still running"; FAILS=$((FAILS+1))
+  else kk rollout status "deploy/kyverno-$1-controller" --timeout=180s >/dev/null; fi; }
+hooks() { k get validatingwebhookconfiguration,mutatingwebhookconfiguration -o json | jq -r '[.items[] | .metadata.name as $c | .webhooks[]? | $c + "/" + .name] | sort | join(" ")'; }
+last() { k get cronjob $JOB -o jsonpath="{.status.$1}" 2>/dev/null; }
+newer() { local a b; a="$(last "$1")"; for _ in $(seq 1 180); do b="$(last "$1")"; [ -n "$b" ] && [ "$b" != "$a" ] && return 0; sleep 1; done; echo "FAIL  the check had no new $1"; FAILS=$((FAILS+1)); return 1; }
+ran() { newer lastSuccessfulTime; }
+tried() { newer lastScheduleTime; for _ in $(seq 1 90); do [ -z "$(last active)" ] && break; sleep 1; done; }
+# logs: everything the newest run with a run line said; said_run <jq>: that of its run line
+logs() { local p; for p in $(k get pod -l "app.kubernetes.io/name=$JOB" -o json | jq -r '.items | sort_by(.metadata.creationTimestamp) | reverse[] | .metadata.name'); do
+  k logs "$p" > "$S/run.log" 2>/dev/null; grep -q '"krateo.tenant-access.run"' "$S/run.log" && { cat "$S/run.log"; return; }; done; }
+said_run() { logs | grep '^{' | jq -c "select(.event == \"krateo.tenant-access.run\") | $1"; }
+deletions() { for p in $(k get pod -l "app.kubernetes.io/name=$JOB" -o name); do k logs "$p" 2>/dev/null; done | grep '^{' | jq -s --arg n "tenant-$1" --arg r "$2" '[.[] | select(.event == "krateo.tenant-access.deleted" and .namespace == $n and .reason == $r)] | length'; }
+# turns <user> <role> <seconds>: until that is the only role; prints "yes" and how often there was no role at all
+turns() { local n=0 r="" _; for _ in $(seq 1 "$3"); do r="$(roles "$1")"; [ "$r" = - ] && n=$((n+1)); [ "$r" = "$2" ] && { echo "yes $n"; return; }; sleep 1; done; echo "no $n ($r)"; }
+stays() { local e=$(( $(date +%s) + $3 )) n=0; while [ "$(date +%s)" -lt $e ]; do [ "$(roles "$1")" = "$2" ] || n=$((n+1)); sleep 2; done; echo $n; } # how often it was anything else
+all_uids() { for u in ann ben cat dot new; do uids $u; done | xargs; }
+SA=system:serviceaccount:default:$JOB; may() { k auth can-i "$1" "$2" -n "$3" --as=$SA 2>/dev/null; }
+SUSPEND=false; CHECKED=(--set tenantAccessCleanup.everyMinutes=1); cr "${CHECKED[@]}"
+expect "$(roles ann) $(roles ben) $(roles cat) $(roles dot) $(roles new)" "auditor operator read-only tenant-admin tenant-admin" "control: three roles from groups, two defaults"; U="$(all_uids)"
+ran; ran; expect "$(all_uids)" "$U" "two runs later: the same binding objects"; expect "$(said_run '[.result,.deleted,.waiting,.unknownGroups]')" '["success",0,0,0]' "nothing to do, and everybody's groups are known"
+expect "$(may get configmaps/tenant-roles krateo-system) $(may list people.person.authn.krateo.io $NS) $(may get people.person.authn.krateo.io $NS) $(may get secrets krateo-system)" "no yes no no" "the account lists the Person objects, and may not read the roles ConfigMap"
+# The same Job with other groups: nobody is in one of them, so everybody should have the default.
+k create job planted --from=cronjob/$JOB --dry-run=client -o json | jq '(.spec.template.spec.containers[0].env[] | select(.name == "GROUP_ROLES") | .value) = "[{\"group\":\"/nobody\",\"role\":\"operator\"}]" | .metadata.ownerReferences = []' | k create -f - >/dev/null
+k wait --for=condition=Complete job/planted --timeout=120s >/dev/null; expect "$(k logs job/planted | tail -1 | jq -c '[.result,.deleted,.waiting]')" '["success",0,3]' "PLANTED: with other groups the same check counts three wrong roles"; expect "$(all_uids)" "$U" "and still takes nobody's only role"
+
+step "8a. another group while the background controller is away: the old role waits for the new one"
+scale background 0; person ben Active '{"issuedGroups": ["/auditors"]}'; ran; ran
+expect "$(roles ben)" operator "ben: the old role stays, nobody is without one"; expect "$(said_run '[.result,.waiting]')" '["success",1]' "and the run line says that one waits"
+expect "$(logs | grep '^{' | jq -r 'select(.event == "krateo.tenant-access.waiting") | .namespace + "/" + .name + " " + .wanted')" "tenant-ben/krateo-tenant-operator auditor" "and names the old binding"
+scale background 1; expect "$(turns ben auditor 300)" "yes 0" "ben: the controller is back: the new role alone, and never none"; expect "$(stays ben auditor 90)" 0 "ben: no other role seen again"
+
+step "8b. an old binding beside the new one, without any of Kyverno's controllers"
+# What is left when the removal was missed. A label of Kyverno can be set by hand only while its webhooks are away.
+H="$(hooks)"; for c in background admission reports; do scale $c 0; done; k delete validatingwebhookconfiguration,mutatingwebhookconfiguration -l webhook.kyverno.io/managed-by=kyverno >/dev/null 2>&1
+person ben Active '{"issuedGroups": ["/auditors"], "issuedGroupsIncomplete": true}'
+k -n tenant-ben create rolebinding krateo-tenant-operator --clusterrole krateo-role-operator --user ben >/dev/null; k -n tenant-ben label rolebinding krateo-tenant-operator generate.kyverno.io/policy-name=tenant-admin-binding >/dev/null
+expect "$(roles ben)" "auditor operator" "control: both are there"; N="$(deletions ben role)"; ran; ran
+expect "$(roles ben)" "auditor operator" "ben, groups not known: both stay"; expect "$(said_run '[.result,.unknownGroups]')" '["success",1]' "and the run counts it"
+person ben Active '{"issuedGroups": ["/auditors"]}'; expect "$(turns ben auditor 150)" "yes 0" "ben, known again: the old one goes"; expect "$(( $(deletions ben role) - N ))" 1 "and it was the check that deleted it"
+for c in admission background reports; do scale $c 1; done; for _ in $(seq 1 120); do [ "$(hooks)" = "$H" ] && break; sleep 1; done; expect "$(hooks)" "$H" "control: Kyverno's webhooks are complete again"
+expect "$(stays ben auditor 120)" 0 "ben: with Kyverno back, no other role"
+
+step "8c. what is not known changes nothing while the check runs"
+person new Active '{"issuedGroups": ["/operators"]}'; expect "$(turns new operator 120)" "yes 0" "control: new has a role from a group"; ran; U="$(all_uids)"
+person ann Active; person ben Active '{"issuedGroups": ["/operators"], "issuedGroupsIncomplete": true}'; person cat Reserved '{"issuedGroups": []}'; k -n $NS delete people "$(pname new)" >/dev/null
+ran; ran; ran; expect "$(all_uids)" "$U" "no list, an incomplete one, not active, no Person: three runs later the same binding objects"
+expect "$(said_run '[.result,.deleted,.waiting,.unknownGroups]')" '["success",0,0,4]' "the run counts four, and is no failure"
+expect "$(logs | grep '^{' | jq -c 'select(.event == "krateo.tenant-access.unknown-groups") | .namespaces')" '["tenant-ann","tenant-ben","tenant-cat","tenant-new"]' "and names them"
+PR=krateo-capability-roles:tenant-access-check; k -n $NS get rolebinding $PR -o json | jq 'del(.metadata.uid,.metadata.resourceVersion,.metadata.creationTimestamp,.metadata.managedFields)' > "$S/pr.json"
+k -n $NS delete rolebinding $PR >/dev/null; person ann Active '{"issuedGroups": ["/auditors"]}'; tried; tried
+expect "$(said_run '[.result,.unreadable,.deleted]')" '["failed",["people"],0]' "the Person objects are not readable: the run fails and says so"; expect "$(all_uids)" "$U" "and nobody's role changes"
+k create -f "$S/pr.json" >/dev/null; person cat Active '{"issuedGroups": ["/read-only"]}'; person new Active '{"issuedGroups": []}'; person ben Active '{"issuedGroups": ["/operators"]}'
+expect "$(turns new tenant-admin 150)" "yes 0" "control: known again, new follows"; expect "$(turns ben operator 150)" "yes 0" "control: and ben"; ran; expect "$(roles ann) $(roles cat)" "auditor read-only" "ann and cat keep theirs"; expect "$(said_run '[.result,.unknownGroups]')" '["success",0]' "and everybody is known again"
+
+step "8d. Blocked ends the role without the background controller, and is not counted as unknown"
+scale background 0; person dot Blocked; expect "$(becomes dot - 150)" - "dot, blocked: no role"; ran; expect "$(said_run '[.result,.unknownGroups]')" '["success",0]' "and nobody is unknown"
+scale background 1; expect "$(stays dot - 60)" 0 "dot: nothing comes back"; person dot Active '{"issuedGroups": []}'; expect "$(becomes dot tenant-admin)" tenant-admin "dot, signed in again: the default"
+
+step "8e. to the list and back to the groups, with the check running"
+try -f "$S/list.yaml" "${CHECKED[@]}"; expect $? 0 "groupRoles taken out"; expect "$(turns ann tenant-admin 180)" "yes 0" "ann: the default, and never none"; expect "$(turns ben tenant-admin 180)" "yes 0" "ben: the default, and never none"
+expect "$(may get configmaps/tenant-roles krateo-system)" yes "the account may read the list again"; ran; expect "$(said_run '[.result,.waiting,.unknownGroups]')" '["success",0,0]' "and the check goes by the list"
+cr "${CHECKED[@]}"; expect "$(turns ann auditor 180)" "yes 0" "ann: the role of the group again, and never none"; expect "$(turns ben operator 180)" "yes 0" "ben: too"; ran; ran; expect "$(roles ann) $(roles ben) $(roles cat) $(roles dot) $(roles new)" "auditor operator read-only tenant-admin tenant-admin" "two runs later: unchanged"
 
 echo; [ "$FAILS" = 0 ] && { echo "tenant group roles: ALL PASS"; exit 0; } || { echo "tenant group roles: $FAILS FAILED"; exit 1; }
