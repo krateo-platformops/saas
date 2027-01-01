@@ -584,6 +584,8 @@ The roles get their contents from `capabilities`. `tests/fixtures/tenant-capabil
 `platform-order` (order, change and delete the kinds you name: `tenant-admin`, `org-admin`), `configuration-read` (read those orders: `auditor`,
 `read-only`, `operator`) and `members-read` (see the RoleBindings of the namespace: `tenant-admin`, `org-admin`, `auditor`).
 
+- `platform-order` also carries create, update and delete on the same kinds in the API group `access.krateo.io`. No such kind exists; it is a right
+  by name that an admission policy can ask for when one of these kinds is written. Without such a policy it has no effect.
 - Name each kind. A role granted in another user's namespace gives the same rights there, ordering included.
 - An order may be read by everybody who may read its kind, so an order must not hold a password or a token.
 - Rights add up: if something else already lets a tenant user order, leaving `platform-order` out of a role takes nothing away.

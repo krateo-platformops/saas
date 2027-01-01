@@ -6,6 +6,8 @@ capabilities:
     aggregateTo: [tenant-admin, org-admin]
     rules:
       - {apiGroups: [composition.krateo.io], resources: [platforms], verbs: [get, list, watch, create, update, patch, delete]}
+      # A right by name only, no such kind exists: an admission policy can ask for it when one of these kinds is written.
+      - {apiGroups: [access.krateo.io], resources: [platforms], verbs: [create, update, delete]}
   - id: configuration-read
     title: Read the orders
     aggregateTo: [auditor, read-only, operator]

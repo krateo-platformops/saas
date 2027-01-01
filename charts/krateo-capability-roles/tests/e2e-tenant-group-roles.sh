@@ -47,7 +47,9 @@ tenantAdmin:
     - {group: /auditors, role: auditor}
     - {group: /operators, role: operator}
 YAML
-try() { helm upgrade --install cr "$CHART" -f "$CHART/tests/fixtures/tenant-capabilities.yaml" "$@" --wait >"$S/cr.log" 2>&1; }
+try() { helm upgrade --install cr "$CHART" -f "$CHART/tests/fixtures/tenant-capabilities.yaml" "$@" --wait >"$S/cr.log" 2>&1 || return 1
+  # Here the policies are tested alone: the scheduled check would make up for what they miss.
+  k patch cronjob tenant-access-check --type merge -p '{"spec":{"suspend":true}}' >/dev/null; }
 cr() { try -f "$S/groups.yaml" "$@" || { echo "FAIL  the chart does not install"; tail -5 "$S/cr.log"; FAILS=$((FAILS+1)); }; }
 said() {
   k get policyreports,clusterpolicyreports -A -o json 2>/dev/null | jq -r --arg n "tenant-$1" '[.items[] | (.scope.name // "") as $s | .results[]?
@@ -136,5 +138,12 @@ expect "$(all cat)" "no no no yes no no no" "read-only: read the orders"
 expect "$(can dot create $P tenant-ann)" no "tenant-admin of one namespace: nothing in another"
 k -n tenant-ann create rolebinding granted --clusterrole krateo-role-tenant-admin --user dot >/dev/null
 expect "$(can dot create $P tenant-ann)" yes "granted tenant-admin in another namespace: ordering there too"
+# The right by name in access.krateo.io goes with ordering only, and "every kind of compositions" does not contain it.
+A=platforms.access.krateo.io; by() { echo "$(can "$1" create $A "$2") $(can "$1" update $A "$2") $(can "$1" delete $A "$2")"; }
+expect "$(by dot tenant-dot)" "yes yes yes" "tenant-admin: the right by name for a write"; expect "$(by dot tenant-ann)" "yes yes yes" "and where the role was granted"
+for u in ann ben cat; do expect "$(by $u tenant-$u)" "no no no" "$u ($(roles $u)): not"; done
+echo '{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": {"name": "every-kind", "namespace": "tenant-cat"}, "rules": [{"apiGroups": ["composition.krateo.io"], "resources": ["*"], "verbs": ["*"]}]}' > "$S/every.json"
+k create -f "$S/every.json" >/dev/null; k -n tenant-cat create rolebinding every-kind --role every-kind --user cat >/dev/null; for _ in $(seq 1 30); do [ "$(can cat create $P)" = yes ] && break; sleep 1; done
+expect "$(can cat create $P) $(can cat delete $P)" "yes yes" "control: a grant on every kind of compositions reaches cat"; expect "$(by cat tenant-cat)" "no no no" "and does not bring the right by name"
 
 echo; [ "$FAILS" = 0 ] && { echo "tenant group roles: ALL PASS"; exit 0; } || { echo "tenant group roles: $FAILS FAILED"; exit 1; }
