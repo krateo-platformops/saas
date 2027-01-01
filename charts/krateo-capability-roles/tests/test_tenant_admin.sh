@@ -99,7 +99,7 @@ helm template cr "$CHART" --set tenantIdentity.peopleNamespace=authn-people > "$
 helm template cr "$CHART" --set tenantAccessCleanup.enabled=false > "$WORK/off.yaml"
 helm template cr "$CHART" --set tenantIdentity.source=person --set tenantIdentity.peopleNamespace=authn-people > "$WORK/person.yaml"
 python3 -I - "$WORK/default.yaml" "$WORK/report.yaml" "$WORK/person.yaml" "$CHART/../../policies/kyverno/kyverno-values.yaml" "$WORK/off.yaml" <<'PY'
-import sys, yaml
+import json, sys, yaml
 def load(p): return {(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(open(p)) if d}
 default, report, person, off = (load(p) for p in (*sys.argv[1:4], sys.argv[5]))
 REPORT, RESYNC, BIND = ("ValidatingPolicy", "tenant-identity-report"), ("MutatingPolicy", "tenant-person-resync"), ("GeneratingPolicy", "tenant-admin-binding")
@@ -108,7 +108,7 @@ NAME = "krateo-capability-roles:kyverno-people"
 NAMED, CHECK, VAP = "tenant-access-check", "krateo-capability-roles:tenant-access-check", "krateo-tenant-access-check"
 JOB, THEIRS = ("CronJob", NAMED), {("Role", CHECK), ("RoleBinding", CHECK)}
 PARTS = {JOB, ("ServiceAccount", NAMED), ("ConfigMap", NAMED), ("ClusterRole", CHECK), ("ClusterRoleBinding", CHECK), ("ValidatingAdmissionPolicy", VAP),
-         ("ValidatingAdmissionPolicyBinding", VAP), ("MutatingPolicy", "tenant-access-resync")}
+         ("ValidatingAdmissionPolicyBinding", VAP), ("MutatingPolicy", "tenant-access-resync"), ("Role", CHECK + "-roles"), ("RoleBinding", CHECK + "-roles")}
 LIST = "krateo-capability-roles:kyverno-rolebindings"
 RIGHT = {("Role", NAME), ("RoleBinding", NAME), ("ClusterRole", LIST), ("ClusterRoleBinding", LIST)}
 def must(ok, what):
@@ -149,12 +149,21 @@ must(rights(default) and rights(person), "the scheduled check may list namespace
 loose = yaml.safe_load(yaml.safe_dump(default[("ClusterRole", CHECK)])); del loose["rules"][2]["resourceNames"]
 must(not rights({("ClusterRole", CHECK): loose}), "PLANTED: the same check refuses the right without names")
 must(person[("Role", CHECK)]["rules"] == [{"apiGroups": ["person.authn.krateo.io"], "resources": ["people"], "verbs": ["list"]}] and person[("Role", CHECK)]["metadata"]["namespace"] == "authn-people", "with source person it may list Person objects in the one namespace, and nothing more")
+def reads_list(d): r = d[("Role", CHECK + "-roles")]; return r["metadata"]["namespace"] == "krateo-system" and r["rules"] == [{"apiGroups": [""], "resources": ["configmaps"], "resourceNames": ["tenant-roles"], "verbs": ["get"]}]
+must(reads_list(default) and reads_list(person), "it may read the one ConfigMap with the listed roles, and no other")
+loose = yaml.safe_load(yaml.safe_dump(default[("Role", CHECK + "-roles")])); del loose["rules"][0]["resourceNames"]
+must(not reads_list({("Role", CHECK + "-roles"): loose}), "PLANTED: the same check refuses the right without the name")
+policy = {x["name"]: x["expression"] for x in default[BIND]["spec"]["variables"]}
+e = env(default)
+must(sorted(json.loads(e["ROLES"])) == sorted(json.loads(policy["roles"])) and json.dumps(e["DEFAULT_ROLE"]) in policy["role"] and json.dumps(e["ROLE_PREFIX"]) in policy["bindings"]
+     and json.dumps(e["LISTED_NAME"]) in policy["tenantRoles"] and json.dumps(e["LISTED_NS"]) in policy["tenantRoles"] and json.dumps(e["READER_ROLE"]) in policy["bindings"] and e["ADMIN_POLICY"] == BIND[1],
+     "the scheduled check judges the role by the policy's own list, default, prefix and ConfigMap")
 job = default[JOB]["spec"]
 must(job["concurrencyPolicy"] == "Forbid" and job["startingDeadlineSeconds"] == 60 and job["jobTemplate"]["spec"]["activeDeadlineSeconds"] == 240 and job["jobTemplate"]["spec"]["backoffLimit"] == 0, "one run at a time, with a deadline")
 must(job["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["resources"]["limits"] == {"memory": "256Mi"}, "the memory limit of a run is the value's")
 asks = lambda d: [e["value"] for e in d[JOB]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"] if e["name"] == "PEOPLE_NS"]
 must(asks(default) == [""] and asks(person) == ["authn-people"], "the scheduled check asks for Person objects with source person only")
-must(set(default) - set(off) == PARTS and all(default[k] == v for k, v in off.items()), "switched off, exactly these eight objects are missing")
+must(set(default) - set(off) == PARTS and all(default[k] == v for k, v in off.items()), "switched off, exactly these ten objects are missing")
 must(not [k for k in default if k[0] == "DeletingPolicy"], "no DeletingPolicy at the defaults")
 must(ended(person[BIND]) == ended(person[READER]) == ended(person[REPORT]) == ended(report[REPORT]) == [mark + " || variables.isBlockedPerson"], "source person: the label or a blocked person, the same words in both bindings and the report")
 must(keeps(person[BIND]), "source person: not blocked, and active or already bound, no Secret, and no match condition about the Person")

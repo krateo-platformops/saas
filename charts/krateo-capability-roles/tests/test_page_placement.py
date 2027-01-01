@@ -51,8 +51,9 @@ def placement(label, ds, page_ns=PAGE_NS):
     check(all(d["metadata"].get("namespace") == page_ns for d in objs), f"{label}: every widget and RESTAction is in {page_ns}")
     check(not [d for d in ds if is_portal(d) and d["metadata"].get("namespace") == "krateo-system"], f"{label}: no widget or RESTAction in krateo-system")
     left = sorted((d["kind"], d["metadata"]["name"]) for d in ds if d["metadata"].get("namespace") == "krateo-system")
-    # The scheduled check of the access label (tenantAccessCleanup) is no portal object: it runs where the release is.
-    check(left == [(k, "tenant-access-check") for k in ("ConfigMap", "CronJob", "ServiceAccount")], f"{label}: nothing namespaced is left in krateo-system but the scheduled check ({left})")
+    # The scheduled check (tenantAccessCleanup) is no portal object: it runs where the release is.
+    own = [(k, "tenant-access-check") for k in ("ConfigMap", "CronJob", "ServiceAccount")] + [(k, "krateo-capability-roles:tenant-access-check-roles") for k in ("Role", "RoleBinding")]
+    check(left == sorted(own), f"{label}: nothing namespaced is left in krateo-system but the scheduled check ({left})")
     have = {(d["metadata"]["namespace"], d["metadata"]["name"]) for d in objs}
     refs = []
     for d in ds:

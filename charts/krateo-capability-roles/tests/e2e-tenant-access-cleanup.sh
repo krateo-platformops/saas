@@ -2,7 +2,8 @@
 # The scheduled check of the access label (tenantAccessCleanup), end to end on a disposable kind cluster: what the two binding policies did not
 # remove is deleted and STAYS away, with Kyverno's default scan interval (1 hour), so no scan helps here; it comes back when access does, and is
 # allowed again; nothing else is deleted or written; an outage of the API server or unreadable Person objects stop one run and not the next;
-# replacing the chart by a previous release leaves nothing of it behind.
+# a lowered role goes once the new one is there; a custom role goes with its request, and only while the admission policy holds; replacing the chart
+# by a previous release leaves nothing of it behind.
 #   KUBECONFIG=<disposable kind cluster> tests/e2e-tenant-access-cleanup.sh        (needs docker: one step stops the API server of the node)
 #   STAY = seconds the bindings are watched afterwards (default 180), PREVS = previous releases to go back to
 set -uo pipefail
@@ -12,7 +13,7 @@ CONTEXT="$(kubectl config current-context 2>/dev/null)"; case "$CONTEXT" in kind
 NODE="${CONTEXT#kind-}-control-plane"
 S="$(mktemp -d)"; trap 'rm -rf "$S"' EXIT
 export HELM_CONFIG_HOME="$S/helm/config" HELM_CACHE_HOME="$S/helm/cache" HELM_DATA_HOME="$S/helm/data"
-NS=authn-people; FAILS=0; STAY="${STAY:-180}"; PREVS="${PREVS:-v0.11.0 v0.14.0}"; ADMIN=krateo-tenant-admin; READER=krateo-tenant-reader
+NS=authn-people; FAILS=0; STAY="${STAY:-180}"; PREVS="${PREVS:-v0.11.0 v0.14.0 v0.15.0}"; ADMIN=krateo-tenant-admin; READER=krateo-tenant-reader
 JOB=tenant-access-check; RN=default; RIGHT=krateo-capability-roles:tenant-access-check; SA="system:serviceaccount:$RN:$JOB"; POLICY=krateo-tenant-access-check
 T0=$(date +%s); step() { echo; echo "== [$(( $(date +%s) - T0 ))s] $* =="; }
 k() { kubectl "$@"; }; kk() { kubectl -n kyverno "$@"; }
@@ -175,15 +176,94 @@ k -n $NS delete people "$(pname ada)" >/dev/null; B="$(last lastSuccessfulTime)"
 expect "$(pair ada)" "$ADA" "ada: no Person, nothing is deleted"; scale background 1; expect "$(returns 60 fred)" 0 "fred: nothing comes back"
 person fred Active; back fred "unblocked"
 
-step "8. off, and back to a previous release: nothing of it is left"
-left() { { k get cronjob,sa,configmap $JOB -o name; k get mutatingpolicy tenant-access-resync -o name; k get clusterrole,clusterrolebinding $RIGHT -o name; k get validatingadmissionpolicy,validatingadmissionpolicybinding $POLICY -o name; } 2>/dev/null | wc -l | tr -d ' '; }
+step "8. a lowered role: the old binding waits for the new one, and goes"
+roles() { local r; r="$(k -n "tenant-$1" get rolebinding -l generate.kyverno.io/policy-name=tenant-admin-binding -o json 2>/dev/null | jq -r '[.items[].roleRef.name | sub("^krateo-role-"; "")] | sort | join(" ")')"; echo "${r:--}"; }
+# turns <user> <role> <seconds>: until that is the only role; prints "yes" and how often there was no role at all
+turns() { local n=0 r="" _; for _ in $(seq 1 "$3"); do r="$(roles "$1")"; [ "$r" = - ] && n=$((n+1)); [ "$r" = "$2" ] && { echo "yes $n"; return; }; sleep 1; done; echo "no $n ($r)"; }
+lists() { k -n krateo-system create configmap tenant-roles "$@" --dry-run=client -o yaml | k apply -f - >/dev/null 2>&1; expect $? 0 "control: the list is written ($*)"; }
+cr; for u in cleo ada; do expect "$(roles $u)" tenant-admin "control: $u has the default role"; done
+scale background 0; lists --from-literal=cleo=auditor; ran; ran
+expect "$(roles cleo)" tenant-admin "cleo: lowered without the background controller: the old role stays, nobody is without one"
+expect "$(k logs "$(newest)" 2>/dev/null | tail -1 | jq -c '[.result,.waiting]')" '["success",1]' "and the run line says that one waits"
+expect "$(k logs "$(newest)" 2>/dev/null | jq -r 'select(.event == "krateo.tenant-access.waiting") | .namespace + "/" + .name + " " + .wanted')" "tenant-cleo/$ADMIN auditor" "and names the old binding"
+scale background 1; expect "$(turns cleo auditor 300)" "yes 0" "cleo: the controller is back: the new role alone, and never none"
+( sleep 1; lists --from-literal=cleo=auditor --from-literal=ada=operator > "$S/lists.out" ) & kk rollout restart deploy/kyverno-background-controller >/dev/null; wait $!; cat "$S/lists.out"
+kk rollout status deploy/kyverno-background-controller --timeout=180s >/dev/null; expect "$(turns ada operator 300)" "yes 0" "ada: lowered during a restart: the new role alone, and never none"
+W=0; E=$(( $(date +%s) + STAY )); while [ "$(date +%s)" -lt $E ]; do [ "$(roles cleo) $(roles ada)" = "auditor operator" ] || W=$((W+1)); sleep 2; done; expect $W 0 "both: no other role seen again in $STAY s"
+echo "MEASURED old bindings deleted by the check: $(lines | jq -s '[.[] | select(.reason == "role")] | length')"
+expect "$(k auth can-i get configmaps -n krateo-system --as=$SA 2>/dev/null) $(k auth can-i get configmaps/tenant-roles -n krateo-system --as=$SA 2>/dev/null) $(k auth can-i list configmaps -n krateo-system --as=$SA 2>/dev/null)" "no yes no" "the account may read that one ConfigMap"
+lists --from-literal=cleo=tenant-admin --from-literal=ada=tenant-admin; for u in cleo ada; do expect "$(turns $u tenant-admin 300)" "yes 0" "$u: raised again"; done; k -n krateo-system delete configmap tenant-roles >/dev/null
+
+step "9. custom roles: gone with their request, and only while the admission policy holds"
+CRNS=krateo-custom-roles; CP=krateo-custom-role-; TARGET=$RIGHT-probe
+k apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: List
+items:
+  - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: e2e-custom-background}, rules: [{apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [get, list, watch, create, update, delete, escalate]}]}
+  - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRole, metadata: {name: e2e-custom-cleanup}, rules: [{apiGroups: [rbac.authorization.k8s.io], resources: [clusterroles], verbs: [get, list, watch, delete]}]}
+  - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: e2e-custom-background}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: e2e-custom-background}, subjects: [{kind: ServiceAccount, name: kyverno-background-controller, namespace: kyverno}]}
+  - {apiVersion: rbac.authorization.k8s.io/v1, kind: ClusterRoleBinding, metadata: {name: e2e-custom-cleanup}, roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: e2e-custom-cleanup}, subjects: [{kind: ServiceAccount, name: kyverno-cleanup-controller, namespace: kyverno}]}
+EOF
+expect "$(may delete clusterroles)" no "control: without custom roles the account may delete no ClusterRole"
+custom() { cr --set customRoles.enabled=true; k patch cronjob $JOB -p '{"spec":{"suspend":true}}' >/dev/null; }
+RUN=0; once() { # once <number>: one run now; its run line, shortened
+  k create job "once-$1" --from=cronjob/$JOB >/dev/null; for _ in $(seq 1 180); do k get job "once-$1" -o json | jq -e '.status.conditions[]? | select(.type == "Complete" or .type == "Failed")' >/dev/null && break; sleep 1; done
+  k logs "job/once-$1" 2>/dev/null | tail -1 | jq -c '[.result,.unreadable]'; }
+says_run() { RUN=$((RUN+1)); expect "$(once $RUN)" "$1" "$2"; }
+cuid() { k get clusterrole "$1" -o jsonpath='{.metadata.uid}' 2>/dev/null; }
+request() { k -n $CRNS create configmap "$1" --from-literal=capabilities='["e2e-services-read"]' --dry-run=client -o json | jq '.metadata.labels = {"krateo.io/custom-role-request": "true"}' | k create -f - >/dev/null; }
+of() { echo "$CP$1-$(k -n $CRNS get configmap "$1" -o jsonpath='{.metadata.uid}' | cut -c1-8)"; }
+orphan() { printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"%s","labels":{"%s":"true"}},"rules":[]}' "$1" "$2" | k create -f - >/dev/null; }
+OK='["success",[]]'; STOPPED='["failed",["custom-role-policy"]]'
+refused() { k delete clusterrole "$1" --dry-run=server --as=$SA 2>&1 | grep -c 'krateo: the tenant access check may only delete a ClusterRole with the prefix'; }
+holds() { local r; for _ in $(seq 1 60); do r="$(refused $TARGET)"; [ "$r" = "$1" ] && break; sleep 1; done; expect "$r" "$1" "control: times the policy's own text refuses: $1"; }
+custom; expect "$(k get deletingpolicy -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "no DeletingPolicy beside the check"; holds 1; U="$(cuid $TARGET)"; [ -n "$U" ]; expect $? 0 "control: the ClusterRole it asks about is there"
+for r in live lost; do request $r; done; L="$(of live)"; O="$(of lost)"; for r in "$L" "$L-bind" "$O" "$O-bind"; do for _ in $(seq 1 90); do [ -n "$(cuid "$r")" ] && break; sleep 1; done; [ -n "$(cuid "$r")" ]; expect $? 0 "control: Kyverno made $r"; done
+LIVE="$(cuid "$L") $(cuid "$L-bind")"; orphan krateo-role-e2e-labelled krateo.io/custom-role; orphan ${CP}e2e-nolabel e2e; orphan ${CP}e2e-nosuffix krateo.io/custom-role-bind
+STAYS="krateo-role-e2e-labelled ${CP}e2e-nolabel ${CP}e2e-nosuffix krateo-role-auditor krateo-role-tenant-admin cluster-admin"
+for r in $STAYS; do expect "$(refused $r)" 1 "the account is refused: $r"; done; k delete clusterrole "$O" --dry-run=server --as=$SA >/dev/null 2>&1; expect $? 0 "control: a custom role is let through"
+k get clusterrole -o name | sort > "$S/before"
+says_run "$OK" "nothing is gone: a successful run"; k get clusterrole -o name | sort > "$S/after"; cmp -s "$S/before" "$S/after"; expect $? 0 "and every ClusterRole is there"
+k -n $CRNS delete configmap lost >/dev/null; docker exec "$NODE" mv /etc/kubernetes/manifests/kube-apiserver.yaml /root/kube-apiserver.yaml; sleep 60
+k get --raw /readyz >/dev/null 2>&1; [ $? != 0 ]; expect $? 0 "control: the request is deleted, and the API server is away"
+docker exec "$NODE" mv /root/kube-apiserver.yaml /etc/kubernetes/manifests/kube-apiserver.yaml; for _ in $(seq 1 180); do [ "$(k get --raw /readyz 2>/dev/null)" = ok ] && break; sleep 1; done; holds 1
+for c in admission background reports; do kk rollout status "deploy/kyverno-$c-controller" --timeout=300s >/dev/null; done
+[ -n "$(cuid "$O")" ]; expect $? 0 "control: the role is still there"; says_run "$OK" "the next run succeeds"
+expect "$(cuid "$O")$(cuid "$O-bind")" "" "the role and its sibling are gone"; expect "$(cuid "$L") $(cuid "$L-bind")" "$LIVE" "the live one and its sibling are the same objects"
+k get clusterrole -o name | sort > "$S/after"; expect "$(comm -23 "$S/before" "$S/after" | sed 's#.*/##' | xargs)" "$O $O-bind" "nothing else is gone"; expect "$(cuid $TARGET)" "$U" "the ClusterRole it asks about is the same object"
+# The policy away, its binding away, and two broken ones: each time an orphan is there, and stays.
+bare() { jq 'del(.metadata.uid,.metadata.resourceVersion,.metadata.creationTimestamp,.metadata.managedFields,.metadata.generation,.status)'; }
+k get validatingadmissionpolicy $POLICY -o json | bare > "$S/vap.json"; k get validatingadmissionpolicybinding $POLICY -o json | bare > "$S/vapb.json"
+orphan ${CP}bait-deadbeef krateo.io/custom-role; BAIT="$(cuid ${CP}bait-deadbeef)"
+stops() { holds 0; says_run "$STOPPED" "PLANTED $1: the run fails and says why"; expect "$(cuid ${CP}bait-deadbeef) $(cuid $TARGET)" "$BAIT $U" "$1: the orphan and the ClusterRole it asks about are the same objects"; }
+again() { k delete validatingadmissionpolicybinding $POLICY --ignore-not-found >/dev/null; k delete validatingadmissionpolicy $POLICY --ignore-not-found >/dev/null; k create -f "$S/vap.json" -f "$S/vapb.json" >/dev/null; holds 1; }
+k delete validatingadmissionpolicybinding $POLICY >/dev/null; stops "no binding"; again
+k delete validatingadmissionpolicy $POLICY >/dev/null; stops "no policy"; again
+k get validatingadmissionpolicy $POLICY -o json | jq '.spec.validations = [{expression: "true"}]' | k replace -f - >/dev/null; stops "a policy that allows everything"; again
+k get validatingadmissionpolicy $POLICY -o json | jq '.spec.validations = [{expression: "object.metadata.name != \"\""}]' | k replace -f - >/dev/null; stops "a policy that fails on every deletion"; again
+says_run "$OK" "the policy is back: a successful run"; expect "$(cuid ${CP}bait-deadbeef)" "" "and the orphan is gone"; expect "$(cuid $TARGET)" "$U" "the ClusterRole it asks about is still the same object"
+k delete ns $CRNS --wait=true >/dev/null 2>&1; expect "$(k -n $CRNS get configmap -o name 2>/dev/null | wc -l | tr -d ' ')" 0 "control: a list in the missing namespace is empty"
+# The right to list goes with the namespace; given here for the cluster, so that the empty list is really read.
+k create clusterrole e2e-lists --verb=list --resource=configmaps >/dev/null; k create clusterrolebinding e2e-lists --clusterrole e2e-lists --serviceaccount $RN:$JOB >/dev/null
+says_run '["failed",["custom-role-namespace"]]' "PLANTED: the requests' namespace is gone: the run fails"; expect "$(cuid "$L") $(cuid "$L-bind")" "$LIVE" "and the live role stays"
+k delete clusterrolebinding e2e-lists >/dev/null; k delete clusterrole e2e-lists >/dev/null
+k create ns $CRNS >/dev/null; k annotate ns $CRNS meta.helm.sh/release-name=cr meta.helm.sh/release-namespace=$RN >/dev/null; k label ns $CRNS app.kubernetes.io/managed-by=Helm >/dev/null; custom
+for r in $STAYS; do [ -n "$(cuid $r)" ]; expect $? 0 "still there: $r"; done; k delete clusterrole krateo-role-e2e-labelled ${CP}e2e-nolabel ${CP}e2e-nosuffix >/dev/null
+k patch cronjob $JOB -p '{"spec":{"suspend":false}}' >/dev/null
+
+step "10. off, and back to a previous release: nothing of it is left"
+left() { { k -n krateo-system get role,rolebinding $RIGHT-roles -o name; k get clusterrole $RIGHT-probe -o name; k get cronjob,sa,configmap $JOB -o name; k get mutatingpolicy tenant-access-resync -o name; k get clusterrole,clusterrolebinding $RIGHT -o name; k get validatingadmissionpolicy,validatingadmissionpolicybinding $POLICY -o name; } 2>/dev/null | wc -l | tr -d ' '; }
 runs() { k get job -o json | jq '[.items[] | select(.metadata.ownerReferences[]?.name == "tenant-access-check")] | length'; }
-cr; expect "$(left)" 8 "control: eight objects with the check on"; B="$(pair bob)"
+cr; expect "$(left)" 10 "control: ten objects with the check on"; expect "$(may delete clusterroles)" no "and no right on ClusterRoles without custom roles"; B="$(pair bob)"
 cr --set tenantAccessCleanup.enabled=false; expect "$(left)" 0 "off: none"; for _ in $(seq 1 60); do [ "$(runs)" = 0 ] && break; sleep 1; done; expect "$(runs)" 0 "off: no run is left"
-for P in $PREVS; do cr; expect "$(left)" 8 "control: on again"
+for P in $PREVS; do cr; expect "$(left)" 10 "control: on again"; L=0; M=no; case "$P" in v0.15.*) L=8; M=yes;; esac # 0.15.0 has the check itself, with the first rule only
   rm -rf "$S/prev"; mkdir "$S/prev"; curl -fsSL "https://codeload.github.com/krateo-platformops/saas/tar.gz/refs/tags/$P" | tar -xz -C "$S/prev" --strip-components=1
   helm upgrade cr "$S/prev/charts/krateo-capability-roles" --reset-values --set composer.enabled=false --wait >"$S/prev.log" 2>&1; expect $? 0 "back to $P"; sleep 20
-  expect "$(left)" 0 "$P: none of the eight objects"; expect "$(may delete rolebindings/$ADMIN)" no "$P: the right is gone"; expect "$(pair bob)" "$B" "$P: bob keeps the same two bindings"
+  expect "$(left)" $L "$P: nothing but its own objects"; expect "$(may delete rolebindings/$ADMIN) $(may delete clusterroles)" "$M no" "$P: and its own rights"; expect "$(pair bob)" "$B" "$P: bob keeps the same two bindings"
   cr; ran; expect "$(pair bob)" "$B" "from $P to this version: the check runs, and bob keeps the same two bindings"; done
+custom; expect "$(left) $(k get deletingpolicy -o name | wc -l | tr -d ' ')" "11 0" "control: custom roles on: the check cleans up"
+helm upgrade cr "$S/prev/charts/krateo-capability-roles" --reset-values --set composer.enabled=false --set customRoles.enabled=true --wait >"$S/prev.log" 2>&1; expect $? 0 "back to $P with custom roles on"; sleep 10
+expect "$(k get deletingpolicy -o name | wc -l | tr -d ' ') $(k get clusterrole $RIGHT-probe -o name 2>/dev/null | wc -l | tr -d ' ') $(k -n $CRNS get role $RIGHT -o name 2>/dev/null | wc -l | tr -d ' ') $(may delete clusterroles)" "1 0 0 no" "$P: the DeletingPolicy is there again, and nothing of the new rule"
 
 echo; [ "$FAILS" = 0 ] && { echo "tenant access cleanup: ALL PASS"; exit 0; } || { echo "tenant access cleanup: $FAILS FAILED"; exit 1; }

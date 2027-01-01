@@ -6,7 +6,7 @@ to a caller without `escalate` and RBAC cannot scope a ClusterRole write.
 Asserts what renders and what must never render:
   - nothing by default; the namespace, the admins' ConfigMap access (one namespace, no patch), the
     GeneratingPolicy (synchronize OFF, matches only labelled ConfigMaps in that namespace, names the role
-    <prefix><name>-<uid8>), the ValidatingPolicy, the DeletingPolicy (prefix AND label AND no live
+    <prefix><name>-<uid8>), the ValidatingPolicy, the clean-up (the scheduled check, or a DeletingPolicy: prefix AND label AND no live
     request) and the ValidatingAdmissionPolicy (prefix AND label; DELETE reads oldObject; UPDATE needs the
     label on both objects) with their expressions;
   - the PREMISE: no role bound to catalog.adminGroups can create a policy of any Kyverno kind, no wildcard,
@@ -113,7 +113,41 @@ for needle in ("labelled krateo.io/custom-role-request", "at most 40 characters"
                "never a selector", "the catalog installs"):
     check(any(needle in m for m in msgs), f"request validation: {needle}")
 
-dp = named(docs, "DeletingPolicy")["cr-custom-roles-gc"]["spec"]
+# The clean-up. The scheduled check does it where it is rendered (the default), else a DeletingPolicy: never both, never neither.
+CHECK, PROBE, CVAP = "krateo-capability-roles:tenant-access-check", "krateo-capability-roles:tenant-access-check-probe", "krateo-tenant-access-check"
+check(not named(docs, "DeletingPolicy"), "with the scheduled check there is no DeletingPolicy")
+def check_env(ds):
+    return {e["name"]: e["value"] for e in named(ds, "CronJob")["tenant-access-check"]["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["env"]}
+env = check_env(docs)
+check((env["CUSTOM_NS"], env["CUSTOM_PREFIX"], env["PROBE"]) == (NS, PFX, PROBE), "...and the check knows the requests' namespace, the prefix and what to ask about")
+check("CUSTOM_NS" not in check_env(default), "...which it doesn't by default")
+wide = {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["clusterroles"], "verbs": ["list", "delete"]}
+check(named(docs, "ClusterRole")[CHECK]["rules"][-1] == wide and wide not in named(default, "ClusterRole")[CHECK]["rules"],
+      "it may list and delete ClusterRoles, with custom roles on only")
+creq = named(docs, "Role")[CHECK]
+check(creq["metadata"]["namespace"] == NS and creq["rules"] == [{"apiGroups": [""], "resources": ["configmaps"], "verbs": ["list"]}]
+      and named(docs, "RoleBinding")[CHECK]["subjects"] == [{"kind": "ServiceAccount", "name": "tenant-access-check", "namespace": "krateo-system"}],
+      "...and list the requests, in their namespace only")
+target = named(docs, "ClusterRole")[PROBE]
+check(target["rules"] == [] and not target["metadata"].get("labels") and "aggregationRule" not in target
+      and not [d for d in docs if d["kind"] in ("RoleBinding", "ClusterRoleBinding") and d["roleRef"]["name"] == PROBE],
+      "the ClusterRole it asks about gives nothing, has no label and is bound to nobody")
+check(PROBE not in named(default, "ClusterRole"), "...and is not there by default")
+vals = named(docs, "ValidatingAdmissionPolicy")[CVAP]["spec"]
+own, = [v for v in vals["validations"] if v["message"] == env["REFUSAL"]]
+check(vals["failurePolicy"] == "Fail" and 'request.operation == "DELETE"' in own["expression"] and f'startsWith("{PFX}")' in own["expression"]
+      and 'labels["krateo.io/custom-role"] == "true"' in own["expression"] and 'labels["krateo.io/custom-role-bind"] == "true"' in own["expression"],
+      "the admission policy lets this account delete a ClusterRole by the prefix AND a label, and the check knows its refusal by the text")
+check("clusterroles" in vals["matchConstraints"]["resourceRules"][0]["resources"]
+      and [v["expression"].startswith("request.operation") for v in named(default, "ValidatingAdmissionPolicy")[CVAP]["spec"]["validations"]] == [True],
+      "by default it refuses this account every ClusterRole")
+
+NO_CHECK = "tenantAccessCleanup.enabled=false"
+alone = render(*ON, NO_CHECK)
+check(not named(alone, "CronJob") and PROBE not in named(alone, "ClusterRole"), "without the check nothing of it is rendered")
+check(list(named(render(*ON, "tenantAdmin.enabled=false", "tenantReader.enabled=false"), "DeletingPolicy")) == ["cr-custom-roles-gc"],
+      "...also where there are no tenant bindings to check: the DeletingPolicy is there then")
+dp = named(alone, "DeletingPolicy")["cr-custom-roles-gc"]["spec"]
 conds = {c["name"]: c["expression"] for c in dp["conditions"]}
 c1 = conds["is-ours-by-prefix-and-label"]
 check("startsWith(\"krateo-custom-role-\")" in c1 and 'krateo.io/custom-role"].orValue("") == "true"' in c1
@@ -248,13 +282,16 @@ r = run("customRoles.enabled=true", "catalog.adminGroups={system:masters}")
 check(r.returncode != 0, "a system: group is refused as an admin group")
 r = run("customRoles.enabled=true", "catalog.adminGroups={*}")
 check(r.returncode != 0, "a wildcard admin group is refused")
-custom = render(*ON, "customRoles.namePrefix=acme-role-", "customRoles.namespace=acme-requests", "customRoles.gcSchedule=*/5 * * * *",
+custom = render(*ON, "customRoles.namePrefix=acme-role-", "customRoles.namespace=acme-requests", "customRoles.gcSchedule=*/5 * * * *", NO_CHECK,
                 "customRoles.kyverno.namespace=kv", "customRoles.kyverno.backgroundServiceAccount=bg", "customRoles.kyverno.cleanupServiceAccount=cl")
 text = yaml.safe_dump(custom)
 check("krateo-custom-role-" not in text and "acme-role-" in text and "acme-requests" in text, "a custom prefix and namespace reach every policy")
 check("system:serviceaccount:kv:bg" in text and "system:serviceaccount:kv:cl" in text and "kyverno:kyverno" not in text,
       "custom Kyverno ServiceAccounts reach the admission policy")
 check(named(custom, "DeletingPolicy")["cr-custom-roles-gc"]["spec"]["schedule"] == "*/5 * * * *", "a custom GC schedule reaches the DeletingPolicy")
+moved = render(*ON, "customRoles.namePrefix=acme-role-", "customRoles.namespace=acme-requests")
+check("krateo-custom-role-" not in yaml.safe_dump(moved) and check_env(moved)["CUSTOM_PREFIX"] == "acme-role-" and check_env(moved)["CUSTOM_NS"] == "acme-requests",
+      "a custom prefix and namespace reach the check and its admission policy")
 
 print(f"\n{len(failures)} failure(s)" if failures else "\nall passed")
 sys.exit(1 if failures else 0)

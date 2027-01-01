@@ -248,7 +248,7 @@ catalog:
 # @schema
 customRoles:
   # @schema
-  # description: Render the request ConfigMap namespace, the admins' ConfigMap access in it, the GeneratingPolicy, the ValidatingPolicy on requests, the DeletingPolicy that removes a role whose request is gone, and the ValidatingAdmissionPolicy that narrows the Kyverno controllers
+  # description: Render the request ConfigMap namespace, the admins' ConfigMap access in it, the GeneratingPolicy, the ValidatingPolicy on requests, the clean-up that removes a role whose request is gone, and the ValidatingAdmissionPolicy that narrows the Kyverno controllers
   # type: boolean
   # default: false
   # @schema
@@ -266,7 +266,7 @@ customRoles:
   # @schema
   namePrefix: krateo-custom-role-
   # @schema
-  # description: Cron schedule of the DeletingPolicy that deletes a custom role whose request ConfigMap is gone (a role is removed within one period)
+  # description: Accepted without effect while the scheduled check runs (tenantAccessCleanup), which deletes a custom role whose request ConfigMap is gone every tenantAccessCleanup.everyMinutes. Only without the check - the cron schedule of the DeletingPolicy that does it then
   # type: string
   # default: "*/1 * * * *"
   # @schema
@@ -297,7 +297,7 @@ customRoles:
     # @schema
     backgroundServiceAccount: kyverno-background-controller
     # @schema
-    # description: ServiceAccount of the cleanup controller (it runs the DeletingPolicy)
+    # description: ServiceAccount of the cleanup controller (it runs the DeletingPolicy, where there is one)
     # type: string
     # default: kyverno-cleanup-controller
     # @schema
@@ -512,13 +512,13 @@ tenantAccessCleanup:
   # @schema
   image: docker.io/alpine/k8s:1.37.4@sha256:cab28545efcaa712d0493994d01040683f625ee4db65aa43c37d8e666a65a887
   # @schema
-  # description: Two Alerts over the lines of the check: a run with an error, and no successful run in three periods. They need the kind Alert (alerts.observability.krateo.io) and the collection of pod logs.
+  # description: Three Alerts over the lines of the check: a run with an error, no successful run in three periods, and a changed role that has not arrived in three periods. They need the kind Alert (alerts.observability.krateo.io) and the collection of pod logs.
   # type: object
   # additionalProperties: false
   # @schema
   alerts:
     # @schema
-    # description: Render the two Alerts
+    # description: Render the three Alerts
     # type: boolean
     # default: false
     # @schema

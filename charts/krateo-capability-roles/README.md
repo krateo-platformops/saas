@@ -212,7 +212,7 @@ page all key on the prefix AND the label, so a request named `tenant-admin` prod
 | `Namespace` + `Role`/`RoleBinding` | the request namespace; `catalog.adminGroups` get ConfigMap `get, list, watch, create, update, delete` in it and nowhere else |
 | `GeneratingPolicy <release>-custom-roles` | request to role; re-checks every id in CEL and generates nothing for a bad request; **`synchronize` off** (below) |
 | `ValidatingPolicy <release>-custom-role-requests` | refuses a bad request at admission: the label, the name, only the keys `capabilities` and `title`, a JSON list of 1 to 50 plain ids, every id one the catalog installs (so no selector, no `aggregate-to-admin`, no `cluster-admin`) |
-| `DeletingPolicy <release>-custom-roles-gc` | deletes a role whose request is gone, on `customRoles.gcSchedule` (every minute): prefix AND label AND no request of that name and uid |
+| the scheduled check (`tenantAccessCleanup`, "The scheduled check" below) | deletes a role and its bind sibling when the request is gone, every 5 minutes: prefix AND label AND no request of that name and uid. Without the check a `DeletingPolicy <release>-custom-roles-gc` does the same on `customRoles.gcSchedule` |
 | `ValidatingAdmissionPolicy <release>-custom-roles-controllers` | the two Kyverno controllers may write a ClusterRole only if its name starts with the prefix AND it has the label; on DELETE the old object is read; on UPDATE the label must be on the old and the new object |
 
 **The second exception: the portal's read roles (`customRoles.portalAdminsRead.release`, default `portal`).** The portal
@@ -240,7 +240,9 @@ has no `.rules`) every time the aggregation controller fills `.rules`, and the t
 (measured: about 40 writes a second, `.rules` flipping between empty and filled, written by
 `background-controller` and `clusterrole-aggregation-controller` in turn). `useServerSideApply: true` does not
 help (the revert is a full update), and no supported option excludes `.rules`. So nothing in Kyverno deletes a
-role when its request goes; the `DeletingPolicy` does, within one period.
+role when its request goes; the scheduled check does, within one period. **Until then, 5 minutes by default, the rights of a
+deleted custom role still count** for whoever is bound to it; to end them at once, delete the RoleBinding.
+`customRoles.gcSchedule` is accepted and has no effect while the check runs; the install notes say so when it is set.
 
 **What this chart does not grant.** The Kyverno controllers' own grants come from the installer's Kyverno values,
 not from here. They are the controllers' aggregated ClusterRoles, extended through the upstream chart's
@@ -271,7 +273,8 @@ componentValues:
 carries entries in `policies/kyverno/kyverno-values.yaml` (the tenant reader's namespaces, rolebindings and `bind`).
 If the installer's value for that list is set, the new entry must be ADDED to that list, not written beside it, or
 the tenant reader loses its grants. `cleanupController` has no `extraResources` today, and the 3.9.2 chart's
-cleanup role already lists ConfigMaps cluster-wide (checked), so it needs only the one entry. Kyverno rejects a
+cleanup role already lists ConfigMaps cluster-wide (checked), so it needs only the one entry, and that one only without the
+scheduled check (`tenantAccessCleanup.enabled: false`): the `DeletingPolicy` is there only then. Kyverno rejects a
 policy whose controller grant is missing at creation, so these must be in place before this chart's policies.
 
 Never `bind`, `patch`, a wildcard. The admission policy narrows both to the prefix and the label. It applies to
@@ -283,7 +286,7 @@ role** button (the page header and the Custom roles card) that opens `<navPath>/
 name, capabilities from the catalog and an optional title, and writes the request ConfigMap above (one
 namespace, labelled, `data.capabilities` and `data.title` only). The Custom roles card lists the roles named
 `<namePrefix>*` with the label, and offers **Delete** on a role with no grants made here: it deletes the request
-ConfigMap, and the confirmation says Kyverno removes the role within about a minute (`customRoles.gcSchedule`).
+ConfigMap, and the confirmation says the role is removed within a few minutes.
 With it off, the card is read-only and neither button is rendered. Both write paths are plain namespaced
 ConfigMap calls, covered by the Role above and nothing else.
 
@@ -345,21 +348,39 @@ Secrets, and must never hold a cluster-scoped grant. With `tenantReader.enabled`
 generated bindings of every tenant namespace and deletes those whose access has ended, by the same rule as above (with
 `tenantIdentity.source: person` also a blocked person's). It works while Kyverno does not run. Each run starts fresh, never beside another one,
 and ends after `activeDeadlineSeconds` at the latest, so a run that failed has no effect on the next. After a deletion the namespace is
-evaluated again, so the binding stays away.
+evaluated again, so the binding stays away. It has two more rules, each judged by itself:
+
+- **A changed role.** When the role listed for a user in the ConfigMap of `tenantAdmin` (or the default) is no longer the role of a generated
+  binding, that binding is deleted once the binding of the new role is there, so nobody is without a role meanwhile. If the new one will not come
+  (source `person` and no active `Person`, or the listed role is the tenant reader), the old one goes at once. Otherwise it stays and is counted as
+  `waiting`. A listed role that the chart does not know changes nothing and is counted as `unknownRoles`.
+- **Custom roles whose request is gone** (`customRoles.enabled`). The namespace of the requests must be there and not be ending. Before it touches
+  a custom role the check asks the API server, as a dry run, to delete the ClusterRole `krateo-capability-roles:tenant-access-check-probe`, which
+  gives nothing and is there only for this. Only the refusal of its own admission policy lets it go on; otherwise no custom role is touched and the
+  run fails with `custom-role-policy` in its last line.
+
+**To end a role at once**, without waiting for the new one: check the ConfigMap, take namespace and binding from the line
+`krateo.tenant-access.waiting` in the log of the last Job, and delete that binding
+(`kubectl -n <namespace> delete rolebinding <name>`). End the user's session as well. The user has no role there until Kyverno makes the new one.
+
 
 - **What it may do.** Its own ServiceAccount may list namespaces and RoleBindings, and delete RoleBindings of the names this chart generates:
   `krateo-tenant-reader` and `krateo-tenant-` with `admin`, `org-admin`, `operator`, `read-only` or `auditor` (by default). With source
   `person` it may also list the `Person` objects in `peopleNamespace`. The ValidatingAdmissionPolicy `krateo-tenant-access-check` narrows this
-  one account further: only a RoleBinding with Kyverno's label of one of our two policies, in a tenant namespace. It reads no Secret.
-- **What cannot be read decides nothing.** Without the `Person` objects the access label still counts, and nobody counts as blocked. Without the
-  namespaces or the RoleBindings nothing is deleted. Each read and each deletion is tried three times. If something is still missing then, the run
+  one account further: only a RoleBinding with Kyverno's label of one of our two policies, in a tenant namespace. It may read the one ConfigMap
+  that lists the tenants' roles. With `customRoles.enabled` it may also list and delete ClusterRoles, which the same admission policy narrows to the
+  prefix AND the label of a custom role, and list the requests in their namespace. It reads no Secret.
+- **What cannot be read decides nothing**, and the other rules go on. Without the `Person` objects the access label still counts, and nobody counts as blocked. Without the
+  namespaces or the RoleBindings no binding is deleted, without the ConfigMap no role is judged (that there is none means that everybody has the
+  default), without the requests no custom role. Each read and each deletion is tried three times. If something is still missing then, the run
   says what in its last line and the Job fails.
 - **It deletes only the object it judged** (by uid and resource version). One that was replaced meanwhile is left for the next run.
-- **What can be seen.** One JSON line per deletion (`krateo.tenant-access.deleted`, with the reason) and one per run (`krateo.tenant-access.run`) in
+- **What can be seen.** One JSON line per deletion (`krateo.tenant-access.deleted`, with the reason `marked`, `blocked`, `role` or `request-gone`),
+  one per binding that waits (`krateo.tenant-access.waiting`), one per unknown role (`krateo.tenant-access.unknown-role`) and one per run (`krateo.tenant-access.run`) in
   the Job's log, `kubectl get cronjob tenant-access-check` with the last success, and the annotation `krateo.io/tenant-access-cleanup` (binding
   and uid) on the namespace.
 - **Switch the alerts on** (`tenantAccessCleanup.alerts.enabled: true`) where the kind `Alert` is installed and pod logs are collected: one for a run
-  with an error, one for no successful run in three periods.
+  with an error, one for no successful run in three periods, one for a changed role that waited in every run of three periods.
 - **Kyverno's background controller needs `update` on `namespaces`** (core API group) to have the namespace evaluated again. The platform values,
   `policies/kyverno/kyverno-values.yaml`, give it. Without it the check still deletes, but Kyverno can put a binding back, which the next run
   deletes again.
@@ -370,7 +391,8 @@ evaluated again, so the binding stays away.
   the alert for no successful run reports it, not the one for a run with an error.
 - When the access starts again, both bindings come back by themselves.
 - The image is `docker.io/alpine/k8s`, pinned by digest; `image` takes a copy in another registry.
-- `tenantAccessCleanup.enabled: false` removes the check, its account and the admission policy.
+- `tenantAccessCleanup.enabled: false` removes the check, its account and the admission policy. With `customRoles.enabled` a `DeletingPolicy` then
+  removes the custom roles whose request is gone.
 
 Both policies use the `policies.kyverno.io/v1` API. The legacy `kyverno.io/v1`
 ClusterPolicy is deprecated from Kyverno 1.19 and is being removed (kyverno#17493).

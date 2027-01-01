@@ -1,6 +1,7 @@
 {{- /*
-The scheduled second check of the access label (tenantAccessCleanup; see the README). The two binding policies remove what they generated as
-soon as the access to a tenant namespace has ended. This looks again on a schedule, independently of Kyverno's controllers.
+The scheduled check (tenantAccessCleanup; see the README). The two binding policies remove what they generated as soon as the access to a tenant
+namespace has ended or its role has changed. This looks again on a schedule, independently of Kyverno's controllers. With customRoles.enabled it
+also removes the custom roles whose request is gone.
 
 CronJob tenant-access-check: files/tenant-access-check.sh, one fresh run each time, never two at once, with a deadline. A run that failed
   has no effect on the next one.
@@ -8,6 +9,9 @@ Its ServiceAccount may list namespaces and RoleBindings (and, with tenantIdentit
   and delete RoleBindings of the names this chart generates. RBAC cannot look at labels, so the ValidatingAdmissionPolicy narrows this one
   account further: a RoleBinding in a tenant namespace that carries Kyverno's label of one of our two binding policies. Nothing else it could
   ever be granted on RBAC objects passes.
+  With tenantAdmin it may also get the one ConfigMap that lists the tenants' roles. With customRoles.enabled it may list and delete ClusterRoles,
+  and list the requests; the same policy then lets it delete a ClusterRole with the custom roles' prefix AND label only. ClusterRole
+  tenant-access-check-probe is there for the question whether that policy holds: the check asks it before every run of that rule.
 resync (MutatingPolicy tenant-access-resync): after such a deletion, touches that namespace, and the binding policies evaluate it again.
   Kyverno puts a deleted object back from memory, without asking the policy; evaluated again, it is no longer wanted and stays away.
   - Only deletions by the check count, so what the background controller deletes afterwards cannot wake it again.
@@ -15,7 +19,7 @@ resync (MutatingPolicy tenant-access-resync): after such a deletion, touches tha
   - A deletion it misses is made up for by the next run, which deletes again.
 */ -}}
 {{- $tc := .Values.tenantAccessCleanup }}
-{{- if and $tc.enabled (or .Values.tenantAdmin.enabled .Values.tenantReader.enabled) }}
+{{- if include "krateo-capability-roles.scheduledCheck" . }}
 {{- $ta := .Values.tenantAdmin }}
 {{- $tr := .Values.tenantReader }}
 {{- $person := eq .Values.tenantIdentity.source "person" }}
@@ -28,6 +32,12 @@ resync (MutatingPolicy tenant-access-resync): after such a deletion, touches tha
 {{- $sa := "tenant-access-check" }}
 {{- $right := "krateo-capability-roles:tenant-access-check" }}
 {{- $account := printf "system:serviceaccount:%s:%s" .Release.Namespace $sa }}
+{{- $roles := list $tr.roleName }}
+{{- range .Values.aggregationRoles.roles }}{{- $roles = append $roles .name }}{{- end }}
+{{- $listed := $ta.rolesConfigMap }}
+{{- $cr := .Values.customRoles }}
+{{- $probe := printf "%s-probe" $right }}
+{{- $refusal := "krateo: the tenant access check may only delete a ClusterRole with the prefix and the label of a custom role" }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -49,6 +59,12 @@ rules:
     resources: [rolebindings]
     resourceNames: {{ $names | toJson }}
     verbs: [delete]
+  {{- if $cr.enabled }}
+  # Narrowed by the ValidatingAdmissionPolicy below: RBAC knows neither prefixes nor labels.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    verbs: [list, delete]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -63,6 +79,69 @@ subjects:
     name: {{ $sa }}
     namespace: {{ .Release.Namespace }}
 ---
+{{- if $cr.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $probe }}
+  annotations:
+    krateo.io/description: >-
+      Gives nothing and is bound to nobody. Before it removes custom roles, the scheduled check asks the API server, as a dry run, to delete this
+      one: the refusal shows that the admission policy krateo-tenant-access-check holds. Without this ClusterRole no custom role is removed.
+rules: []
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $right }}
+  namespace: {{ $cr.namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $right }}
+  namespace: {{ $cr.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $right }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+---
+{{- end }}
+{{- if $ta.enabled }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $right }}-roles
+  namespace: {{ $listed.namespace }}
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [{{ $listed.name | quote }}]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $right }}-roles
+  namespace: {{ $listed.namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $right }}-roles
+subjects:
+  - kind: ServiceAccount
+    name: {{ $sa }}
+    namespace: {{ .Release.Namespace }}
+---
+{{- end }}
 {{- if $person }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -106,7 +185,7 @@ spec:
       expression: request.userInfo.username == {{ $account | toJson }}
   validations:
     - expression: >-
-        request.operation == "DELETE" && request.resource.resource == "rolebindings" &&
+        {{ if $cr.enabled }}request.resource.resource == "clusterroles" || {{ end }}request.operation == "DELETE" && request.resource.resource == "rolebindings" &&
         oldObject.metadata.name in {{ $names | toJson }} &&
         has(oldObject.metadata.labels) && "generate.kyverno.io/policy-name" in oldObject.metadata.labels &&
         oldObject.metadata.labels["generate.kyverno.io/policy-name"] in {{ $policies | toJson }} &&
@@ -114,6 +193,16 @@ spec:
         namespaceObject.metadata.labels[{{ $tr.tenantNamespaceLabel | toJson }}] == "true"
       message: "krateo: the tenant access check may only delete a generated tenant RoleBinding in a tenant namespace"
       reason: Forbidden
+    {{- if $cr.enabled }}
+    - expression: >-
+        request.resource.resource != "clusterroles" || request.operation == "DELETE" &&
+        oldObject.metadata.name.startsWith({{ $cr.namePrefix | toJson }}) && has(oldObject.metadata.labels) &&
+        ("krateo.io/custom-role" in oldObject.metadata.labels && oldObject.metadata.labels["krateo.io/custom-role"] == "true" ||
+         oldObject.metadata.name.endsWith("-bind") &&
+         "krateo.io/custom-role-bind" in oldObject.metadata.labels && oldObject.metadata.labels["krateo.io/custom-role-bind"] == "true")
+      message: {{ $refusal | quote }}
+      reason: Forbidden
+    {{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -173,6 +262,21 @@ spec:
                 - {name: POLICIES, value: {{ $policies | toJson | quote }}}
                 - {name: NAMES, value: {{ $names | toJson | quote }}}
                 - {name: PEOPLE_NS, value: {{ ternary .Values.tenantIdentity.peopleNamespace "" $person | quote }}}
+                {{- if $ta.enabled }}
+                - {name: LISTED_NS, value: {{ $listed.namespace | quote }}}
+                - {name: LISTED_NAME, value: {{ $listed.name | quote }}}
+                - {name: ADMIN_POLICY, value: tenant-admin-binding}
+                - {name: ROLE_PREFIX, value: {{ .Values.aggregationRoles.namePrefix | quote }}}
+                - {name: ROLES, value: {{ $roles | toJson | quote }}}
+                - {name: DEFAULT_ROLE, value: {{ $ta.defaultRole | quote }}}
+                - {name: READER_ROLE, value: {{ $tr.roleName | quote }}}
+                {{- end }}
+                {{- if $cr.enabled }}
+                - {name: CUSTOM_NS, value: {{ $cr.namespace | quote }}}
+                - {name: CUSTOM_PREFIX, value: {{ $cr.namePrefix | quote }}}
+                - {name: PROBE, value: {{ $probe | quote }}}
+                - {name: REFUSAL, value: {{ $refusal | quote }}}
+                {{- end }}
                 # kubectl keeps its cache under $HOME, and the root file system is read-only.
                 - {name: HOME, value: /work}
               volumeMounts:
@@ -281,5 +385,22 @@ spec:
   maintenancePolicy: Ignore
   severity: High
   runbook: {{ printf "kubectl -n %s get cronjob %s shows the last schedule and the last success; then read the last Job's log. If other log alerts fire too, start with the log collection." .Release.Namespace $sa | quote }}
+---
+{{- /* Waiting in every run line of the window: one line without waiting, and the changed role has arrived. */}}
+apiVersion: observability.krateo.io/v1alpha1
+kind: Alert
+metadata:
+  name: tenant-access-check-waiting
+  namespace: {{ $tc.alerts.namespace }}
+spec:
+  displayName: "A changed tenant role has not arrived"
+  description: "In every run of the last 3 periods a tenant namespace still had the role binding of an earlier role and not the one of its present role. Kyverno makes the new binding, and the old one stays until then."
+  where: {{ printf "%s AND JSONExtractInt(Body, 'waiting') > 0 AND (SELECT count() FROM otel_logs WHERE %s AND JSONExtractInt(Body, 'waiting') = 0 AND Timestamp >= now() - INTERVAL %d SECOND) = 0" $from $from (mul 180 (int $tc.everyMinutes)) | quote }}
+  interval: 15m
+  threshold: 1
+  thresholdType: above
+  maintenancePolicy: Ignore
+  severity: High
+  runbook: {{ printf "The lines krateo.tenant-access.waiting in the log of the last Job of CronJob %s in namespace %s name the namespace and the old binding. See whether Kyverno's background controller runs. If the earlier role must end now, see 'To end a role at once' in the chart's README." $sa .Release.Namespace | quote }}
 {{- end }}
 {{- end }}

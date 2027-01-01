@@ -24,7 +24,7 @@ for d in part:
 PY
 helm upgrade --install authn-crds oci://ghcr.io/krateo-platformops/charts/authn-crds --version "${AUTHN_CRDS:-0.122.0}" >"$S/crds.log" 2>&1 || { tail -5 "$S/crds.log"; exit 2; }
 k wait --for=condition=Established crd/people.person.authn.krateo.io --timeout=60s >/dev/null || exit 2
-k create namespace $NS >/dev/null; k apply -f "$S/check.json" >/dev/null || exit 2
+k create namespace $NS >/dev/null; k create namespace krateo-system >/dev/null; k apply -f "$S/check.json" >/dev/null || exit 2
 # User 1 is marked and user 2 is blocked; every other namespace stays as it is. Names and labels as long as real ones.
 python3 - "$S" "$COUNT" $NS <<'PY'
 import hashlib, json, sys
@@ -74,9 +74,9 @@ job deadline ".activeDeadlineSeconds = 10 | $C.env += [{name: \"KUBERNETES_SERVI
 expect "$(ended deadline)" "Failed:DeadlineExceeded" "a run that hangs: ended at its deadline"
 expect "$(runs deadline success)" 0 "and no successful run line"; echo "MEASURED run lines with an error of that run: $(runs deadline failed)"
 
-step "4. what the two alerts make of these lines"
+step "4. what the three alerts make of these lines"
 # fires <alert> <minutes ago>:<log> ...: the alert's condition over a table with these logs and one line of another program. The alert provider counts
-# the rows of its interval that meet the condition; `silent` fires below 1, `failed` from 1 on.
+# the rows of its interval that meet the condition; `silent` fires below 1, `failed` and `waiting` from 1 on.
 fires() { local a="$1" n; shift
   for r in other "$@"; do case "$r" in other) jq -nc '{ago: 0, ServiceName: "other", ResourceAttributes: {}, Body: "a line"}';; *) grep '^{' "$S/${r#*:}.log" | jq -Rc --argjson m "${r%%:*}" '{ago: $m, ServiceName: "krateo-tenant-access-check", ResourceAttributes: {"k8s.namespace.name": "default"}, Body: .}';; esac; done > "$S/rows"
   n="$(docker run --rm -i $CLICKHOUSE clickhouse-local --input-format JSONEachRow --structure 'ago UInt32, ServiceName String, ResourceAttributes Map(String, String), Body String' --table src --query "
@@ -92,5 +92,10 @@ expect "$(fires silent 20:full 11:memory 6:memory 1:memory)" yes "a success 20 m
 expect "$(fires silent 11:full 6:memory 1:memory)" no "the last success is 11 minutes old: not yet"
 expect "$(fires silent 1:nothing) $(fires failed 1:nothing)" "yes no" "PLANTED: no line at all: only the alert for no successful run can see it"
 expect "$(fires failed 1:error)" yes "a run line with an error: the other alert fires"
+echo '{"event":"krateo.tenant-access.run","result":"success","waiting":2}' > "$S/waits.log"
+expect "$(fires waiting 1:full) $(fires waiting 1:nothing)" "no no" "nobody waits, or no line at all: the alert for a changed role stays quiet"
+expect "$(fires waiting 20:full 11:waits 6:waits 1:waits)" yes "somebody waits in every run of 15 minutes: it fires"
+expect "$(fires waiting 11:waits 6:waits 1:full) $(fires waiting 11:full 6:waits 1:waits)" "no no" "one run without: not"
+expect "$(fires silent 1:waits) $(fires failed 1:waits)" "no no" "waiting is no error"
 
 echo; [ "$FAILS" = 0 ] && { echo "tenant access load: ALL PASS"; exit 0; } || { echo "tenant access load: $FAILS FAILED"; exit 1; }

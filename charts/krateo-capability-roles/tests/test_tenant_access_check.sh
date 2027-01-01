@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
-# files/tenant-access-check.sh against a stand-in for kubectl: who is deleted, what an unreadable list changes, and how a run ends.
+# files/tenant-access-check.sh against a stand-in for kubectl: what each of its three rules deletes, what an unreadable list changes, and how a run
+# ends.
 # Needs bash, jq, timeout and sha256sum; no cluster.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; S="$(mktemp -d)"; trap 'rm -rf "$S"' EXIT; FAILS=0
 expect() { if [ "$1" = "$2" ]; then echo "PASS  $3 ($1)"; else echo "FAIL  $3 (got '$1', want '$2')"; FAILS=$((FAILS+1)); fi; }
 mkdir "$S/bin"
-# The stand-in: `get <kind>` prints $S/<kind>.json, or fails while a file fail-<kind> is there (its number = how many times); `delete --raw`
-# notes the name and the body, and answers what say-<name> holds, if it is there.
+# The stand-in: `get <kind>` prints $S/<kind>.json, or fails while a file fail-<kind> is there (its number = how many times), or says NotFound while
+# absent-<kind> is there; `delete --raw` notes the name and the body, and answers what say-<name> holds, if it is there. A dry run is never a
+# deletion: it answers what say-dry-run holds, or is allowed without that file. Two lists that come from one kind have names of their own.
 cat > "$S/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 if [ "$1" = get ]; then
-  kind="${2%%.*}"; f="$S/fail-$kind"
+  kind="${2%%.*}"
+  case "$*" in *custom-role=true*) kind=customroles;; *custom-role-bind=true*) kind=custombinds;; *field-selector*) kind=requestspace;; "get configmaps -n"*) kind=requests;; "get configmaps"*) kind=listed;; esac
+  echo "$kind" >> "$S/read"; f="$S/fail-$kind"
+  [ -f "$S/absent-$kind" ] && { echo "Error from server (NotFound): $kind \"x\" not found" >&2; exit 1; }
   if [ -s "$f" ] && [ "$(cat "$f")" -gt 0 ]; then echo $(( $(cat "$f") - 1 )) > "$f"; echo "Error from server: no answer" >&2; exit 1; fi
   cat "$S/$kind.json"; exit 0
 fi
 [ "$1 $2" = "delete --raw" ] || { echo "unexpected: $*" >&2; exit 9; }
-path="$3"; ns="$(echo "$path" | cut -d/ -f6)"; name="${path##*/}"
+path="$3"; ns="$(echo "$path" | cut -d/ -f6)"; name="${path##*/}"; case "$path" in */v1/clusterroles/*) ns=cluster;; esac
+if [ "$(jq -c '.dryRun // empty' "$5")" = '["All"]' ]; then echo "$name" >> "$S/dry"; [ -f "$S/say-dry-run" ] && { cat "$S/say-dry-run" >&2; exit 1; }; exit 0; fi
 echo "$ns/$name $(jq -c '[.preconditions.uid, .preconditions.resourceVersion]' "$5")" >> "$S/asked"
 [ -f "$S/say-$ns" ] && { cat "$S/say-$ns" >&2; exit 1; }
 echo "$ns/$name" >> "$S/deleted"
@@ -33,7 +39,7 @@ A=krateo-tenant-admin; R=krateo-tenant-reader
 export TENANT_LABEL=krateo.io/tenant USER_LABEL=krateo.io/tenant-user USER_ANNOTATION=krateo.io/tenant-username RETRY_SLEEP=0
 export POLICIES='["tenant-admin-binding","krateo-tenant-reader-binding"]' NAMES='["krateo-tenant-reader","krateo-tenant-admin"]'
 # run [people namespace]: prints the exit status; the deletions are in $S/deleted, the run line in $S/line
-run() { rm -rf "$S/work" "$S/deleted" "$S/asked"; mkdir "$S/work"; touch "$S/deleted" "$S/asked"
+run() { rm -rf "$S/work" "$S/deleted" "$S/asked" "$S/read" "$S/dry"; mkdir "$S/work"; touch "$S/deleted" "$S/asked" "$S/read" "$S/dry"
   PEOPLE_NS="${1:-}" WORK_DIR="$S/work" sh "$HERE/../files/tenant-access-check.sh" > "$S/out" 2> "$S/err"; local rc=$?; grep '"krateo.tenant-access.run"' "$S/out" > "$S/line"; echo $rc; }
 who() { sort "$S/deleted" | xargs; }
 line() { jq -c "$1" "$S/line"; }
@@ -56,5 +62,57 @@ expect "$(line '[.deleted,.failed]') $(grep -c tenant-mark "$S/asked")" "[2,2] 6
 echo 'Error from server (Conflict): Precondition failed: UID in precondition' > "$S/say-tenant-mark"; expect "$(run)" 0 "replaced meanwhile: success"; expect "$(line '[.deleted,.changed,.failed]')" "[0,2,0]" "left alone, and counted"
 echo 'Error from server (NotFound): rolebindings "x" not found' > "$S/say-tenant-mark"; expect "$(run)" 0 "already gone: success"; rm "$S/say-tenant-mark"
 expect "$(NAMES='not json' run)" 1 "PLANTED: a list of names that is no JSON fails the run"; expect "$(line .result)" '"failed"' "with a run line"
+
+echo; echo "== another role than the listed one =="
+export LISTED_NS=krateo-system LISTED_NAME=tenant-roles ADMIN_POLICY=tenant-admin-binding ROLE_PREFIX=krateo-role- DEFAULT_ROLE=tenant-admin READER_ROLE=tenant-reader
+export ROLES='["tenant-reader","org-admin","tenant-admin","operator","auditor"]' NAMES='["krateo-tenant-reader","krateo-tenant-admin","krateo-tenant-auditor","krateo-tenant-operator"]'
+# role <area> <role> [user of the binding] [policy]: a generated binding with its subject
+role() { local b="krateo-tenant-${2#tenant-}"; jq -nc --arg n "tenant-$1" --arg b "$b" --arg r "krateo-role-$2" --arg u "${3:-$1}" --arg p "${4:-tenant-admin-binding}" \
+  '{metadata: {name: $b, namespace: $n, uid: ("uid-" + $n + "-" + $b), resourceVersion: "7", labels: {"generate.kyverno.io/policy-name": $p}}, roleRef: {kind: "ClusterRole", name: $r}, subjects: [{kind: "User", name: $u}]}'; }
+act() { jq -nc --arg n "$(pname "$1")" --arg u "$1" --arg s "${2:-Active}" --arg k "${3:-human}" '{metadata: {name: $n}, spec: {username: $u}, status: {state: $s, principal: $k}}'; }
+list() { jq -n "{metadata: {name: \"tenant-roles\"}, data: $1}" > "$S/listed.json"; }
+{ for u in same both wait left gone read odd shut alien; do ns $u $u ""; done; ns mark mark none; } | items > "$S/namespaces.json"
+# same: the listed role only. both: old and new. wait: the old one only, active. left: the old one only, no active Person. gone: no binding at all.
+# read: listed as reader. odd: an unknown role. shut: a blocked person. alien: the wanted role is there, for somebody else.
+{ role same auditor; role both tenant-admin; role both auditor; role wait tenant-admin; role left tenant-admin; role read tenant-admin; role read tenant-reader read krateo-tenant-reader-binding
+  role odd tenant-admin; role shut tenant-admin; role mark tenant-admin; role alien tenant-admin; role alien auditor somebody; } | items > "$S/rolebindings.json"
+{ for u in same both wait read odd alien; do act $u; done; act left Inactive; act shut Blocked; pe person-0000000000000000 left Active; } | items > "$S/people.json"
+LISTED='{same: "auditor", both: "auditor", wait: "auditor", left: "auditor", gone: "auditor", read: "tenant-reader", odd: "emperor", alien: "auditor"}'; list "$LISTED"
+EVER="tenant-mark/$A tenant-shut/$A"; NOW="tenant-both/$A tenant-left/$A tenant-mark/$A tenant-read/$A tenant-shut/$A"
+expect "$(run authn-people)" 0 "roles changed: success"; expect "$(who)" "$NOW" "the old one goes where the new one is, where none will come, and where the reader role is enough"
+expect "$(line '[.deleted,.waiting,.unknownRoles]')" '[5,2,1]' "the run line counts who waits and the unknown role"
+expect "$(grep '"krateo.tenant-access.waiting"' "$S/out" | jq -r '.namespace + "/" + .name + " " + .wanted' | xargs)" "tenant-wait/$A auditor tenant-alien/$A auditor" "who waits is named with the old binding and the wanted role; a binding of somebody else is not the wanted one"
+expect "$(grep '"krateo.tenant-access.unknown-role"' "$S/out" | jq -r .namespace)" tenant-odd "an unknown role is named, and changes nothing"
+expect "$(grep '"reason":"role"' "$S/out" | jq -r .namespace | xargs)" "tenant-both tenant-left tenant-read" "each of these deletions gives its reason"
+expect "$(grep -n '^rolebindings$\|^listed$' "$S/read" | cut -d: -f2 | xargs)" "rolebindings listed" "the list of roles is read after the bindings"
+expect "$(run)" 0 "without Person objects: success"; expect "$(who)" "tenant-both/$A tenant-mark/$A tenant-read/$A" "nobody is known to get no new one, so the old one waits"; expect "$(line .waiting)" 3 "and is counted"
+echo 9 > "$S/fail-people"; expect "$(run authn-people)" 1 "Person objects unreadable: the run fails"; expect "$(who)" "tenant-both/$A tenant-mark/$A tenant-read/$A" "that decides nothing about a new one: the old one waits"; rm "$S/fail-people"
+echo 9 > "$S/fail-listed"; expect "$(run authn-people)" 1 "the list of roles unreadable: the run fails"; expect "$(who)" "$EVER" "no role is judged, the ended access still is"; expect "$(line '[.unreadable,.waiting]')" '[["tenant-roles"],0]' "and the run line names it"; rm "$S/fail-listed"
+echo '{"kind": "Status"}' > "$S/listed.json"; expect "$(run authn-people)" 1 "an answer that is no ConfigMap: the run fails"; expect "$(who)" "$EVER" "and is no empty list"
+list "$LISTED"; touch "$S/absent-listed"; expect "$(run authn-people)" 0 "no such ConfigMap: success"; rm "$S/absent-listed"
+B="krateo-tenant-auditor"; expect "$(who)" "tenant-alien/$B tenant-both/$B $EVER" "everybody has the default then: the auditor role goes where the default is there"; expect "$(line '[.waiting,.unknownRoles]')" '[1,0]' "and waits where it is not"
+list '{}'; expect "$(run authn-people)" 0 "nobody is listed: success"; expect "$(who) $(line .waiting)" "tenant-alien/$B tenant-both/$B $EVER 1" "the same"
+echo; echo "== custom roles whose request is gone =="
+unset LISTED_NS; P=krateo-custom-role-; export CUSTOM_NS=krateo-custom-roles CUSTOM_PREFIX=$P PROBE=the-probe REFUSAL="krateo: may only delete a custom role"
+cr() { jq -nc --arg n "$1" --arg l "$2" '{metadata: {name: $n, uid: ("uid-" + $n), resourceVersion: "3", labels: {($l): "true"}}}'; }
+req() { jq -nc --arg n "$1" --arg u "$2" '{metadata: {name: $n, uid: $u}}'; }
+{ cr ${P}live-aaaaaaaa krateo.io/custom-role; cr ${P}lost-bbbbbbbb krateo.io/custom-role; cr ${P}again-cccccccc krateo.io/custom-role; cr krateo-role-auditor krateo.io/custom-role; } | items > "$S/customroles.json"
+{ cr ${P}live-aaaaaaaa-bind krateo.io/custom-role-bind; cr ${P}lost-bbbbbbbb-bind krateo.io/custom-role-bind; cr ${P}nosuffix krateo.io/custom-role-bind; cr krateo-role-x-bind krateo.io/custom-role-bind; } | items > "$S/custombinds.json"
+{ req live aaaaaaaa-1111; req again dddddddd-1111; } | items > "$S/requests.json"; jq -n '{items: [{metadata: {name: "krateo-custom-roles"}}]}' > "$S/requestspace.json"
+echo "Error from server (Forbidden): denied request: $REFUSAL" > "$S/say-dry-run"
+GONE="cluster/${P}again-cccccccc cluster/${P}lost-bbbbbbbb cluster/${P}lost-bbbbbbbb-bind"
+expect "$(run)" 0 "requests gone: success"; expect "$(who)" "$GONE tenant-mark/$A" "the role and its sibling go, also one whose request was made again; not a live one, one without the prefix, or a sibling's label without its suffix"
+expect "$(grep '"reason":"request-gone"' "$S/out" | head -1 | jq -c 'has("namespace")')" false "a deletion of a ClusterRole names no namespace"; expect "$(cat "$S/dry")" the-probe "asked once whether the policy holds"
+expect "$(grep '^custom\|^request' "$S/read" | xargs)" "customroles custombinds requests requestspace" "the roles are read before the requests, the namespace last"
+stops() { expect "$(run)" 1 "$1: the run fails"; expect "$(who)" "tenant-mark/$A" "no custom role is touched, and the other rules go on"; expect "$(line .unreadable)" "[\"$2\"]" "and the run line says why"; }
+mv "$S/say-dry-run" "$S/keep-dry"; stops "PLANTED: the dry run is allowed" custom-role-policy
+echo 'Error from server (Forbidden): clusterroles "the-probe" is forbidden: User cannot delete' > "$S/say-dry-run"; stops "PLANTED: refused by something else" custom-role-policy
+echo 'Error from server (NotFound): clusterroles "the-probe" not found' > "$S/say-dry-run"; stops "nothing to ask about" custom-role-policy; expect "$(grep -c . "$S/dry")" 3 "asked three times"
+mv "$S/keep-dry" "$S/say-dry-run"
+for kind in customroles:custom-roles custombinds:custom-role-binds requests:custom-role-requests requestspace:custom-role-namespace; do echo 9 > "$S/fail-${kind%:*}"; stops "${kind#*:} unreadable" "${kind#*:}"; rm "$S/fail-${kind%:*}"; done
+echo '{"items": []}' > "$S/requestspace.json"; echo '{"items": []}' > "$S/requests.json"; stops "PLANTED: the requests' namespace is gone" custom-role-namespace
+jq -n '{items: [{metadata: {name: "krateo-custom-roles", deletionTimestamp: "2026-01-01T00:00:00Z"}}]}' > "$S/requestspace.json"; stops "PLANTED: it is being deleted" custom-role-namespace
+jq -n '{items: [{metadata: {name: "krateo-custom-roles"}}]}' > "$S/requestspace.json"; expect "$(run)" 0 "control: it is there and has no request: success"; expect "$(grep -c ^cluster "$S/deleted")" 5 "then every custom role goes"
+echo 9 > "$S/fail-namespaces"; expect "$(run)" 1 "the tenant namespaces unreadable: the run fails"; expect "$(grep -c ^cluster "$S/deleted") $(grep -c ^tenant "$S/deleted")" "5 0" "the custom roles are judged all the same"; rm "$S/fail-namespaces"
 
 echo; [ "$FAILS" = 0 ] && { echo "tenant access check: ALL PASS"; exit 0; } || { echo "tenant access check: $FAILS FAILED"; exit 1; }

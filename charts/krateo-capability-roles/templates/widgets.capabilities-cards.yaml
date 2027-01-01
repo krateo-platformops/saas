@@ -295,7 +295,7 @@ spec:
     items: []
 ---
 {{- end }}
-{{- /* One row per custom role (ClusterRole labelled krateo.io/custom-role=true whose name starts with customRoles.namePrefix). With customRoles.enabled, Delete removes the role's REQUEST ConfigMap (Kyverno's DeletingPolicy then removes the role within about a minute) and is offered only on a role with no grants made here (the deletable cell). Without it the card is read-only. */}}
+{{- /* One row per custom role (ClusterRole labelled krateo.io/custom-role=true whose name starts with customRoles.namePrefix). With customRoles.enabled, Delete removes the role's REQUEST ConfigMap (the scheduled check then removes the role within a few minutes) and is offered only on a role with no grants made here (the deletable cell). Without it the card is read-only. */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Table
 metadata:
@@ -347,11 +347,11 @@ spec:
         confirmation:
           title: Delete this custom role?
           titleKey: app.capabilities.delete-role.confirm-title
-          message: This deletes the role's request. Kyverno removes the role within about a minute. It has no grants made here, so nobody loses access through this page.
+          message: This deletes the role's request. The role is removed within a few minutes. It has no grants made here, so nobody loses access through this page.
           messageKey: app.capabilities.delete-role.confirm-message
           okLabel: Delete
           okLabelKey: app.capabilities.delete-role.label
-        successMessage: Custom role deleted. It disappears within about a minute.
+        successMessage: Custom role deleted. It disappears within a few minutes.
         successMessageKey: app.capabilities.delete-role.success
         loading:
           display: true
