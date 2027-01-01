@@ -126,6 +126,16 @@ cp "$S/people.json" "$S/keep-pe"; signs='jq -c "(.items[] | select(.metadata.nam
 echo "$signs" > "$S/then-people"; expect "$(run authn-people)" 0 "somebody signs in after the lists: success"; expect "$(who) $(line .changed)" "tenant-both/$A tenant-mark/$A tenant-read/$A tenant-shut/$A 1" "the old binding stays until the new one is there"
 cp "$S/keep-pe" "$S/people.json"; echo "$signs" > "$S/then-people"; REAL="$CHECK"; sed '/|| still_away || continue$/d' "$REAL" > "$S/blind.sh"; CHECK="$S/blind.sh"; run authn-people > /dev/null; CHECK="$REAL"
 expect "$(grep -cx "tenant-left/$A" "$S/deleted")" 1 "PLANTED without the last look: it goes, and nothing is there yet"; cp "$S/keep-pe" "$S/people.json"
+# Two people without an active Person in one run: each is judged by their own, not by the name that is left over from the one before.
+cp "$S/namespaces.json" "$S/keep-ns"; cp "$S/rolebindings.json" "$S/keep-rb"
+{ for u in left far; do ns $u $u ""; done; } | items > "$S/namespaces.json"; { role left tenant-admin; role far tenant-admin; } | items > "$S/rolebindings.json"; { act left Inactive; act far Inactive; } | items > "$S/people.json"
+list '{left: "auditor", far: "auditor"}'; cp "$S/people.json" "$S/two-pe"
+comes() { cp "$S/two-pe" "$S/people.json"; echo "jq -c '(.items[] | select(.spec.username == \"$1\") | .status.state) |= \"Active\"' \"\$S/two-pe\" > \"\$S/people.json\"" > "$S/then-people"; }
+comes left; expect "$(run authn-people)" 0 "two people, the first signs in: success"; expect "$(who) $(line .changed)" "tenant-far/$A 1" "only the second one's binding goes"
+comes far; expect "$(run authn-people)" 0 "two people, the second signs in: success"; expect "$(who) $(line .changed)" "tenant-left/$A 1" "only the first one's binding goes"
+REAL="$CHECK"; sed 's/^named() { want="person-/named() { want="${want:-}"; [ -n "$want" ] || want="person-/' "$REAL" > "$S/stale.sh"; cmp -s "$REAL" "$S/stale.sh"; expect $? 1 "control: the name is left over in a copy"
+comes far; CHECK="$S/stale.sh"; run authn-people > /dev/null; CHECK="$REAL"; [ "$(who)" != "tenant-left/$A" ]; expect $? 0 "PLANTED: with the name left over the result is another one ($(who | sed 's/^$/nothing/'))"
+cp "$S/keep-ns" "$S/namespaces.json"; cp "$S/keep-rb" "$S/rolebindings.json"; cp "$S/keep-pe" "$S/people.json"; rm -f "$S"/then-*; list "$LISTED"
 expect "$(run)" 0 "without Person objects: success"; expect "$(who)" "tenant-both/$A tenant-mark/$A tenant-read/$A" "nobody is known to get no new one, so the old one waits"; expect "$(line .waiting)" 3 "and is counted"
 echo 9 > "$S/fail-people"; expect "$(run authn-people)" 1 "Person objects unreadable: the run fails"; expect "$(who)" "tenant-both/$A tenant-mark/$A tenant-read/$A" "that decides nothing about a new one: the old one waits"; rm "$S/fail-people"
 echo 9 > "$S/fail-listed"; expect "$(run authn-people)" 1 "the list of roles unreadable: the run fails"; expect "$(who)" "$EVER" "no role is judged, the ended access still is"; expect "$(line '[.unreadable,.waiting]')" '[["tenant-roles"],0]' "and the run line names it"; rm "$S/fail-listed"
@@ -175,7 +185,9 @@ fault "the mark for an incomplete list is ignored" ' and (.status.issuedGroupsIn
 fault "a missing list counts as an empty one" 'map(select((.status.issuedGroups | type) == "array"' 'map(.status.issuedGroups //= [] | select(true' "tenant-nolist/krateo-tenant-auditor"
 fault "the object's name is not asked" 'if [ -n "$groups" ] && ! named; then' 'if false; then' "tenant-alias/$A"
 fault "the order of the entries is turned round" 'first($groups[] |' 'last($groups[] |' "tenant-first/krateo-tenant-auditor"
-fault "the new binding is not waited for" 'if [ "$(get .there)" != true ] &&' 'if false &&' "tenant-wait/$A"
+# The last look at the Person would save this one, so it is taken out as well.
+WHOLE="$REAL"; REAL="$S/blind.sh"; sed '/|| still_away || continue$/d' "$WHOLE" > "$REAL"; fault "the new binding is not waited for" 'if [ "$(get .there)" != true ] &&' 'if false &&' "tenant-wait/$A"
+REAL="$WHOLE"; CHECK="$WHOLE"
 fault "the groups are not looked at" 'if $groups == null then {want' 'if true then {want' "tenant-both/krateo-tenant-auditor"
 expect "$(run authn-people)" 0 "control: the script itself again: success"; expect "$(who)" "$NOW" "and the same deletions as before"
 export LISTED_NS="$LISTED_KEEP"; unset GROUP_ROLES
