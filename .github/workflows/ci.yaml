@@ -146,6 +146,9 @@ jobs:
       - name: krateo-capability-roles tenant role (kyverno test over the rendered policies)
         run: charts/krateo-capability-roles/tests/test_tenant_admin.sh
 
+      - name: krateo-capability-roles policies compile (Kyverno compiles every policy in every variant, each with a planted fault)
+        run: charts/krateo-capability-roles/tests/test_policies_compile.sh
+
       - name: krateo-capability-roles the scheduled check's script (what cannot be read decides nothing, with controls)
         run: charts/krateo-capability-roles/tests/test_tenant_access_check.sh
 

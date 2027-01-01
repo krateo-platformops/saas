@@ -145,10 +145,12 @@ spec:
     - name: isTheirs
       expression: '{{ $user }} == string(request.object.spec.username)'
     # Each change that matters gives the namespace a new text: a state that comes back, other groups in the same state, a Person deleted and created
-    # again. The stored object's resourceVersion is another one at every write, and the API server gives a new object a uid of its own. Nothing of this
-    # depends on what the writer of the Person sends. The request's own uid would do, but Kyverno doesn't know that field and refuses the policy.
+    # again. The stored object's resourceVersion is another one at every write. A new object has its uid only once it is stored, not yet in the request,
+    # so that one is read. Nothing of this depends on what the writer of the Person sends.
+    - name: created
+      expression: 'request.operation == "CREATE" ? dyn(resource.Get("person.authn.krateo.io/v1alpha1", "people", {{ $ti.peopleNamespace | toJson }}, string(request.object.metadata.name))) : dyn(null)'
     - name: revision
-      expression: 'request.object.?status.?state.orValue("") + "-" + (request.operation == "CREATE" ? "new-" + string(request.object.metadata.?uid.orValue("")) : string(request.oldObject.metadata.?resourceVersion.orValue("")))'
+      expression: 'request.object.?status.?state.orValue("") + "-" + (request.operation == "CREATE" ? "new-" + (variables.created == null ? "" : string(variables.created.metadata.uid)) : string(request.oldObject.metadata.?resourceVersion.orValue("")))'
   mutations:
     - patchType: ApplyConfiguration
       applyConfiguration:

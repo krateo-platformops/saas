@@ -249,12 +249,3 @@ grep -q 'tenant-roles' "$WORK/said-new.txt" && grep -qiE 'an entry has a value|a
 grep -qiE 'planted_user_4711|planted-role-4712' "$WORK/said-old.txt" \
   || { echo "FAIL  control: the previous texts did not print the planted values, so this check cannot fail"; cat "$WORK/said-old.txt"; exit 1; }
 echo "PASS  refusal texts carry no planted value (control: the previous texts do)"
-# Kyverno refuses a policy that reads a field of `request` it doesn't know, and only a cluster shows that. These are the fields it knows.
-helm template cr "$CHART" --set tenantIdentity.source=person --set tenantIdentity.peopleNamespace=authn-people --set 'tenantAdmin.groupRoles[0].group=/a' \
-  --set 'tenantAdmin.groupRoles[0].role=auditor' --set customRoles.enabled=true > "$WORK/request-fields.yaml"
-unknown() { grep -v '^ *#' "$1" | grep -oE '\brequest\.\??[a-zA-Z]+' | sed -E 's/request\.\??//' | sort -u \
-  | grep -vxE 'kind|resource|subResource|requestKind|requestResource|requestSubResource|name|namespace|operation|userInfo|object|oldObject|dryRun|options' || true; }
-[ -z "$(unknown "$WORK/request-fields.yaml")" ] || { echo "FAIL  a policy reads a field of the request that Kyverno doesn't know: $(unknown "$WORK/request-fields.yaml")"; exit 1; }
-sed 's/request\.operation == "CREATE"/request.?uid.orValue("") == ""/' "$WORK/request-fields.yaml" > "$WORK/request-planted.yaml"
-[ "$(unknown "$WORK/request-planted.yaml")" = uid ] || { echo "FAIL  PLANTED: the same check does not see request.uid"; exit 1; }
-echo "PASS  the policies read only fields of the request that Kyverno knows (planted: request.uid is seen)"
