@@ -438,6 +438,19 @@ tenantAdmin:
     # @schema
     name: tenant-roles
   # @schema
+  # description: The tenant role follows the user's groups. An ordered list; the first entry whose group the user has decides, and a user in none of them gets defaultRole. Put the lowest role first, so that a further group never raises a role. Empty (the default) leaves the choice to the roles ConfigMap; when set, that ConfigMap is not read, and entries in it are refused. Needs tenantIdentity.source person and authn 0.124.0 or later with people.includeGroups on.
+  # type: array
+  # default: []
+  # items:
+  #   type: object
+  #   additionalProperties: false
+  #   required: [group, role]
+  #   properties:
+  #     group: {type: string, minLength: 1, maxLength: 256}
+  #     role: {type: string, minLength: 1}
+  # @schema
+  groupRoles: []
+  # @schema
   # description: Which tenant identities are machines. They get no tenant role binding.
   # type: object
   # @schema

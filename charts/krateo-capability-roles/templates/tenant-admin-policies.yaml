@@ -32,6 +32,10 @@ binding (GeneratingPolicy <tenantAdmin.bindingPolicyName>): in each tenant names
     again) and not a condition that stops matching, because Kyverno deletes what it generated for a
     namespace that no longer matches. A Person that cannot be read fails the evaluation, so nothing
     changes. A Blocked person is bound nothing, as with the access label; each of the two is enough.
+  - tenantAdmin.groupRoles (with source: person) takes the role from the Person's issued groups: the first entry of the list whose group
+    the person has, else tenantAdmin.defaultRole. The roles ConfigMap is then not read, and the guard refuses entries in it.
+    Groups that are not known (no active Person, no list in it, or a list marked as incomplete) change nothing: the bindings that are
+    there are generated again, whichever role they name, and no new one is made. An empty list is known: it gives the default.
   - One binding name per role (<bindingNamePrefix><role>, krateo-tenant-admin for tenant-admin).
     A RoleBinding's roleRef is immutable, so a role change generates a new binding and
     synchronize deletes the old one; for a moment the user holds both.
@@ -79,6 +83,18 @@ escalation prevention), for every role it may bind: policies/kyverno/kyverno-val
 {{- if and $person (not $peopleNs) }}
 {{- fail "tenantIdentity.source person needs tenantIdentity.peopleNamespace: the namespace authn writes its Person objects to (authn's people.namespace)" }}
 {{- end }}
+{{- $groupRoles := $ta.groupRoles }}
+{{- if $groupRoles }}
+{{- if not $person }}{{- fail "tenantAdmin.groupRoles needs tenantIdentity.source person: the groups are read from authn's Person object" }}{{- end }}
+{{- $seen := dict }}
+{{- range $groupRoles }}
+{{- if not (has .role $roles) }}{{- fail (printf "tenantAdmin.groupRoles: role %q of group %q is not one of the catalog's roles %v" .role .group $roles) }}{{- end }}
+{{- if hasKey $seen .group }}{{- fail (printf "tenantAdmin.groupRoles: group %q is listed twice; only the first entry would count" .group) }}{{- end }}
+{{- $_ := set $seen .group true }}
+{{- end }}
+{{- $list := lookup "v1" "ConfigMap" $cmNs $cmName }}
+{{- if and $list $list.data }}{{- fail (printf "tenantAdmin.groupRoles: the ConfigMap %s/%s still lists %d users, and it is not read when groupRoles is set. Give those users a group, empty the ConfigMap, then set groupRoles" $cmNs $cmName (len $list.data)) }}{{- end }}
+{{- end }}
 apiVersion: policies.kyverno.io/v1
 kind: GeneratingPolicy
 metadata:
@@ -87,7 +103,7 @@ metadata:
     policies.kyverno.io/title: Tenant role binding
     policies.kyverno.io/description: >-
       Binds each tenant user, in their own namespace, to {{ $prefix }}{{ $ta.defaultRole }}, or to the
-      role an admin lists for them in the ConfigMap {{ $cmNs }}/{{ $cmName }}. A machine identity is
+      role {{ if $groupRoles }}their groups give them (tenantAdmin.groupRoles){{ else }}an admin lists for them in the ConfigMap {{ $cmNs }}/{{ $cmName }}{{ end }}. A machine identity is
       bound nothing.
 spec:
   evaluation:
@@ -125,6 +141,49 @@ spec:
       expression: '({{ $ann }} != "" ? {{ $ann }} : {{ $lbl }})'
     - name: roles
       expression: {{ $roles | toJson | squote }}
+    {{- if $groupRoles }}
+    {{- include "krateo-capability-roles.groupVariables" . | nindent 4 }}
+    # The first entry whose group the person has decides; no entry: the default. Read only when the groups are known.
+    - name: groupRoles
+      expression: {{ $groupRoles | toJson | quote }}
+    - name: groupRole
+      expression: >-
+        variables.groupRoles.exists(g, g.group in variables.issuedGroups)
+          ? variables.groupRoles.filter(g, g.group in variables.issuedGroups)[0].role
+          : {{ $ta.defaultRole | toJson }}
+    # The roles of this policy's bindings that are there now, for this user. Asked only when the groups are not known.
+    - name: boundNames
+      expression: >-
+        dyn(resource.List("rbac.authorization.k8s.io/v1", "rolebindings", object.metadata.name, {"generate.kyverno.io/policy-name": "tenant-admin-binding"}).items)
+        .filter(b, b.roleRef.kind == "ClusterRole" && has(b.subjects) && b.subjects.exists(s, s.kind == "User" && s.name == variables.user))
+        .map(b, string(b.roleRef.name))
+    - name: boundRoles
+      expression: 'variables.roles.filter(r, ({{ $prefix | toJson }} + r) in variables.boundNames)'
+    - name: bindings
+      expression: >-
+        (variables.blocked ? [] : variables.areGroupsKnown ? [variables.groupRole] : variables.boundRoles)
+        .filter(r, r in variables.roles && r != {{ $tr.roleName | toJson }})
+        .map(r, {
+              "apiVersion": dyn("rbac.authorization.k8s.io/v1"),
+              "kind": dyn("RoleBinding"),
+              "metadata": dyn({
+                "name": dyn({{ printf "%s" $ta.bindingNamePrefix | toJson }} + (r == "tenant-admin" ? "admin" : r)),
+                "namespace": dyn(string(object.metadata.name))
+              }),
+              "roleRef": dyn({
+                "apiGroup": dyn("rbac.authorization.k8s.io"),
+                "kind": dyn("ClusterRole"),
+                "name": dyn({{ $prefix | toJson }} + r)
+              }),
+              "subjects": dyn([
+                {
+                  "apiGroup": dyn("rbac.authorization.k8s.io"),
+                  "kind": dyn("User"),
+                  "name": dyn(variables.user)
+                }
+              ])
+            })
+    {{- else }}
     # null when the ConfigMap does not exist; an error (and no generation) when it cannot be read.
     - name: tenantRoles
       expression: 'dyn(resource.Get("v1", "configmaps", {{ $cmNs | toJson }}, {{ $cmName | toJson }}))'
@@ -175,6 +234,7 @@ spec:
             }
           ]
         : []
+    {{- end }}
   generate:
     - expression: generator.Apply(object.metadata.name, variables.bindings)
 ---
@@ -220,6 +280,11 @@ spec:
       message: {{ printf "%s: an entry key is not a tenant user name (lowercase a-z0-9-). Correct the key, or remove the entry." $cmName | quote }}
     - expression: '!has(object.binaryData)'
       message: {{ $cmName }} must not have binaryData; list each user under data.
+    {{- if $groupRoles }}
+    - expression: size(variables.data) == 0
+      message: {{ printf "%s is not read: tenantAdmin.groupRoles is set, and the role follows the user's groups. Change the user's groups instead." $cmName | quote }}
+    {{- end }}
+{{- if not $groupRoles }}
 ---
 apiVersion: policies.kyverno.io/v1
 kind: MutatingPolicy
@@ -273,4 +338,5 @@ spec:
               annotations: {"krateo.io/tenant-roles-sync": variables.revision}
             }
           }
+{{- end }}
 {{- end }}

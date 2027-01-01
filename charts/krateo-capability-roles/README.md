@@ -546,7 +546,50 @@ user, the old binding goes and the new one comes with the `Person`; until then t
   `krateo.io/tenant-person-sync`); another sign-in does not. A change that was missed is made up for when Kyverno's background controller
   evaluates all tenant namespaces again, every hour unless `BACKGROUND_SCAN_INTERVAL` says otherwise.
 
-Tests: `tests/test_tenant_admin.sh` (rendered structure, the guard, and the default binding) and `tests/e2e-tenant-identity.sh` (on kind). A
+### The role from the user's groups (`tenantAdmin.groupRoles`)
+
+```yaml
+tenantIdentity: {source: person, peopleNamespace: authn-people}
+tenantAdmin:
+  defaultRole: tenant-admin      # for a user in none of the groups below
+  groupRoles:                    # the first entry whose group the user has decides: lowest role first
+    - {group: /read-only, role: read-only}
+    - {group: /auditors, role: auditor}
+    - {group: /operators, role: operator}
+```
+
+The groups are the ones authn issued at the last sign-in (`status.issuedGroups` of the `Person`). This needs authn **0.124.0** or later with
+`people.includeGroups: true`. The chart cannot check that version. Empty (the default) leaves everything as described above.
+
+| The user's `Person` | Tenant role |
+|---|---|
+| `Active`, with a complete list | the first entry that fits, else `defaultRole`. An empty list is complete: `defaultRole` |
+| `Active`, without a list, or with `issuedGroupsIncomplete: true` | nothing changes: a binding that is there stays, no new one is made, and the report says so |
+| Missing, in another state, of another name, or it cannot be read | nothing changes |
+| `Blocked`, or the namespace carries `identity.krateo.io/access=none` | none |
+
+- **The roles ConfigMap is not read then.** The render fails while it still has entries, and new entries are refused.
+- **Who may change these groups decides who gets which role.** Taking somebody out of a group gives them the next entry that fits, or
+  `defaultRole`. Let administrators only change the groups named here.
+- **A change of the groups takes effect at the user's next sign-in**, then within seconds, for their other sessions too. To take a role away
+  at once, in this order: first block the user or end their session at the identity provider, then remove the binding. In the other order a
+  new sign-in can bring the binding back.
+- **After an unblock** the role comes with the next sign-in, because authn drops the list when it blocks. The reader binding comes back at once.
+- **Before the switch**, make sure every user has signed in since `people.includeGroups` is on. After it, the report names the users without a list.
+- **Way back:** empty `groupRoles`. The ConfigMap and `defaultRole` decide again; fill the ConfigMap right after, since its entries are refused before.
+
+### What the tenant roles may do
+
+The roles get their contents from `capabilities`. `tests/fixtures/tenant-capabilities.yaml` is a tested example with three of them:
+`platform-order` (order, change and delete the kinds you name: `tenant-admin`, `org-admin`), `configuration-read` (read those orders: `auditor`,
+`read-only`, `operator`) and `members-read` (see the RoleBindings of the namespace: `tenant-admin`, `org-admin`, `auditor`).
+
+- Name each kind. A role granted in another user's namespace gives the same rights there, ordering included.
+- An order may be read by everybody who may read its kind, so an order must not hold a password or a token.
+- Rights add up: if something else already lets a tenant user order, leaving `platform-order` out of a role takes nothing away.
+
+Tests: `tests/test_tenant_admin.sh` (rendered structure, the guard, and the default binding), `tests/e2e-tenant-identity.sh` and
+`tests/e2e-tenant-group-roles.sh` (on kind). A
 role change through the ConfigMap and the machine rule need a cluster and are verified on a live
 install.
 

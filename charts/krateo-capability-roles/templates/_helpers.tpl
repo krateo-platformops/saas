@@ -252,6 +252,19 @@ the SHA-256 of the exact username. Arguments: namespace (of the Person objects),
 {{- end }}
 
 {{- /*
+The groups of an active Person, as CEL variables; they need krateo-capability-roles.personVariables. Known means: authn wrote the list (an
+empty one too) and did not mark it as incomplete. Anything else is not an empty list, and nothing may follow from it.
+*/ -}}
+{{- define "krateo-capability-roles.groupVariables" -}}
+- name: areGroupsKnown
+  expression: >-
+    variables.isActivePerson && has(variables.person.status.issuedGroups) &&
+    variables.person.status.?issuedGroupsIncomplete.orValue(false) == false
+- name: issuedGroups
+  expression: 'variables.areGroupsKnown ? variables.person.status.issuedGroups : dyn([])'
+{{- end }}
+
+{{- /*
 Whether a policy's RoleBinding for the Person's user is in the tenant namespace (CEL). Arguments: policy (its name), role (CEL: which role, with
 `b` the binding). The label alone is no proof: who may create a RoleBinding in the namespace may also label it.
 */ -}}

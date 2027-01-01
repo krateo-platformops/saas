@@ -1,0 +1,18 @@
+# Who may order, read orders and see the members in a tenant namespace, as capabilities (README, "What the tenant roles may do").
+# `platforms` stands for the kinds your tenants may order: name them one by one, never "*".
+capabilities:
+  - id: platform-order
+    title: Order, change and delete platforms
+    aggregateTo: [tenant-admin, org-admin]
+    rules:
+      - {apiGroups: [composition.krateo.io], resources: [platforms], verbs: [get, list, watch, create, update, patch, delete]}
+  - id: configuration-read
+    title: Read the orders
+    aggregateTo: [auditor, read-only, operator]
+    rules:
+      - {apiGroups: [composition.krateo.io], resources: [platforms], verbs: [get, list, watch]}
+  - id: members-read
+    title: See who has access
+    aggregateTo: [tenant-admin, org-admin, auditor]
+    rules:
+      - {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings], verbs: [get, list]}

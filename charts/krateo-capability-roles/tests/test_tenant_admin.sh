@@ -163,6 +163,33 @@ r = person[RESYNC]["spec"]
 must(r["failurePolicy"] == "Ignore" and person[REPORT]["spec"]["validationActions"] == ["Audit"], "a sign-in never waits for the resync, and the report refuses nothing")
 PY
 
+# The role from the user's groups (tenantAdmin.groupRoles).
+P=(--set tenantIdentity.source=person --set tenantIdentity.peopleNamespace=authn-people)
+G=(--set 'tenantAdmin.groupRoles[0].group=/auditors' --set 'tenantAdmin.groupRoles[0].role=auditor')
+helm template cr "$CHART" "${P[@]}" "${G[@]}" > "$WORK/groups.yaml"
+refuses() { # refuses <text> <what> <helm arguments>: the render fails, and for this reason
+  local t="$1" w="$2"; shift 2
+  if helm template cr "$CHART" "$@" > /dev/null 2> "$WORK/refused.txt"; then echo "FAIL  $w: it rendered"; exit 1; fi
+  grep -F -- "$t" "$WORK/refused.txt" > /dev/null || { echo "FAIL  $w: another reason"; cat "$WORK/refused.txt"; exit 1; }
+  echo "PASS  $w"; }
+refuses 'groupRoles needs tenantIdentity.source person' "groupRoles without source person is refused" "${G[@]}"
+refuses "is not one of the catalog's roles" "a role outside the catalog is refused" "${P[@]}" --set 'tenantAdmin.groupRoles[0].group=/a' --set 'tenantAdmin.groupRoles[0].role=nobody'
+refuses 'is listed twice' "a group listed twice is refused" "${P[@]}" "${G[@]}" --set 'tenantAdmin.groupRoles[1].group=/auditors' --set 'tenantAdmin.groupRoles[1].role=operator'
+python3 -I - "$WORK/person.yaml" "$WORK/groups.yaml" <<'PY'
+import sys, yaml
+person, groups = ({(d["kind"], d["metadata"]["name"]): d for d in yaml.safe_load_all(open(p)) if d} for p in sys.argv[1:3])
+def must(ok, what):
+    if not ok: sys.exit("FAIL  " + what)
+    print("PASS  " + what)
+BIND, GUARD, LIST = ("GeneratingPolicy", "tenant-admin-binding"), ("ValidatingPolicy", "tenant-roles-guard"), ("MutatingPolicy", "tenant-roles-resync")
+RESYNC, REPORT = ("MutatingPolicy", "tenant-person-resync"), ("ValidatingPolicy", "tenant-identity-report")
+must(set(person) - set(groups) == {LIST} and not set(groups) - set(person) and {k for k in groups if groups[k] != person[k]} == {BIND, GUARD, RESYNC, REPORT},
+     "groupRoles changes the binding, the guard, the person resync and the report, and leaves out the list's resync")
+must("configmaps" not in str(groups[BIND]["spec"]) and "secrets" not in str(groups[BIND]["spec"]), "the binding reads neither the list nor a Secret")
+changed = lambda d: [c["expression"] for c in d[RESYNC]["spec"]["matchConditions"] if c["name"] == "state-or-principal-changed"][0]
+must("issuedGroupsIncomplete" in changed(groups) and "issuedGroups" not in changed(person), "the resync reacts to the groups, and only with groupRoles")
+PY
+
 for c in "$HERE"/tenant-admin/*/; do
   name="$(basename "$c")"
   mkdir -p "$WORK/cases/$name"
