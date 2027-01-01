@@ -3,7 +3,8 @@ What tenant-admin-binding needs around authn's Person object (tenantIdentity; se
 
 report (ValidatingPolicy tenant-identity-report, Audit, background only; with peopleNamespace set): a result for each tenant
   namespace that still has a binding although it is marked or its user is blocked, that has the binding without an active
-  Person, or whose user has no Person. It refuses nothing. It runs with source: secret too, so the numbers can be read before the switch.
+  Person, or whose user has no Person; with tenantAdmin.groupRoles also each whose user's groups are not known, or are more than one of
+  the list. It refuses nothing. It runs with source: secret too, so the numbers can be read before the switch.
 
 resync (MutatingPolicy tenant-person-resync; with source: person): a change of a Person is not an event of the tenant
   namespace, so this touches that one namespace (annotation krateo.io/tenant-person-sync) and the binding is evaluated again.
@@ -82,6 +83,10 @@ spec:
       message: >-
         The Person object of this namespace's user has no list of groups, or one that is marked as incomplete. The tenant role is not
         changed until a sign-in writes a complete list.
+    # Not an error: with the administrators' group first nobody loses anything. It is here so that an administrator sees who it is.
+    - expression: {{ printf "size(%s.filter(g, g.group in variables.issuedGroups)) < 2" ($ta.groupRoles | toJson) | quote }}
+      message: >-
+        This namespace's user is in more than one of the groups of tenantAdmin.groupRoles. The entry that stands first decides the tenant role.
     {{- end }}
 {{- end }}
 {{- if eq $ti.source "person" }}

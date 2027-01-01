@@ -44,9 +44,18 @@ composer: {enabled: false}
 tenantIdentity: {source: person, peopleNamespace: authn-people}
 tenantAdmin:
   groupRoles:
+    - {group: /tenant-admins, role: tenant-admin}
+    - {group: /operators, role: operator}
+    - {group: /auditors, role: auditor}
+    - {group: /read-only, role: read-only}
+YAML
+cat > "$S/wrong-order.yaml" <<'YAML'
+tenantAdmin:
+  groupRoles:
     - {group: /read-only, role: read-only}
     - {group: /auditors, role: auditor}
     - {group: /operators, role: operator}
+    - {group: /tenant-admins, role: tenant-admin}
 YAML
 try() { helm upgrade --install cr "$CHART" -f "$CHART/tests/fixtures/tenant-capabilities.yaml" "$@" --wait >"$S/cr.log" 2>&1 || return 1
   # Up to step 7 the policies are tested alone: the scheduled check would make up for what they miss. Step 8 is about the check.
@@ -72,11 +81,11 @@ step "1. the first entry that fits, else the default"
 cr; ready generatingpolicy tenant-admin-binding; ready mutatingpolicy tenant-person-resync; ready validatingpolicy tenant-identity-report
 for u in ann ben cat dot; do mkns $u; done
 person ann Active '{"issuedGroups": []}'; person ben Active '{"issuedGroups": ["/tenants", "/auditors"]}'
-person cat Active '{"issuedGroups": ["/operators", "/read-only"]}'; person dot Active '{"issuedGroups": ["/tenants"]}'
+person cat Active '{"issuedGroups": ["/read-only"]}'; person dot Active '{"issuedGroups": ["/tenants"]}'
 expect "$(becomes ann tenant-admin 90)" tenant-admin "ann, an empty list: the default"
 expect "$(becomes dot tenant-admin)" tenant-admin "dot, no group of the list: the default"
 expect "$(becomes ben auditor)" auditor "ben: the role of the group"
-expect "$(becomes cat read-only)" read-only "cat, two groups: the entry that stands first, whatever the order in the Person"
+expect "$(becomes cat read-only)" read-only "cat: the role of the group"
 
 step "2. a change of the groups changes the role, both ways; another sign-in with the same groups writes nothing"
 M="$(mark ben)"; person ben Active '{"issuedGroups": ["/operators"]}'; for _ in $(seq 1 15); do [ "$(mark ben)" != "$M" ] && break; sleep 1; done; [ "$(mark ben)" != "$M" ]; expect $? 0 "ben: the change itself touches the namespace, without waiting for a scan, though the writer sends no generation"
@@ -153,6 +162,23 @@ for u in ann ben cat; do expect "$(by $u tenant-$u)" "no no no" "$u ($(roles $u)
 echo '{"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role", "metadata": {"name": "every-kind", "namespace": "tenant-cat"}, "rules": [{"apiGroups": ["composition.krateo.io"], "resources": ["*"], "verbs": ["*"]}]}' > "$S/every.json"
 k create -f "$S/every.json" >/dev/null; k -n tenant-cat create rolebinding every-kind --role every-kind --user cat >/dev/null; for _ in $(seq 1 30); do [ "$(can cat create $P)" = yes ] && break; sleep 1; done
 expect "$(can cat create $P) $(can cat delete $P)" "yes yes" "control: a grant on every kind of compositions reaches cat"; expect "$(by cat tenant-cat)" "no no no" "and does not bring the right by name"
+
+step "7a. an administrator who is also in a lower group, and the wrong order"
+# A user of its own, gone afterwards: later steps count users.
+mkns eve; person eve Active '{"issuedGroups": ["/tenant-admins"]}'; expect "$(becomes eve tenant-admin)" tenant-admin "eve: in the administrators' group"
+for _ in $(seq 1 30); do [ "$(can eve create $P)" = yes ] && break; sleep 1; done; ADMIN="yes yes yes yes yes no no"; expect "$(all eve)" "$ADMIN" "eve may order"
+hold eve; M="$(mark eve)"; person eve Active '{"issuedGroups": ["/auditors", "/tenant-admins", "/read-only"]}'; for _ in $(seq 1 30); do [ "$(mark eve)" != "$M" ] && break; sleep 1; done; [ "$(mark eve)" != "$M" ]; expect $? 0 "control: the change of eve's groups reached the namespace"
+same eve "eve, auditor and read-only as well"; expect "$(all eve)" "$ADMIN" "eve, in all three groups, may still order, change and delete"
+# The command of the README, taken from it.
+awk '$1" "$2 == "# in-several-groups" {on=1; next} on && /```/ {exit} on {print}' "$CHART/README.md" > "$S/several.sh"; [ -s "$S/several.sh" ]; expect $? 0 "the README has the command"
+several() { bash "$S/several.sh" | xargs; }; for _ in $(seq 1 90); do [ "$(several)" = tenant-eve ] && break; sleep 2; done; expect "$(several)" tenant-eve "the report names who is in more than one group, and nobody else"
+cr -f "$S/wrong-order.yaml"; expect "$(becomes eve read-only 120)" read-only "PLANTED: in the wrong order the lower role wins"; for _ in $(seq 1 30); do [ "$(can eve create $P)" = no ] && break; sleep 1; done
+expect "$(all eve)" "no no no yes no no no" "PLANTED: and eve may no longer order"
+cr; expect "$(becomes eve tenant-admin 120)" tenant-admin "the right order again"; for _ in $(seq 1 30); do [ "$(can eve create $P)" = yes ] && break; sleep 1; done; expect "$(all eve)" "$ADMIN" "eve may order again"
+person eve Active '{"issuedGroups": ["/auditors"]}'; expect "$(becomes eve auditor)" auditor "eve, out of the administrators' group: the lower role"; for _ in $(seq 1 90); do [ -z "$(several)" ] && break; sleep 2; done; expect "$(several)" "" "one group only: not in the report"
+person eve Active '{"issuedGroups": []}'; expect "$(becomes eve tenant-admin)" tenant-admin "eve, in no group: administrator by the default"
+person eve Active '{"issuedGroups": ["/auditors"]}'; expect "$(becomes eve auditor)" auditor "an administrator by the default only is not protected: one lower group, and the role is lower"
+k -n $NS delete people "$(pname eve)" >/dev/null; k delete ns tenant-eve --wait=true >/dev/null
 
 step "8. the scheduled check goes by the same groups"
 # Kyverno's default scan interval from here on (1 hour), so that no scan does the check's work.

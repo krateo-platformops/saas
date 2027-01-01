@@ -580,10 +580,11 @@ user, the old binding goes and the new one comes with the `Person`; until then t
 tenantIdentity: {source: person, peopleNamespace: authn-people}
 tenantAdmin:
   defaultRole: tenant-admin      # for a user in none of the groups below
-  groupRoles:                    # the first entry whose group the user has decides: lowest role first
-    - {group: /read-only, role: read-only}
-    - {group: /auditors, role: auditor}
+  groupRoles:                    # the first entry whose group the user has decides: the administrators' group first
+    - {group: /tenant-admins, role: tenant-admin}
     - {group: /operators, role: operator}
+    - {group: /auditors, role: auditor}
+    - {group: /read-only, role: read-only}
 ```
 
 The groups are the ones authn issued at the last sign-in (`status.issuedGroups` of the `Person`). This needs authn **0.124.0** or later with
@@ -596,6 +597,20 @@ The groups are the ones authn issued at the last sign-in (`status.issuedGroups` 
 | Missing, in another state, of another name, or it cannot be read | nothing changes |
 | `Blocked`, or the namespace carries `identity.krateo.io/access=none` | none |
 
+- **The administrators' group stands first**, and the lower roles after it. Rights in Kubernetes add up, and so it is here: who is in the
+  administrators' group stays an administrator, whatever group is added. In the other order a further group would take the right to order away. The chart
+  does not check the order.
+- **The default does not protect anybody.** Somebody who is `tenant-admin` only through `defaultRole` gets the lower role as soon as they are in one of
+  the lower groups. Put every administrator into the administrators' group before you set `groupRoles`.
+- **Who is in more than one of these groups** is in the report (`tenant-identity-report`), one result for each tenant namespace, also when the order is
+  right. This lists the namespaces:
+
+  ```bash
+  # in-several-groups
+  kubectl get policyreports,clusterpolicyreports -A -o json | jq -r '[.items[] | (.scope.name // "") as $s | .results[]?
+    | select(.policy == "tenant-identity-report" and .result == "fail" and (.message | contains("more than one of the groups")))
+    | .resources[0].name // $s] | unique[]'
+  ```
 - **The roles ConfigMap is not read then.** The render fails while it still has entries, and new entries are refused.
 - **Who may change these groups decides who gets which role.** Taking somebody out of a group gives them the next entry that fits, or
   `defaultRole`. Let administrators only change the groups named here.
