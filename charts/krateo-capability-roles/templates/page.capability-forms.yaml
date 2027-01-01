@@ -1,7 +1,7 @@
 {{- if and .Values.composer.enabled .Values.composer.page.enabled }}
 {{- /*
-The create pages, one per form: Grant a role (<navPath>/grants/new) and, with customRoles.enabled, Create a custom role (<navPath>/roles/new). Each is a route-only page root: it carries krateo.io/nav-path and NOTHING ELSE
-(no nav-label, nav-group, nav-order or nav-icon), so it routes without earning a sidebar entry, the
+The create pages, one per form: Grant a role (<navPath>/grants/new) and, with customRoles.enabled, Create a custom role (<navPath>/roles/new). Each is a route-only page root: it carries krateo.io/nav-path (and the names of the
+URL params its widgets read, krateo.io/filter-keys) and no nav-label, nav-group, nav-order or nav-icon, so it routes without earning a sidebar entry, the
 convention of /alerts/new and /settings/users/new. The page's header buttons link to them, and each
 form's Cancel and its successful submit return to <navPath>.
 
@@ -12,6 +12,13 @@ them: one audience, no second namespace to reach.
 {{- $ns := .Values.portal.namespace }}
 {{- $nav := .Values.composer.page.navPath }}
 {{- $pages := list (dict "slug" "grant" "path" "grants" "form" "role-grant" "prompt" "I am on the Grant a role page. Help me choose the role and the namespace for this grant, and tell me what the grant will let the subject do.") }}
+{{- $say := list
+  (dict "id" "pick" "type" "secondary" "text" "Pick a role to see what it gives. The form appears below its rules.")
+  (dict "id" "nothing" "type" "warning" "text" "There is no role that you may grant. An administrator can give you that right.")
+  (dict "id" "unread" "type" "warning" "text" "The roles could not be read or checked, so none can be offered. This does not mean that you may not grant any.")
+  (dict "id" "incomplete" "type" "warning" "text" "Some roles could not be checked, so this list may be incomplete.")
+  (dict "id" "not-offered" "type" "warning" "text" "This role is not among those you may grant, or it does not exist. Pick another one.")
+}}
 {{- if .Values.customRoles.enabled }}
 {{- $pages = append $pages (dict "slug" "role" "path" "roles" "form" "custom-role-composer" "prompt" "I am on the Create a custom role page. Help me pick the capabilities for a new role and name it.") }}
 {{- end }}
@@ -22,6 +29,9 @@ metadata:
   name: {{ $r }}-{{ $p.slug }}-create-header
   namespace: {{ $ns }}
 spec:
+{{- if eq $p.slug "grant" }}
+  keyExtras: [grantrole]
+{{- end }}
   widgetData:
 {{- if eq $p.slug "grant" }}
     title: Grant a role
@@ -49,6 +59,9 @@ metadata:
   name: {{ $r }}-{{ $p.slug }}-create-ask-agentiko
   namespace: {{ $ns }}
 spec:
+{{- if eq $p.slug "grant" }}
+  keyExtras: [grantrole]
+{{- end }}
   widgetData:
     label: Ask Agentiko →
     labelKey: app.capabilities.header.ask-agentiko
@@ -70,18 +83,88 @@ metadata:
   namespace: {{ $ns }}
   annotations:
     krateo.io/nav-path: {{ printf "%s/%s/new" $nav $p.path | quote }}
+{{- if eq $p.slug "grant" }}
+    krateo.io/filter-keys: "grantrole"
+{{- end }}
 spec:
+{{- if eq $p.slug "grant" }}
+  keyExtras: [grantrole]
+  apiRef:
+    name: {{ $r }}-grant-options
+    namespace: {{ $ns }}
+{{- end }}
   resourcesRefs:
     items:
+{{- if eq $p.slug "grant" }}
+{{- range $s := $say }}
+      - {id: grant-say-{{ $s.id }}, apiVersion: widgets.templates.krateo.io/v1beta1, resource: paragraphs, verb: GET, name: {{ $r }}-grant-say-{{ $s.id }}, namespace: {{ $ns }}}
+{{- end }}
+      - {id: grant-role-select, apiVersion: widgets.templates.krateo.io/v1beta1, resource: selects, verb: GET, name: {{ $r }}-grant-role-select, namespace: {{ $ns }}}
+      - {id: grant-rules-card, apiVersion: widgets.templates.krateo.io/v1beta1, resource: cards, verb: GET, name: {{ $r }}-grant-rules-card, namespace: {{ $ns }}}
+{{- end }}
       - {id: page-header, apiVersion: widgets.templates.krateo.io/v1beta1, resource: pageheaders, verb: GET, name: {{ $r }}-{{ $p.slug }}-create-header, namespace: {{ $ns }}}
       - {id: form, apiVersion: widgets.templates.krateo.io/v1beta1, resource: forms, verb: GET, name: {{ $r }}-{{ $p.form }}, namespace: {{ $ns }}}
   widgetData:
-    allowedResources: [pageheaders, forms]
+    allowedResources: {{ if eq $p.slug "grant" }}[pageheaders, selects, paragraphs, cards, forms]{{ else }}[pageheaders, forms]{{ end }}
     vertical: true
     gap: middle
     items:
       - resourceRefId: page-header
+{{- if eq $p.slug "grant" }}
+  widgetDataTemplate:
+    - forPath: items
+      expression: >
+        ${ [ "page-header" ]
+           + (if (.roles | length) == 0 then [ (if .incomplete then "grant-say-unread" else "grant-say-nothing" end) ]
+              else [ "grant-role-select" ] + (if .incomplete then [ "grant-say-incomplete" ] else [] end)
+                + (if .picked != "" then [ "grant-rules-card", "form" ] elif .wanted != "" then [ "grant-say-not-offered" ] else [ "grant-say-pick" ] end) end)
+           | map({ resourceRefId: . }) }
+{{- else }}
       - resourceRefId: form
+{{- end }}
 ---
 {{- end }}
+{{- /* The role first: the form is drawn only once a role is picked (?grantrole= in the address), below that role's rules, and offers that role alone. */}}
+{{- range $s := $say }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Paragraph
+metadata:
+  name: {{ $r }}-grant-say-{{ $s.id }}
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [grantrole]
+  widgetData:
+    text: {{ $s.text | quote }}
+    textKey: app.capabilities.grant-say.{{ $s.id }}
+    type: {{ $s.type }}
+  resourcesRefs:
+    items: []
+---
+{{- end }}
+apiVersion: widgets.templates.krateo.io/v1beta1
+kind: Select
+metadata:
+  name: {{ $r }}-grant-role-select
+  namespace: {{ $ns }}
+spec:
+  keyExtras: [grantrole]
+  apiRef:
+    name: {{ $r }}-grant-options
+    namespace: {{ $ns }}
+  widgetData:
+    name: grantrole
+    queryParam: grantrole
+    label: Role to grant
+    labelKey: app.capabilities.grant-page.pick-label
+    placeholder: Pick a role to see what it gives
+    placeholderKey: app.capabilities.grant-page.pick-placeholder
+    allowClear: true
+    options: []
+  widgetDataTemplate:
+    - forPath: options
+      expression: '${ .options // [] }'
+  resourcesRefs:
+    items: []
+---
+{{- include "krateo-capability-roles.rulesCard" (dict "root" $ "name" "grant-rules" "ra" "grant-pick" "extras" "grantrole") }}
 {{- end }}

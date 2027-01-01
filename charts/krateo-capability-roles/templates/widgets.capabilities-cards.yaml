@@ -102,7 +102,7 @@ spec:
   resourcesRefs:
     items: []
 ---
-{{- /* One row per RoleBinding this page made. The binding's own name and namespace ride in cells that have no column (bindingName, bindingNamespace): a row action fires with every cell of the row. */}}
+{{- /* One row per RoleBinding this page made. The binding's own name and namespace ride in cells that have no column (bindingName, bindingNamespace), and so does the address of its check page (checkHref): a row action fires with every cell of the row. */}}
 apiVersion: widgets.templates.krateo.io/v1beta1
 kind: Table
 metadata:
@@ -120,6 +120,10 @@ spec:
     size: small
     rowActionsDisplay: buttons
     rowActions:
+    - actionId: check
+      label: Check
+      labelKey: app.capabilities.check-page.open
+      type: default
     - actionId: revoke
       label: Revoke
       labelKey: app.capabilities.revoke.label
@@ -141,6 +145,10 @@ spec:
     pagination:
       defaultPageSize: 50
     actions:
+      navigate:
+      - id: check
+        type: navigate
+        pathValueKey: checkHref
       rest:
       - id: revoke
         type: rest
@@ -173,7 +181,8 @@ spec:
             cell("namespace"; .namespace),
             (cell("created"; .created) + { format: "ago" }),
             cell("bindingName"; .name),
-            cell("bindingNamespace"; .namespace)
+            cell("bindingNamespace"; .namespace),
+            cell("checkHref"; {{ $nav | quote }} + "/check?ns=" + (.namespace | @uri) + "&grant=" + (.name | @uri))
          ] ] }
   resourcesRefs:
     items:

@@ -58,6 +58,41 @@ SubjectAccessReviews on kind.
      is built from the response (the role, the namespace) and stay English until the frontend
      ships parameterised keys (TODO in the grant form).
 
+## Check a grant (`composer.check`)
+
+`<navPath>/check?ns=<namespace>&grant=<RoleBinding name>` shows who holds a grant, the rules of its role, and what the API server
+answers when it is asked about that person, group or service account. The **Check** action of the Grants table leads there; so can a
+link from any other page that knows a RoleBinding's namespace and name (a share of one object is a RoleBinding too).
+
+- **What is asked**, one `SubjectAccessReview` each, in the grant's namespace unless said otherwise: every right the role gives
+  (expected: allowed); the usual verbs it does not give on the same kinds, and another object of a kind it gives by name (refused);
+  the given rights in the whole cluster (refused); the rights in `composer.check.sensitive` that the role does not give (refused).
+- **Who asks**: the signed-in person. It needs `create subjectaccessreviews`, which this chart does not grant to anybody. Without it
+  nothing is asked and the page says so in a sentence.
+- **What an answer means**: `Allowed` and `Refused` are the API server's words. A question without an answer, or a refusal that
+  carries an evaluation error, is `Not checked`. The result holds within what was asked: it does not say that there are no other
+  rights. A person is asked about by name; the groups of a single sign-on account are not known here, and the page says so.
+- **Rules in a special form**: a wildcard is asked as `*`, which only a rule with `*` answers with yes. A rule for named objects is
+  asked for those names and for one other. Rules for addresses (`nonResourceURLs`) have no effect through a RoleBinding: listed, not
+  asked.
+- **Limit**: `composer.check.maxQuestions` (300) questions per opening, shared out evenly when a grant has several holders. A larger role
+  is checked in part, and the page says how many of how many were asked; a holder nobody asked about is named as not checked.
+- **How long the answers take** (planning values, the slowest of five reads of the answers table, on kind on a 4-CPU test machine, without
+  other load): 0.19 s for a role with 16 rules (186 questions); 0.41 to 0.71 s for the Kubernetes roles `view`, `edit` and `admin`, which
+  are cut at 300 questions. **The check page is slow for a role with very many rules**: the number of rules counts more than the
+  number of questions, and a made-up role with 200 rules, also cut at 300, took 4.5 to 7.8 s on two such machines.
+- **No live update of the answers**: they are asked on every read and never stored. **Check again** reads the page again; the browser
+  can otherwise reuse an answer for up to 30 seconds. The first line of the answers says when they were given.
+
+**Grant a role** starts with the role: the page shows a picker and one sentence. Picking a role shows its rules, marks the ones that
+deserve a second look (wildcards, Secrets, handing out rights, acting as somebody else, starting programs, changing policies), and draws the form
+for that role below them. The picker offers only the roles the signed-in person may grant: the page asks the API server `may I bind
+this role?` for each (a `SelfSubjectAccessReview`), and says so when there is none. The page spares a refusal; it is no guard: the API
+server judges the write. The `<release>-role-grant` form used outside this page (`composer.page.enabled: false`) offers a role only when
+it receives `grantrole`.
+
+`tests/test_grant_check.py` runs the page's logic over modelled answers, each rule with its planted fault.
+
 ## snowplow ref-resolution rules (verified)
 
 The composer widgets follow rules verified in the snowplow and frontend codebases:

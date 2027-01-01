@@ -1,0 +1,95 @@
+{{- if and .Values.composer.enabled .Values.composer.page.enabled }}
+{{- /*
+The read behind the check page of ONE grant (<navPath>/check?ns=<namespace>&grant=<RoleBinding name>): what the role of a RoleBinding
+gives, and what the API server answers when asked about the person, group or service account that holds it.
+
+It works for ANY RoleBinding of a namespace, whoever made it: a grant of this page, a custom role's, the portal's "Share".
+
+RUNS AS THE SIGNED-IN USER (no endpointRef, no userAccessFilter). `mayask` asks what the caller may do; without `create` on
+subjectaccessreviews nothing is asked and `state` is "may-not-ask": the page then says so in a sentence.
+
+QUESTIONS ARE COMPUTED IN `plan`, one SubjectAccessReview each, for every holder in this order:
+  sensitive  a short fixed list (Secrets, handing out rights, acting as somebody else, ...)                expected: refused
+  given      every right the role's rules name (verb x group x resource x object name), in the namespace  expected: allowed
+  outside    the given rights again, asked for the whole cluster                                           expected: refused
+  beyond     the usual verbs the rules do NOT give on the same kinds, and another object of a kind the
+             rules give by name; in the namespace                                                         expected: refused
+The holders take turns: question 1 for each of them, then question 2, ... so the first check.maxQuestions are shared out evenly. Only
+with more holders than that is somebody not asked about at all; `unasked` names them and the table shows each as not checked.
+A holder of kind User named system:serviceaccount:<ns>:<name> is a service account and is asked with the groups those always have.
+A right that `given` holds is never asked again as beyond or sensitive.
+A wildcard is asked as the literal "*", which Kubernetes answers with yes only for a rule that has it.
+nonResourceURLs have no effect through a RoleBinding: they are listed, never asked.
+Without a role that could be read there is nothing to compare with, so nothing is asked, not even the fixed list.
+
+AN ANSWER COUNTS ONLY WHEN IT IS THE API SERVER'S. A review echoes its question in .spec; answers are joined to the questions by
+that echo, never by position. No answer, or a refusal with an evaluationError, reads "unchecked", never "refused".
+
+A POST stage makes this RESTAction one that is never stored: every call asks again, and `askedAt` says when. An open page does not
+follow a change by itself: the page has a "Check again" button, which makes the browser read the page's widgets again.
+ONE widget reads this RESTAction (the answers table), so one opening of the page sends one set of questions. Everything else on the
+page reads <release>-grant-facts below: the same three reads without the questions, stored and kept current like any other read.
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: {{ .Release.Name }}-grant-check
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  api:
+  {{- include "krateo-capability-roles.checkReads" . | nindent 2 }}
+  - name: asks
+    dependsOn:
+      name: role
+      iterator: |
+        {{- include "krateo-capability-roles.checkDefs" . | nindent 8 }}
+        plan as $p | [ $p.send[] | { review: { apiVersion: "authorization.k8s.io/v1", kind: "SubjectAccessReview", spec: spec } } ]
+    path: /apis/authorization.k8s.io/v1/subjectaccessreviews
+    verb: POST
+    headers:
+      - 'Content-Type: application/json'
+      - 'Accept: application/json'
+    payload: ${ .review | tojson }
+    filter: '(.asks // .) | { spec, status }'
+    continueOnError: true
+    errorKey: asksError
+  filter: |
+    {{- include "krateo-capability-roles.checkDefs" . | nindent 4 }}
+    plan as $p
+    | ([ [ .asks ] | flatten[] | objects | select(.status != null) | { key: (.spec | specKey), value: .status } ] | from_entries) as $said
+    | [ $p.send[] | . as $q | ($said[(spec | specKey)]) as $a
+        | (if $a == null or ($a | has("allowed") | not) then "unchecked" elif $a.allowed then "allowed" elif (($a.evaluationError // "") != "") then "unchecked" else "refused" end) as $answer
+        | $q + { answer: $answer, expected: (if .part == "given" then "allowed" else "refused" end), reason: ($a.reason // "") }
+        | . + { ok: (if .answer == "unchecked" then null else .answer == .expected end) } ] as $rows
+    | {
+        ns: ((.ns // "") | tostring), grant: ((.grant // "") | tostring),
+        state: checkState($p),
+        askedAt: (now | todate),
+        role: ((.binding | objects | .roleRef.name) // ""), roleTitle: ((.role | objects | .metadata.annotations // {} | .["krateo.io/title"]) // ""),
+        subjects: $p.subjects, unasked: $p.unasked, rules: $p.rules,
+        rows: $rows,
+        counts: { planned: $p.planned, sent: ($p.send | length), limit: $p.limit,
+                  asExpected: ([ $rows[] | select(.ok == true) ] | length), unchecked: ([ $rows[] | select(.ok == null) ] | length),
+                  missing: ([ $rows[] | select(.ok == false and .part == "given") ] | length), tooMuch: ([ $rows[] | select(.ok == false and .part != "given") ] | length) }
+      }
+---
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: {{ .Release.Name }}-grant-facts
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  api:
+  {{- include "krateo-capability-roles.checkReads" . | nindent 2 }}
+  filter: |
+    {{- include "krateo-capability-roles.checkDefs" . | nindent 4 }}
+    plan as $p
+    | checkState($p) as $state
+    | {
+        ns: ((.ns // "") | tostring), grant: ((.grant // "") | tostring), state: $state,
+        role: ((.binding | objects | .roleRef.name) // ""),
+        subject: ([ $p.subjects[] | .kind + " " + .name ] | join(", ")),
+        rules: $p.rules, planned: $p.planned, limit: $p.limit,
+        cut: ($p.planned > $p.limit), userSubject: any($p.subjects[]; .kind == "User" and (.sa | not)), urls: any($p.rules[]; (.urls | length) > 0)
+      }
+{{- end }}

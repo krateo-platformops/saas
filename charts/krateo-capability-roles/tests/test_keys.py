@@ -74,7 +74,7 @@ def keyed(node, path=""):
 docs = render()
 found, computed, problems = {}, {}, []
 for d in docs:
-    if not d["apiVersion"].startswith("widgets.templates.krateo.io/"):
+    if d["apiVersion"].split("/")[0] != "widgets.templates.krateo.io":
         continue
     name = f"{d['kind']}/{d['metadata']['name']}"
     spec = d["spec"]
@@ -107,7 +107,17 @@ for k in ra_keys:
     if not SCHEME.match(k):
         problems.append(f"capability-overview: {k} does not follow the scheme")
 
-current = {"widgets": found, "computed": computed, "restactionItems": ra_keys}
+# keys a widget's template writes into its rows (stringValueKey and friends): invisible to the walk above, so pinned per widget
+in_rows = {}
+for d in docs:
+    if d["apiVersion"].split("/")[0] != "widgets.templates.krateo.io":
+        continue
+    ks = sorted({k for t in d["spec"].get("widgetDataTemplate") or [] if not t["forPath"].endswith("Key") for k in KEY_IN_TEXT.findall(str(t.get("expression", "")))})
+    if ks:
+        in_rows[f"{d['kind']}/{d['metadata']['name']}"] = ks
+    problems += [f"{d['metadata']['name']}: {k} does not follow the scheme" for k in ks if not SCHEME.match(k)]
+
+current = {"widgets": found, "computed": computed, "restactionItems": ra_keys, "inRows": in_rows}
 if "--write" in sys.argv:
     json.dump(current, open(FIXTURE, "w"), indent=2, sort_keys=True)
     open(FIXTURE, "a").write("\n")
@@ -122,7 +132,9 @@ check(current["widgets"] == pinned["widgets"],
 check(current["computed"] == pinned["computed"], "the computed keys (and every key they can emit) equal the fixture")
 check(current["restactionItems"] == pinned["restactionItems"], "the keys in the RESTAction's list items equal the fixture")
 
-all_keys = sorted({k for w in found.values() for k in w.values()} | {k for w in computed.values() for ks in w.values() for k in ks} | set(ra_keys))
+check(current["inRows"] == pinned.get("inRows"), "the keys the templates write into rows equal the fixture")
+
+all_keys = sorted({k for ks in in_rows.values() for k in ks} | {k for w in found.values() for k in w.values()} | {k for w in computed.values() for ks in w.values() for k in ks} | set(ra_keys))
 check(len(all_keys) > 50, f"{len(all_keys)} distinct keys in use")
 if os.environ.get("FRONTEND_I18N"):
     en = json.load(open(os.path.join(os.environ["FRONTEND_I18N"], "en.json")))

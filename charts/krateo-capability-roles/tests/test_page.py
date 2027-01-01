@@ -12,7 +12,7 @@ import os, re, subprocess, sys, tempfile, shutil, yaml
 CHART = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KIND_TO_RESOURCE = {
     "PageHeader": "pageheaders", "Table": "tables", "Form": "forms", "Button": "buttons", "Card": "cards",
-    "Flex": "flexes", "Row": "rows", "Listy": "listies", "Paragraph": "paragraphs", "Segmented": "segmenteds",
+    "Flex": "flexes", "Row": "rows", "Listy": "listies", "Paragraph": "paragraphs", "Segmented": "segmenteds", "Select": "selects",
 }
 fails = []
 # CUSTOM_ROLES=1 renders with customRoles.enabled: a second create page, a Create button, and a Delete row action.
@@ -41,7 +41,7 @@ def render(*sets):
     return [d for d in yaml.safe_load_all(r.stdout) if d]
 
 def widgets_of(docs):
-    return [d for d in docs if d["apiVersion"].startswith("widgets.templates.krateo.io/")]
+    return [d for d in docs if d["apiVersion"].split("/")[0] == "widgets.templates.krateo.io"]
 
 docs = render(*SETS)
 wds = widgets_of(docs)
@@ -60,11 +60,13 @@ check(a.get("krateo.io/filter-keys") == "projects,kind,view", "page declares the
 
 # The create route: nav-path ONLY, so they route without a sidebar entry.
 check(sorted(d["metadata"]["annotations"]["krateo.io/nav-path"] for d in routes)
-      == (["/settings/capabilities/grants/new", "/settings/capabilities/roles/new"] if CUSTOM else ["/settings/capabilities/grants/new"]),
-      "route-only pages: " + ("grants/new and roles/new" if CUSTOM else "exactly one, at /settings/capabilities/grants/new"))
+      == ["/settings/capabilities/check", "/settings/capabilities/grants/new"] + (["/settings/capabilities/roles/new"] if CUSTOM else []),
+      "route-only pages: check, grants/new" + (" and roles/new" if CUSTOM else ""))
+PARAMS = {"/settings/capabilities/check": "ns,grant", "/settings/capabilities/grants/new": "grantrole"}
 for d in routes:
-    check(set(d["metadata"]["annotations"]) == {"krateo.io/nav-path"},
-          f"{d['metadata']['name']} carries krateo.io/nav-path and nothing else (no sidebar entry)")
+    ann = d["metadata"]["annotations"]
+    check(set(ann) <= {"krateo.io/nav-path", "krateo.io/filter-keys"} and ann.get("krateo.io/filter-keys") == PARAMS.get(ann["krateo.io/nav-path"]),
+          f"{d['metadata']['name']} carries its route and its URL params and nothing else (no sidebar entry)")
     check(d["metadata"]["name"].startswith("page-"), f"{d['metadata']['name']} has the page- prefix")
     check(d["metadata"]["namespace"] == page["metadata"]["namespace"], f"{d['metadata']['name']} is in the page's namespace")
 
@@ -74,11 +76,11 @@ for d in wds:
     name = f"{d['kind']}/{d['metadata']['name']}"
     refs = ((d["spec"].get("resourcesRefs") or {}).get("items")) or []
     for r in refs:
-        if not r.get("apiVersion", "").startswith("widgets.templates.krateo.io/"):
+        if r.get("apiVersion", "").split("/")[0] != "widgets.templates.krateo.io":
             continue  # a write target (rolebindings, clusterroles), not a child widget
         check((r["resource"], r["name"], r["namespace"]) in index,
               f"{name}: ref {r['id']} -> {r['resource']}/{r['name']} is rendered by the chart")
-    refs = [r for r in refs if r.get("apiVersion", "").startswith("widgets.templates.krateo.io/")]
+    refs = [r for r in refs if r.get("apiVersion", "").split("/")[0] == "widgets.templates.krateo.io"]
     ids = {r["id"] for r in refs}
     wd = d["spec"].get("widgetData") or {}
     laid = {i["resourceRefId"] for i in (wd.get("items") or []) if isinstance(i, dict) and "resourceRefId" in i}
@@ -105,7 +107,7 @@ def reachable(root):
             continue
         seen.add(key)
         for r in ((d["spec"].get("resourcesRefs") or {}).get("items")) or []:
-            if not r.get("apiVersion", "").startswith("widgets.templates.krateo.io/"):
+            if r.get("apiVersion", "").split("/")[0] != "widgets.templates.krateo.io":
                 continue
             t = index.get((r["resource"], r["name"], r["namespace"]))
             if t is not None:
@@ -115,6 +117,22 @@ by_key = {(d["kind"], d["metadata"]["name"]): d for d in wds}
 for kind, name in sorted(reachable(page)):
     extras = set(by_key[(kind, name)]["spec"].get("keyExtras") or [])
     check({"projects", "kind", "view"} <= extras, f"{kind}/{name} (on the page) declares keyExtras projects, kind, view")
+
+for route in routes:
+    want = {k for k in (route["metadata"]["annotations"].get("krateo.io/filter-keys") or "").split(",") if k}
+    for kind, name in sorted(reachable(route)):
+        check(want <= set(by_key[(kind, name)]["spec"].get("keyExtras") or []), f"{kind}/{name} (on {route['metadata']['annotations']['krateo.io/nav-path']}) declares keyExtras {sorted(want)}")
+
+# The questions go out once per opening: exactly one widget reads the RESTAction that asks, and it cannot be sorted or exported.
+askers = [d for d in wds if (d["spec"].get("apiRef") or {}).get("name") == "cr-grant-check"]
+check([d["metadata"]["name"] for d in askers] == ["cr-check-answers"], "exactly one widget reads cr-grant-check")
+at = askers[0]["spec"]["widgetData"]
+check(at["exportable"] is False and all(c.get("sortable") is False for c in at["columns"]), "the answers table has no export and no sorting (its first row is the result)")
+again = by_key[("Button", "cr-check-again")]["spec"]
+check([r["verb"] for r in again["resourcesRefs"]["items"]] == ["GET"] and again["widgetData"]["actions"]["rest"][0]["resourceRefId"] == "read-again", "Check again only reads")
+gt = by_key[("Table", "cr-grants-table")]["spec"]
+check([a["actionId"] for a in gt["widgetData"]["rowActions"]] == ["check", "revoke"] and gt["widgetData"]["actions"]["navigate"][0]["pathValueKey"] == "checkHref"
+      and '"/settings/capabilities" + "/check?ns="' in gt["widgetDataTemplate"][0]["expression"], "every grant has a Check action that leads to its check page")
 
 # Revoke targets a sentinel name the row replaces; nothing is hard-wired to a real object.
 tables = {d["metadata"]["name"]: d for d in wds if d["kind"] == "Table"}

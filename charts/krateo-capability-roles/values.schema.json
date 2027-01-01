@@ -234,6 +234,57 @@
           },
           "title": "page",
           "type": "object"
+        },
+        "check": {
+          "additionalProperties": false,
+          "description": "The check page of one grant (<navPath>/check). It asks the API server, as the signed-in administrator, one SubjectAccessReview per right. Rendered with composer.page.enabled.",
+          "properties": {
+            "maxQuestions": {
+              "default": 300,
+              "description": "The most questions one opening of the check page sends. A role that would need more is checked in part, and the page says how many of how many were asked.",
+              "maximum": 1000,
+              "minimum": 20,
+              "title": "maxQuestions",
+              "type": "integer"
+            },
+            "otherObjectName": {
+              "description": "The object name asked about to see whether a right given for named objects also reaches another object of the kind. It need not exist.",
+              "minLength": 1,
+              "title": "otherObjectName",
+              "type": "string"
+            },
+            "sensitive": {
+              "description": "Rights asked about for every grant, expected to be refused unless the role itself gives them. Each entry is one question in the grant's namespace.",
+              "items": {
+                "additionalProperties": false,
+                "properties": {
+                  "group": {
+                    "type": "string"
+                  },
+                  "resource": {
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  "subresource": {
+                    "type": "string"
+                  },
+                  "verb": {
+                    "minLength": 1,
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "verb",
+                  "resource"
+                ],
+                "type": "object"
+              },
+              "title": "sensitive",
+              "type": "array"
+            }
+          },
+          "title": "check",
+          "type": "object"
         }
       },
       "title": "composer",

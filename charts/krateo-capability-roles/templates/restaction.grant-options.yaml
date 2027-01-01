@@ -1,0 +1,110 @@
+{{- if .Values.composer.enabled }}
+{{- /*
+What the Grant a role page offers: the predefined and custom roles and the single capabilities the SIGNED-IN PERSON may grant.
+`grantable` asks the API server, per role, "may I bind this ClusterRole?" (a SelfSubjectAccessReview, which every signed-in identity
+may make about itself). Kubernetes also lets a person grant a role whose every right they hold; such a role is not offered. The write
+itself is judged by the API server alone: this list spares a refusal, it protects nothing.
+
+A POST rather than an `access` stage: snowplow's access stage does not carry an object name for `bind`, so it answers false for a
+right limited to named roles, which is how catalog-bind grants it. Hence this RESTAction is never stored, and it is separate from
+<release>-capability-catalog, which the catalog table and the custom role form keep reading as a stored, live answer.
+
+A question that got no answer leaves its role out and sets `incomplete`; the page then says the list may be incomplete.
+Two widgets read it (the page root, to know what to show, and the picker), so one opening asks two questions per role. What the picked
+role gives, and the form, come from <release>-grant-pick below, which asks about that one role.
+Extra grantrole: the role picked on the page; `picked` is that role, only when it is offered.
+*/}}
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: {{ .Release.Name }}-grant-options
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  api:
+  - name: roles
+    path: "/apis/rbac.authorization.k8s.io/v1/clusterroles?labelSelector=krateo.io%2Faggregated-role%3Dtrue"
+    verb: GET
+    headers:
+      - 'Accept: application/json'
+    continueOnError: true
+    errorKey: rolesError
+  - name: capabilities
+    path: "/apis/rbac.authorization.k8s.io/v1/clusterroles?labelSelector=krateo.io%2Fcapability%3Dtrue"
+    verb: GET
+    headers:
+      - 'Accept: application/json'
+    dependsOn:
+      name: roles
+    continueOnError: true
+    errorKey: capabilitiesError
+  - name: grantable
+    dependsOn:
+      name: capabilities
+      iterator: '[ ((.roles | objects | .items) // [])[], ((.capabilities | objects | .items) // [])[] | { role: .metadata.name } ] | unique'
+    path: /apis/authorization.k8s.io/v1/selfsubjectaccessreviews
+    verb: POST
+    headers:
+      - 'Content-Type: application/json'
+      - 'Accept: application/json'
+    payload: '${ { apiVersion: "authorization.k8s.io/v1", kind: "SelfSubjectAccessReview", spec: { resourceAttributes: { verb: "bind", group: "rbac.authorization.k8s.io", resource: "clusterroles", name: .role } } } | tojson }'
+    filter: '.grantable | { role: .spec.resourceAttributes.name, status }'
+    continueOnError: true
+    errorKey: grantableError
+  filter: |
+    ([ ((.roles | objects | .items) // [])[], ((.capabilities | objects | .items) // [])[] ] | unique_by(.metadata.name)) as $all
+    | ([ [ .grantable ] | flatten[] | objects | select((.status | type) == "object" and (.status | has("allowed"))) | { key: .role, value: .status.allowed } ] | from_entries) as $said
+    | [ $all[] | select($said[.metadata.name] == true) ] as $offered
+    | ((.grantrole // "") | tostring) as $wanted
+    | {
+        roles: [ $offered[] | .metadata.name ],
+        options: [ $offered[] | { value: .metadata.name, label: (((.metadata.annotations // {})["krateo.io/title"]) // .metadata.name), hint: .metadata.name }
+                   + (((.metadata.annotations // {})["krateo.io/title-key"]) as $k | if ($k // "") == "" then {} else { labelKey: $k } end) ],
+        incomplete: (.rolesError != null or .capabilitiesError != null or any($all[]; . as $r | $said | has($r.metadata.name) | not)),
+        wanted: $wanted, picked: (if any($offered[]; .metadata.name == $wanted) then $wanted else "" end)
+      }
+---
+apiVersion: templates.krateo.io/v1
+kind: RESTAction
+metadata:
+  name: {{ .Release.Name }}-grant-pick
+  namespace: {{ .Values.portal.namespace }}
+spec:
+  api:
+  - name: pick
+    dependsOn:
+      name: ""
+      iterator: '[ { name: ((.grantrole // "") | tostring) } | select(.name != "") ]'
+    path: ${ "/apis/rbac.authorization.k8s.io/v1/clusterroles/" + .name }
+    verb: GET
+    headers:
+      - 'Accept: application/json'
+    continueOnError: true
+    errorKey: pickError
+  - name: namespaces
+    path: "/api/v1/namespaces"
+    verb: GET
+    headers:
+      - 'Accept: application/json'
+    continueOnError: true
+    errorKey: namespacesError
+  - name: maybind
+    dependsOn:
+      name: pick
+      iterator: '[ .pick | objects | select(((.metadata.labels // {}) | (.["krateo.io/aggregated-role"] == "true" or .["krateo.io/capability"] == "true"))) | { role: .metadata.name } ]'
+    path: /apis/authorization.k8s.io/v1/selfsubjectaccessreviews
+    verb: POST
+    headers:
+      - 'Content-Type: application/json'
+      - 'Accept: application/json'
+    payload: '${ { apiVersion: "authorization.k8s.io/v1", kind: "SelfSubjectAccessReview", spec: { resourceAttributes: { verb: "bind", group: "rbac.authorization.k8s.io", resource: "clusterroles", name: .role } } } | tojson }'
+    continueOnError: true
+    errorKey: maybindError
+  filter: |
+    {{- include "krateo-capability-roles.ruleDefs" . | nindent 4 }}
+    ([ [ .maybind ] | flatten[] | objects | .status.allowed ] == [ true ]) as $may
+    | {
+        picked: (if $may then .pick.metadata.name else "" end),
+        rules: (if $may then (.pick | ruleRows) else [] end),
+        namespaces: [ ((.namespaces | objects | .items) // [])[] | .metadata.name ]
+      }
+{{- end }}

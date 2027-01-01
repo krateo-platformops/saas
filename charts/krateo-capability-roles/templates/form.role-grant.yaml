@@ -1,6 +1,6 @@
 {{- if .Values.composer.enabled }}
 {{- /*
-Role grant: binds a subject to any grantable role (predefined aggregating role,
+Role grant: binds a subject to the role picked on the page (<release>-grant-pick in restaction.grant-options.yaml) (predefined aggregating role,
 custom composed role, or a single capability ClusterRole) in a target namespace
 by emitting a native RoleBinding.
 
@@ -24,6 +24,7 @@ metadata:
   annotations:
     "krateo.io/verbose": "true"
 spec:
+  keyExtras: [grantrole]
   widgetData:
     layout: vertical
     schema:
@@ -127,8 +128,11 @@ spec:
   widgetDataTemplate:
     - forPath: schema.properties.namespace.enum
       expression: ${ .namespaces // [] }
+    # The role picked on the page, whose rules stand above the form, and only when this person may grant it. No pick, no role.
     - forPath: schema.properties.role.enum
-      expression: ${ .grantableRoles // [] }
+      expression: '${ if (.picked // "") != "" then [ .picked ] else [] end }'
+    - forPath: initialValues
+      expression: '${ if (.picked // "") != "" then { role: .picked } else {} end }'
   resourcesRefs:
     items:
       - id: rolebinding-to-post
@@ -137,6 +141,6 @@ spec:
         resource: rolebindings
         verb: POST
   apiRef:
-    name: {{ .Release.Name }}-capability-catalog
+    name: {{ .Release.Name }}-grant-pick
     namespace: {{ .Values.portal.namespace }}
 {{- end }}
