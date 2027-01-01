@@ -118,7 +118,14 @@ cr --set tenantAdmin.defaultRole=read-only; expect "$(becomes dot read-only 120)
 cr; expect "$(becomes dot tenant-admin 120)" tenant-admin "dot: back"
 
 step "7. what the example capabilities allow, by access reviews"
-can() { k auth can-i "$2" "$3" -n "tenant-$1" --as "$1" 2>/dev/null; }
+# can USER VERB RESOURCE[.GROUP] [NAMESPACE]. A SubjectAccessReview, not "kubectl auth can-i": that one asks about the group "" when the
+# cluster does not know the kind, and `platforms` is only a stand-in here.
+can() {
+  local r=${3%%.*} g=""; [ "$r" = "$3" ] || g=${3#*.}
+  jq -n --arg u "$1" --arg v "$2" --arg r "$r" --arg g "$g" --arg n "${4:-tenant-$1}" '{apiVersion: "authorization.k8s.io/v1", kind: "SubjectAccessReview",
+    spec: {user: $u, resourceAttributes: {namespace: $n, verb: $v, group: $g, resource: $r}}}' \
+    | k create -f - -o jsonpath='{.status.allowed}' 2>/dev/null | sed 's/true/yes/; s/false/no/'
+}
 P=platforms.composition.krateo.io; RB=rolebindings.rbac.authorization.k8s.io
 all() { echo "$(can "$1" create $P) $(can "$1" patch $P) $(can "$1" delete $P) $(can "$1" get $P) $(can "$1" list $RB) $(can "$1" create $RB) $(can "$1" get secrets)"; }
 for _ in $(seq 1 30); do [ "$(can dot create $P)" = yes ] && break; sleep 1; done
@@ -126,8 +133,8 @@ expect "$(all dot)" "yes yes yes yes yes no no" "tenant-admin: order, change, de
 expect "$(all ann)" "no no no yes yes no no" "auditor: read the orders, see the members"
 expect "$(all ben)" "no no no yes no no no" "operator: read the orders"
 expect "$(all cat)" "no no no yes no no no" "read-only: read the orders"
-expect "$(k auth can-i create $P -n tenant-ann --as dot 2>/dev/null)" no "tenant-admin of one namespace: nothing in another"
+expect "$(can dot create $P tenant-ann)" no "tenant-admin of one namespace: nothing in another"
 k -n tenant-ann create rolebinding granted --clusterrole krateo-role-tenant-admin --user dot >/dev/null
-expect "$(k auth can-i create $P -n tenant-ann --as dot 2>/dev/null)" yes "granted tenant-admin in another namespace: ordering there too"
+expect "$(can dot create $P tenant-ann)" yes "granted tenant-admin in another namespace: ordering there too"
 
 echo; [ "$FAILS" = 0 ] && { echo "tenant group roles: ALL PASS"; exit 0; } || { echo "tenant group roles: $FAILS FAILED"; exit 1; }
