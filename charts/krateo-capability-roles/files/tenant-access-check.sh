@@ -73,6 +73,26 @@ remove() {
   esac
 }
 
+# still_ended: the area, or the Person, as it is right now. Someone who comes back between the lists and the deletion keeps what they have: with
+# Kyverno down nobody would make the binding again. One read per deletion.
+still_ended() {
+  if [ "$(get .reason)" = marked ]; then
+    list area namespaces -l "$TENANT_LABEL=true" --field-selector "metadata.name=$(get .namespace)" || return
+    jq -e 'any(.items[]; .metadata.labels["identity.krateo.io/access"] == "none")' "$W/area.json" >/dev/null && return
+  else
+    list person people.person.authn.krateo.io -n "$PEOPLE_NS" --field-selector "metadata.name=$want" || return
+    jq -e --arg u "$(get .user)" 'any(.items[]; .status.state == "Blocked" and .spec.username == $u)' "$W/person.json" >/dev/null && return
+  fi
+  changed=$((changed + 1)); return 1
+}
+
+# still_away: the user of $line has no active Person right now either, so no new binding will come that the old one would have to wait for.
+still_away() {
+  list person people.person.authn.krateo.io -n "$PEOPLE_NS" --field-selector "metadata.name=$want" || return
+  jq -e --arg u "$(get .user)" 'any(.items[]; .status.state == "Active" and .status.principal == "human" and .spec.username == $u) | not' "$W/person.json" >/dev/null && return
+  changed=$((changed + 1)); return 1
+}
+
 access_ended() {
   jq -nc --slurpfile ns "$W/namespaces.json" --slurpfile rb "$W/rolebindings.json" --slurpfile pe "$W/people.json" \
     --argjson names "$NAMES" --arg ul "$USER_LABEL" --arg ua "$USER_ANNOTATION" '
@@ -86,6 +106,7 @@ access_ended() {
     | select(.reason == "marked" or (.persons | length) > 0)' >"$W/ended.json" || finish failed
   while IFS= read -r line; do
     [ "$(get .reason)" = marked ] || named || continue
+    still_ended || continue
     remove "$RBAC/namespaces/$(get .namespace)/rolebindings/$(get .name)"
   done <"$W/ended.json"
 }
@@ -134,6 +155,7 @@ other_role() {
       [ "$held" = "$space" ] || waiting=$((waiting + 1)); held="$space"
       printf '%s' "$line" | jq -c '{event: "krateo.tenant-access.waiting", namespace, name, uid, wanted}'; continue
     fi
+    [ "$(get .there)" = true ] || still_away || continue
     remove "$RBAC/namespaces/$space/rolebindings/$(get .name)"
   done <"$W/other.json"
   # One line for all of them, with the first 20 names: a platform where nobody has signed in yet has one per tenant namespace.
@@ -172,8 +194,9 @@ custom_roles() {
 }
 
 echo '{"items": []}' >"$W/people.json"; people_read=""; groups="${GROUP_ROLES:-}"
-if list namespaces namespaces -l "$TENANT_LABEL=true" \
-  && list rolebindings rolebindings.rbac.authorization.k8s.io --all-namespaces -l "generate.kyverno.io/policy-name in ($(printf '%s' "$POLICIES" | jq -r 'join(",")'))"; then
+# The bindings are read first: one that is made while this runs is not in the list, so it is never judged by an older state of its area.
+if list rolebindings rolebindings.rbac.authorization.k8s.io --all-namespaces -l "generate.kyverno.io/policy-name in ($(printf '%s' "$POLICIES" | jq -r 'join(",")'))" \
+  && list namespaces namespaces -l "$TENANT_LABEL=true"; then
   if [ -n "$PEOPLE_NS" ] && list people people.person.authn.krateo.io -n "$PEOPLE_NS"; then people_read=yes; fi
   areas="$(jq '.items | length' "$W/namespaces.json")"; bindings="$(jq '.items | length' "$W/rolebindings.json")"
   access_ended

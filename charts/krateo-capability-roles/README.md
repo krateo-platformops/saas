@@ -377,6 +377,8 @@ evaluated again, so the binding stays away. It has two more rules, each judged b
   default), without the requests no custom role. Each read and each deletion is tried three times. If something is still missing then, the run
   says what in its last line and the Job fails.
 - **It deletes only the object it judged** (by uid and resource version). One that was replaced meanwhile is left for the next run.
+- **Somebody who comes back while it runs keeps what they have.** It reads the role bindings before the namespaces, so a new binding is never judged
+  by an older mark, and it reads the namespace, or the Person, once more right before each deletion that leaves nothing in its place. Such a case counts as `changed`.
 - **What can be seen.** One JSON line per deletion (`krateo.tenant-access.deleted`, with the reason `marked`, `blocked`, `role` or `request-gone`),
   one per binding that waits (`krateo.tenant-access.waiting`), one per unknown role (`krateo.tenant-access.unknown-role`), one for all namespaces whose user's groups are not known (`krateo.tenant-access.unknown-groups`) and one per run (`krateo.tenant-access.run`) in
   the Job's log, `kubectl get cronjob tenant-access-check` with the last success, and the annotation `krateo.io/tenant-access-cleanup` (binding

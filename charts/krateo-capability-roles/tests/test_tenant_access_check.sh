@@ -13,11 +13,14 @@ cat > "$S/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 if [ "$1" = get ]; then
   kind="${2%%.*}"
-  case "$*" in *custom-role=true*) kind=customroles;; *custom-role-bind=true*) kind=custombinds;; *field-selector*) kind=requestspace;; "get configmaps -n"*) kind=requests;; "get configmaps"*) kind=listed;; esac
+  case "$*" in *custom-role=true*) kind=customroles;; *custom-role-bind=true*) kind=custombinds;; *"get namespaces -l"*field-selector*) kind=area;; *"get people"*field-selector*) kind=person;; *field-selector*) kind=requestspace;; "get configmaps -n"*) kind=requests;; "get configmaps"*) kind=listed;; esac
   echo "$kind" >> "$S/read"; f="$S/fail-$kind"
   [ -f "$S/absent-$kind" ] && { echo "Error from server (NotFound): $kind \"x\" not found" >&2; exit 1; }
   if [ -s "$f" ] && [ "$(cat "$f")" -gt 0 ]; then echo $(( $(cat "$f") - 1 )) > "$f"; echo "Error from server: no answer" >&2; exit 1; fi
-  cat "$S/$kind.json"; exit 0
+  case "$kind" in area|person) of=namespaces; [ $kind = area ] || of=people; all="$*"; n="${all##*metadata.name=}"; jq -c --arg n "${n%% *}" '{items: [.items[] | select(.metadata.name == $n)]}' "$S/$of.json";; *) cat "$S/$kind.json";; esac
+  # then-<kind>: what happens right after this list was read, once.
+  [ -f "$S/then-$kind" ] && { mv "$S/then-$kind" "$S/now"; . "$S/now"; }
+  exit 0
 fi
 [ "$1 $2" = "delete --raw" ] || { echo "unexpected: $*" >&2; exit 9; }
 path="$3"; ns="$(echo "$path" | cut -d/ -f6)"; name="${path##*/}"; case "$path" in */v1/clusterroles/*) ns=cluster;; esac
@@ -64,6 +67,39 @@ echo 'Error from server (Conflict): Precondition failed: UID in precondition' > 
 echo 'Error from server (NotFound): rolebindings "x" not found' > "$S/say-tenant-mark"; expect "$(run)" 0 "already gone: success"; rm "$S/say-tenant-mark"
 expect "$(NAMES='not json' run)" 1 "PLANTED: a list of names that is no JSON fails the run"; expect "$(line .result)" '"failed"' "with a run line"
 
+
+echo; echo "== somebody comes back while the check runs =="
+cp "$S/namespaces.json" "$S/keep-ns"; cp "$S/rolebindings.json" "$S/keep-rb"; cp "$S/people.json" "$S/keep-pe"
+fresh() { cp "$S/keep-ns" "$S/namespaces.json"; cp "$S/keep-rb" "$S/rolebindings.json"; cp "$S/keep-pe" "$S/people.json"; rm -f "$S"/then-*; }
+unmark='jq -c "(.items[] | select(.metadata.name == \"tenant-mark\") | .metadata.labels) |= del(.[\"identity.krateo.io/access\"])" "$S/keep-ns" > "$S/namespaces.json"'
+unblock='jq -c "(.items[] | select(.spec.username == \"block\") | .status.state) |= \"Active\"" "$S/keep-pe" > "$S/people.json"'
+none='jq -c "{items: [.items[] | select(.metadata.namespace != \"tenant-mark\")]}" "$S/keep-rb" > "$S/rolebindings.json"'
+back='cp "$S/keep-rb" "$S/rolebindings.json"'
+expect "$(run authn-people)" 0 "control: nobody comes back: success"; expect "$(who)" "$ALL" "the ended ones go"
+expect "$(grep '^rolebindings$\|^namespaces$\|^people$' "$S/read" | xargs)" "rolebindings namespaces people" "the bindings are read first, then the namespaces, then the Person objects"
+expect "$(grep -c '^area$' "$S/read") $(grep -c '^person$' "$S/read")" "2 2" "and one read more for each deletion"
+# late: the mark is taken off after the lists, and the binding is the old one still.
+late() { fresh; echo "$unmark" > "$S/then-people"; }
+late; expect "$(run authn-people)" 0 "the mark is taken off after the lists: success"; expect "$(who) $(line '[.deleted,.changed]')" "tenant-block/$A tenant-odd/$A [2,2]" "the two bindings of that namespace stay, and are counted as changed"
+fresh; echo "$unblock" > "$S/then-people"; expect "$(run authn-people)" 0 "a block is lifted after the lists: success"; expect "$(who) $(line '[.deleted,.changed]')" "$MARKED tenant-odd/$A [3,1]" "that person's binding stays"
+# early: between the first list and the second the mark is taken off and the binding is made.
+early() { fresh; eval "$none"; printf '%s\n%s\n' "$unmark" "$back" > "$S/then-$1"; }
+early rolebindings; expect "$(run authn-people)" 0 "the mark is taken off and the binding made between the two lists: success"; expect "$(who) $(line .changed)" "tenant-block/$A tenant-odd/$A 0" "the new binding is not even judged"
+for kind in area person; do fresh; echo 9 > "$S/fail-$kind"; expect "$(run authn-people)" 1 "PLANTED: $kind unreadable right before the deletion: the run fails"; case $kind in area) L="tenant-block/$A tenant-odd/$A";; *) L="$MARKED";; esac; expect "$(who)" "$L" "and that deletion does not happen"; rm "$S/fail-$kind"; done
+REAL="$CHECK"
+# The same script without the last look, and with the old order too.
+sed 's/^    still_ended || continue$//' "$REAL" > "$S/blind.sh"; cmp -s "$REAL" "$S/blind.sh"; expect $? 1 "control: the last look is taken out"
+python3 -I - "$S/blind.sh" "$S/old.sh" <<'PY'
+import re, sys
+t = open(sys.argv[1]).read()
+m = re.search(r'^if (list rolebindings .*?) \\\n  && (list namespaces .*?); then$', t, re.M); assert m
+open(sys.argv[2], "w").write(t[:m.start()] + "if " + m[2] + " \\\n  && " + m[1] + "; then" + t[m.end():])
+PY
+late; CHECK="$S/blind.sh"; run authn-people > /dev/null; expect "$(grep -c '^tenant-mark/' "$S/deleted")" 2 "PLANTED without the last look: the bindings of somebody who came back go"
+early namespaces; CHECK="$S/old.sh"; run authn-people > /dev/null; expect "$(grep -c '^tenant-mark/' "$S/deleted")" 2 "PLANTED with the old order too: the new binding goes, judged by the old mark"
+early rolebindings; CHECK="$S/blind.sh"; run authn-people > /dev/null; expect "$(grep -c '^tenant-mark/' "$S/deleted")" 0 "the new order alone keeps the new binding"
+CHECK="$REAL"; fresh
+
 echo; echo "== another role than the listed one =="
 export LISTED_NS=krateo-system LISTED_NAME=tenant-roles ADMIN_POLICY=tenant-admin-binding ROLE_PREFIX=krateo-role- DEFAULT_ROLE=tenant-admin READER_ROLE=tenant-reader
 export ROLES='["tenant-reader","org-admin","tenant-admin","operator","auditor"]' NAMES='["krateo-tenant-reader","krateo-tenant-admin","krateo-tenant-auditor","krateo-tenant-operator"]'
@@ -86,6 +122,10 @@ expect "$(grep '"krateo.tenant-access.waiting"' "$S/out" | jq -r '.namespace + "
 expect "$(grep '"krateo.tenant-access.unknown-role"' "$S/out" | jq -r .namespace)" tenant-odd "an unknown role is named, and changes nothing"
 expect "$(grep '"reason":"role"' "$S/out" | jq -r .namespace | xargs)" "tenant-both tenant-left tenant-read" "each of these deletions gives its reason"
 expect "$(grep -n '^rolebindings$\|^listed$' "$S/read" | cut -d: -f2 | xargs)" "rolebindings listed" "the list of roles is read after the bindings"
+cp "$S/people.json" "$S/keep-pe"; signs='jq -c "(.items[] | select(.metadata.name != \"person-0000000000000000\" and .spec.username == \"left\") | .status.state) |= \"Active\"" "$S/keep-pe" > "$S/people.json"'
+echo "$signs" > "$S/then-people"; expect "$(run authn-people)" 0 "somebody signs in after the lists: success"; expect "$(who) $(line .changed)" "tenant-both/$A tenant-mark/$A tenant-read/$A tenant-shut/$A 1" "the old binding stays until the new one is there"
+cp "$S/keep-pe" "$S/people.json"; echo "$signs" > "$S/then-people"; REAL="$CHECK"; sed '/|| still_away || continue$/d' "$REAL" > "$S/blind.sh"; CHECK="$S/blind.sh"; run authn-people > /dev/null; CHECK="$REAL"
+expect "$(grep -cx "tenant-left/$A" "$S/deleted")" 1 "PLANTED without the last look: it goes, and nothing is there yet"; cp "$S/keep-pe" "$S/people.json"
 expect "$(run)" 0 "without Person objects: success"; expect "$(who)" "tenant-both/$A tenant-mark/$A tenant-read/$A" "nobody is known to get no new one, so the old one waits"; expect "$(line .waiting)" 3 "and is counted"
 echo 9 > "$S/fail-people"; expect "$(run authn-people)" 1 "Person objects unreadable: the run fails"; expect "$(who)" "tenant-both/$A tenant-mark/$A tenant-read/$A" "that decides nothing about a new one: the old one waits"; rm "$S/fail-people"
 echo 9 > "$S/fail-listed"; expect "$(run authn-people)" 1 "the list of roles unreadable: the run fails"; expect "$(who)" "$EVER" "no role is judged, the ended access still is"; expect "$(line '[.unreadable,.waiting]')" '[["tenant-roles"],0]' "and the run line names it"; rm "$S/fail-listed"

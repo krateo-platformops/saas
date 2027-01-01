@@ -13,7 +13,7 @@ apiVersion: v1
 kind: Namespace
 metadata: {name: tenant-a, labels: {krateo.io/tenant: "true", krateo.io/tenant-user: a}}
 YAML
-refused() { kyverno apply "$1" --resource "$WORK/ns.yaml" 2>&1 | grep -A3 'failed to compile\|undefined field' | cut -c1-400; }
+refused() { kyverno apply "$1" --resource "$WORK/ns.yaml" 2>&1 | grep -A3 'failed to compile\|undefined field'; }
 variant() { # variant <name> <helm arguments>
   local n="$1" d="$WORK/$1" p r ok=0; shift; mkdir "$d"
   helm template cr "$CHART" "$@" > "$d/all" || { echo "FAIL  $n: does not render"; FAILS=$((FAILS+1)); return; }
@@ -27,11 +27,11 @@ for p in yaml.safe_load_all(open(d + "/all")):
 PY
   for p in "$d"/*.yaml; do
     [ -s "$p" ] || { echo "FAIL  $n: no policy rendered"; FAILS=$((FAILS+1)); return; }
-    r="$(refused "$p")"; [ -z "$r" ] || { echo "FAIL  $n: $(basename "$p" .yaml) does not compile: $r"; FAILS=$((FAILS+1)); continue; }
+    r="$(refused "$p")"; [ -z "$r" ] || { echo "FAIL  $n: $(basename "$p" .yaml) does not compile: $(echo "$r" | grep -o 'ERROR: .*' | head -3 | cut -c1-300)"; FAILS=$((FAILS+1)); continue; }
     cp "${p%.yaml}.planted" "$WORK/planted.yaml"
-    refused "$WORK/planted.yaml" | grep -q "undefined field 'uid'" || { echo "FAIL  PLANTED $n: $(basename "$p" .yaml): the fault is not seen"; FAILS=$((FAILS+1)); continue; }
+    case "$(refused "$WORK/planted.yaml")" in *"undefined field 'uid'"*) ;; *) false ;; esac || { echo "FAIL  PLANTED $n: $(basename "$p" .yaml): the fault is not seen"; FAILS=$((FAILS+1)); continue; }
     ok=$((ok+1)); done
-  echo "PASS  $n: $ok policies compile, and each is seen with a fault planted"; }
+  [ "$ok" = "$(ls "$d"/*.yaml | wc -l | tr -d " ")" ] && echo "PASS  $n: all $ok policies compile, and each is seen with a fault planted"; }
 variant default
 variant report --set tenantIdentity.peopleNamespace=authn-people
 variant person $PERSON
