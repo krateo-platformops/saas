@@ -155,7 +155,7 @@ sleep 45; k get --raw /readyz >/dev/null 2>&1; [ $? != 0 ]; expect $? 0 "control
 docker exec "$NODE" mv /root/kube-apiserver.yaml /etc/kubernetes/manifests/kube-apiserver.yaml
 for _ in $(seq 1 180); do [ "$(k get --raw /readyz 2>/dev/null)" = ok ] && break; sleep 1; done; expect "$(k get --raw /readyz 2>/dev/null)" ok "the API server is back"
 for _ in $(seq 1 120); do F="$(k get job outage -o jsonpath='{.status.failed}' 2>/dev/null)"; [ "$F" = 1 ] && break; sleep 1; done; expect "$F" 1 "the run in the outage failed"
-expect "$(k logs job/outage 2>/dev/null | tail -1 | jq -c '[.result,.unreadable,.deleted]')" '["failed",["namespaces"],0]' "and its line says what it could not read"
+expect "$(k logs job/outage 2>/dev/null | tail -1 | jq -c '[.result,.unreadable,.deleted]')" '["failed",["rolebindings"],0]' "and its line says what it could not read: the bindings, which come first"
 k patch cronjob $JOB -p '{"spec":{"suspend":false}}' >/dev/null
 expect "$(goes hal 240)" yes "hal: gone with the next run, nobody touched anything"; ran; expect "$(pair ada)" "$ADA" "ada: the same two bindings"
 for c in admission reports; do kk rollout status "deploy/kyverno-$c-controller" --timeout=300s >/dev/null; done; scale background 1; expect "$(returns 60 hal)" 0 "hal: nothing comes back"
