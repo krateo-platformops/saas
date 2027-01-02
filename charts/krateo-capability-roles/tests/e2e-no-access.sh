@@ -37,6 +37,7 @@ mkns() { k create ns "tenant-$1" >/dev/null; k label ns "tenant-$1" krateo.io/te
 step "0. Kyverno 3.9.2 with the platform values"
 helm upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno/ --version 3.9.2 -n kyverno --create-namespace \
   -f "$SAAS/policies/kyverno/kyverno-values.yaml" --wait --timeout 10m >"$S/kyverno.log" 2>&1 || { tail -20 "$S/kyverno.log"; exit 2; }
+k create ns krateo-system --dry-run=client -o yaml | k apply -f - >/dev/null   # as on a platform: the chart needs it
 
 PREVOK=0
 for PREV in $PREVS; do

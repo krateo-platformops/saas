@@ -1,0 +1,4 @@
+{{- if and .Values.customRoles.enabled (include "krateo-capability-roles.scheduledCheck" .) (ne .Values.customRoles.gcSchedule "*/1 * * * *") }}
+customRoles.gcSchedule ({{ .Values.customRoles.gcSchedule }}) has no effect: the scheduled check removes a custom role whose request is gone, every
+{{ int .Values.tenantAccessCleanup.everyMinutes }} minutes (tenantAccessCleanup.everyMinutes).
+{{- end }}
