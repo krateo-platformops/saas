@@ -330,6 +330,11 @@ stores:
 The rendered `ClusterSecretStore` is semantically identical to the old one (only YAML key order and quoting
 differ), so no store is recreated or changed on upgrade; CI compares the two.
 
+## Going back to 0.16.1
+
+First set External Secrets' chart value `rbac.serviceAccountTokenCreate` to `true`, then install the older chart. The Role and the
+RoleBinding go with it.
+
 ## Tests
 
 `tests/e2e-account-token.sh` (CI job `chart-e2e-secret-stores-account-token`, with External Secrets 2.15.0 and 3.0.0): three stores, two of them with

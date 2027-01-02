@@ -57,7 +57,7 @@ jobs:
       # mode: it outputs push.sh's path, and the next step runs it once per chart.
       - name: Locate the shared chart push
         id: chart-push
-        uses: krateo-platformops/.github/.github/actions/chart-push@4b8b94435baffc071bab4578099b6e14605bd46f # 3.20.0
+        uses: krateo-platformops/.github/.github/actions/chart-push@e9509c4a714c7e9523a8dac87aa8a22eff2fba42 # 3.26.0
 
       - name: Build and push charts
         env:
