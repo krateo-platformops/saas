@@ -144,3 +144,30 @@ any failure there aborts the whole render. Arguments: dict "root" <. > "store" <
 {{- end -}}
 {{- dict "namespaces" (uniq (sortAlpha $ns)) "keys" (uniq $keys) | toJson -}}
 {{- end }}
+
+{{/*
+Collects the ServiceAccounts a provider block authenticates with into the dict `out`, keyed "<namespace>/<name>", so an account used twice is
+there once. External Secrets names such an account in one way for every provider: an object {name, namespace, audiences?} under
+`serviceAccountRef`, or under `serviceAccount` for the `kubernetes` provider's connection. An object without a namespace is left out.
+Arguments: dict "node" <any> "out" <dict, changed in place>
+*/}}
+{{- define "secret-stores.accounts" -}}
+{{- $out := .out -}}
+{{- if kindIs "map" .node -}}
+  {{- range $k, $v := .node -}}
+    {{- if and (has $k (list "serviceAccountRef" "serviceAccount")) (kindIs "map" $v) -}}
+      {{- $name := get $v "name" -}}
+      {{- $ns := get $v "namespace" -}}
+      {{- if and (kindIs "string" $name) (kindIs "string" $ns) $name $ns -}}
+        {{- $_ := set $out (printf "%s/%s" $ns $name) (dict "name" $name "namespace" $ns) -}}
+      {{- end -}}
+    {{- else -}}
+      {{- include "secret-stores.accounts" (dict "node" $v "out" $out) -}}
+    {{- end -}}
+  {{- end -}}
+{{- else if kindIs "slice" .node -}}
+  {{- range .node -}}
+    {{- include "secret-stores.accounts" (dict "node" . "out" $out) -}}
+  {{- end -}}
+{{- end -}}
+{{- end }}

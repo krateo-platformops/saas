@@ -7,14 +7,9 @@ The keys are read live from the tag policies' annotation krateo.io/tag-keys; the
 containing kubernetes.io/, k8s.io/ or krateo.io/, the tenant label, governance.namespaceGuard.neverAllowedKeys). Everything else has to stay as it is:
 the spec with the labels of its pod template, data, other labels, annotations, owner references, finalizers. A mixed patch is refused as a whole.
 
-Who is not affected:
-  - service accounts and everybody outside rbac.groups;
-  - somebody who may also `update` the object. This chart grants `patch` alone, so `update` comes from another role, whose holder is not limited here.
-    The cluster is asked (a SubjectAccessReview) only when a change would otherwise be refused.
-
-What it leaves out:
-  - governance.remediation.guard.exceptNamespace (default krateo-system): left out by default, because the portal's own actions patch Deployments there.
-  - governance.remediation.guard.exceptGroups (default composition.krateo.io): API groups whose objects the portal itself edits with `patch`.
+The policy checks changes by members of rbac.groups. Two values:
+  - governance.remediation.guard.exceptNamespace (default krateo-system): objects in this namespace are not checked by this policy.
+  - governance.remediation.guard.exceptGroups (default composition.krateo.io): objects of these API groups are not checked by this policy.
 */}}
 {{- $g := .Values.governance.remediation.guard }}
 {{- $rules := list }}
