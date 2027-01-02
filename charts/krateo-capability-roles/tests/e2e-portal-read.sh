@@ -88,7 +88,7 @@ expect "$(roles)" "0" "with the exception off NO read role is written (the guard
 expect "$(helm get manifest cr | grep -c 'name: portalBackground')" "0" "...and the exception is not rendered"
 
 step "2. Exception on (the default release portal): the portal's policy writes its roles"
-helm upgrade cr "$CHART" -f "$S/values.yaml" --set customRoles.enabled=true --wait > "$S/on.log" 2>&1 \
+helm upgrade cr "$CHART" -f "$S/values.yaml" --set customRoles.enabled=true --set tenantAccessCleanup.everyMinutes=1 --wait > "$S/on.log" 2>&1 \
   && pass "chart upgraded, exception on (release portal)" || { fail "upgrade, exception on"; cat "$S/on.log"; }
 k get validatingadmissionpolicy cr-custom-roles-controllers -o json | jq -e '[.spec.variables[].name] | index("isPortalRead")' >/dev/null \
   && pass "the live policy carries the exception" || fail "the live policy has no exception"
@@ -251,7 +251,7 @@ printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metad
 printf '{"apiVersion":"rbac.authorization.k8s.io/v1","kind":"ClusterRole","metadata":{"name":"e2e-not-ours"},"rules":[]}' | chk "denied request: krateo" "...and any other name" "a foreign name NOT refused" create $BGSA -f -
 k -n krateo-custom-roles delete cm e2e-lead >/dev/null
 waitFor 150 sh -c "! kubectl get clusterrole $CR && ! kubectl get clusterrole $CR-bind" \
-  && pass "deleting the request removes the role and its sibling (the GC, cleanup controller)" || fail "the role stays after its request is gone"
+  && pass "deleting the request removes the role and its sibling (the scheduled check)" || fail "the role stays after its request is gone"
 
 if [ "${LEFTOVER:-}" = 1 ]; then
   # Printed, not judged: is a role removed later when its API group went at a moment the controller could not remove it?

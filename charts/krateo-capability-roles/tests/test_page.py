@@ -161,7 +161,7 @@ else:
     act = rt["widgetData"]["actions"]["rest"][0]
     check(act["resourceRefId"] == "delete-custom-role-request" and act["payloadToOverride"] == [{"name": "metadata.name", "value": "${ .json.requestName }"}, {"name": "metadata.namespace", "value": '${ "krateo-custom-roles" }'}],
           "Delete takes the request name from the row and the namespace from the chart (without it the call has no namespace)")
-    check("within about a minute" in act["confirmation"]["message"], "the confirmation says the role goes within about a minute")
+    check("within a few minutes" in act["confirmation"]["message"], "the confirmation says the role goes within a few minutes")
     form = next(d for d in wds if d["kind"] == "Form" and d["metadata"]["name"] == "cr-custom-role-composer")["spec"]
     fa = form["widgetData"]["actions"]["rest"][0]
     check(form["resourcesRefs"]["items"] == [{"id": "request-to-post", "apiVersion": "v1", "namespace": "krateo-custom-roles", "resource": "configmaps", "verb": "POST"}],

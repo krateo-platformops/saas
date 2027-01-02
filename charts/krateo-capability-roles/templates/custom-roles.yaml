@@ -34,8 +34,10 @@ THE POLICIES (policies.kyverno.io/v1)
                     holding `bind` (creating a ClusterRole that CONTAINS a bind rule needs `escalate`, which it has).
                     The suffix -bind cannot be produced by a role name (those end in -<uid8>), so a request can never
                     name a sibling. A bind sibling reaches only a custom role: the admission policy pins its one rule.
-  DeletingPolicy    with synchronize off nothing removes a role whose request is gone, so this does, on
-                    a schedule. It selects on prefix AND label AND no request with that name and uid.
+  CLEAN-UP          with synchronize off nothing removes a role whose request is gone, so the scheduled check does
+                    (templates/tenant-access-cleanup.yaml, files/tenant-access-check.sh). It selects on prefix AND label
+                    AND no request with that name and uid. Where the check is not rendered (tenantAccessCleanup.enabled
+                    false, or neither tenantAdmin nor tenantReader), a DeletingPolicy does the same on customRoles.gcSchedule.
   ValidatingAdmissionPolicy  narrows the two Kyverno controllers on ClusterRoles to prefix AND label (on
                     DELETE the old object; on UPDATE the label on BOTH the old and the new object).
 
@@ -54,7 +56,7 @@ policy can already steer the background controller (the premise below).
 
 WHAT THIS CHART DOES NOT GIVE. The Kyverno controllers' own grants come from the installer's Kyverno values:
   background controller  clusterroles get, list, watch, create, update, delete, escalate
-  cleanup controller     clusterroles get, list, watch, delete   (it already lists configmaps)
+  cleanup controller     clusterroles get, list, watch, delete   (it already lists configmaps; only for the DeletingPolicy)
 Never bind, patch or a wildcard. The chart cannot grant them without giving this namespace's policies a way to be
 rewritten, and rendering `escalate` to anyone is refused by test_custom_roles.py.
 
@@ -267,6 +269,7 @@ spec:
       message: "krateo: every capability id must be a plain id (lowercase letters, digits, dashes), never a selector"
     - expression: variables.ids.all(i, i in variables.catalog)
       message: "krateo: every capability id must be one the catalog installs (a ClusterRole labelled krateo.io/capability=true with that krateo.io/capability-id)"
+{{- if not (include "krateo-capability-roles.scheduledCheck" .) }}
 ---
 apiVersion: policies.kyverno.io/v1
 kind: DeletingPolicy
@@ -288,6 +291,7 @@ spec:
     - name: its-request-is-gone
       expression: >-
         dyn(resource.List("v1", "configmaps", {{ $ns | quote }}).items).filter(c, {{ $prefix | quote }} + c.metadata.name + "-" + string(c.metadata.uid).substring(0, 8) == (object.metadata.name.endsWith("-bind") ? object.metadata.name.substring(0, size(object.metadata.name) - 5) : object.metadata.name)).size() == 0
+{{- end }}
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy

@@ -219,6 +219,14 @@ spec:
 {{- end -}}
 
 {{- /*
+Whether the scheduled check is rendered ("true" or nothing): it then also removes the custom roles whose request is gone, and the DeletingPolicy
+that does it otherwise is not rendered. Never both, never neither.
+*/ -}}
+{{- define "krateo-capability-roles.scheduledCheck" -}}
+{{- if and .Values.tenantAccessCleanup.enabled (or .Values.tenantAdmin.enabled .Values.tenantReader.enabled) }}true{{ end }}
+{{- end }}
+
+{{- /*
 Whether the access to a tenant namespace has ended: the ONE place for the tenant role binding, the tenant reader binding and the report.
 Another reason is one more line here, and one in files/tenant-access-check.sh, which asks the same with jq. Arguments: person (true where the
 variables of krateo-capability-roles.personVariables are defined).
