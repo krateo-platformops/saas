@@ -102,6 +102,25 @@ No wildcards, no read/update/delete. The grants are cluster-scoped, so list plat
 administrator groups only: `system:*` groups and `*` are refused at render time, and
 tenants are never bound. `rbac.enabled=false` renders none of it.
 
+### The tag form changes tags only
+
+A Role can't say "labels only", so the remediation grant comes with a Kyverno `ValidatingPolicy`,
+`<release>-tag-form-guard` (`templates/policy.tag-form-guard.yaml`). When a member of `rbac.groups` changes an object of a remediation target, only these may differ:
+label keys of the object itself that a tag policy names, never the platform's keys (the same list as below: `kubernetes.io/`, `k8s.io/`, `krateo.io/`, the tenant label,
+`governance.namespaceGuard.neverAllowedKeys`). The spec with the labels of its pod template, other labels, annotations, owner references and finalizers stay as they are; a mixed
+change is refused as a whole, and the answer names what was refused.
+
+- **Not limited:** service accounts, everybody outside `rbac.groups`, and a member who may also `update` the object through another role. This chart grants `patch` alone, so
+  the guard asks the cluster (a SubjectAccessReview) before it refuses.
+- **`governance.remediation.guard.exceptNamespace`** (default `krateo-system`): left out by default, because the portal's own actions patch Deployments there.
+- **`governance.remediation.guard.exceptGroups`** (default `composition.krateo.io`): API groups whose objects the portal itself edits with `patch`.
+- **If Kyverno is down**, these changes by members of `rbac.groups` are refused; nobody else is affected. Kyverno has to be installed before this chart: it makes the policy by default, and on a cluster without that kind the install stops and says so.
+  A composition shows this text, or only "refused these values, in krateo-tag-governance/templates/policy.tag-form-guard.yaml" (core-provider 2.13.206): then Kyverno 1.19 or later is missing. A release that was there stays, and the upgrade completes by itself once Kyverno is installed.
+- **Upgrading:** a tag policy made before the annotation `krateo.io/tag-keys` existed names no key until it is saved again; until then the form is refused for its keys. A tag policy
+  for a platform key (`app.kubernetes.io/part-of`, for example) still reports, but the form can't set that key.
+
+`tests/e2e-tag-form-guard.sh` proves it on Kyverno 3.9.2, with controls.
+
 ### Namespace guard and the one namespaces grant
 
 This chart grants nobody `patch` on namespaces unless the Namespace guard is on: `governance.namespaceGuard.enabled`

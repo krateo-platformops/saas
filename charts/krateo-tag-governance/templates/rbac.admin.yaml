@@ -7,6 +7,7 @@ resource the form writes. Nothing here is broader than one form's write:
   - tag-policy form:    create validatingpolicies.policies.kyverno.io (cluster-scoped)
   - delegation form:    create events, in the target's namespace
   - remediation forms:  patch, on exactly the resources in governance.remediation.targets
+                        (tag-remediator); templates/policy.tag-form-guard.yaml comes with it and keeps it to tags
   - namespaces:         patch on namespaces, ONLY when the Namespace guard is on (governance.namespaceGuard.enabled
                         or governance.remediation.namespaces.enabled), in this one ClusterRole
                         (tag-namespace-patcher); templates/policy.namespace-guard.yaml comes with it

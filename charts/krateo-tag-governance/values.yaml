@@ -98,6 +98,22 @@ governance:
         kind: Deployment
         resource: deployments
     # @schema
+    # description: The admission guard that comes with the grant of the form (policy.tag-form-guard.yaml). Members of rbac.groups may then change only label keys that a tag policy names on the targets; somebody who may also `update` the object through another role is not limited.
+    # type: object
+    # @schema
+    guard:
+      # @schema
+      # description: One namespace, left out by default, because the portal's own actions patch Deployments there
+      # type: string
+      # @schema
+      exceptNamespace: krateo-system
+      # @schema
+      # description: API groups of targets the guard says nothing about, because the portal itself edits their objects with `patch`
+      # type: array
+      # @schema
+      exceptGroups:
+        - composition.krateo.io
+    # @schema
     # description: Patching Namespaces from the portal (Apply tag on a Namespace violation). Off by default. The patch verb on namespaces also allows changing pod-security labels, the tenant label and the isolation labels, and RBAC cannot limit it to one label; so when this is on, the grant (one ClusterRole, see namespaceGuard) is rendered together with an admission policy (policy.namespace-guard.yaml) that lets members of the guard groups change only label keys that a tag policy names.
     # type: object
     # @schema
