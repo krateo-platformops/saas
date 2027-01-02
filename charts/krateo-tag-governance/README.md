@@ -118,6 +118,7 @@ The policy checks changes by members of `rbac.groups`.
   A composition shows this text, or only "refused these values, in krateo-tag-governance/templates/policy.tag-form-guard.yaml" (core-provider 2.13.206): then Kyverno 1.19 or later is missing. A release that was there stays, and the upgrade completes by itself once Kyverno is installed.
 - **Upgrading:** a tag policy made before the annotation `krateo.io/tag-keys` existed names no key until it is saved again; until then the form is refused for its keys. A tag policy
   for a platform key (`app.kubernetes.io/part-of`, for example) still reports, but the form can't set that key.
+- **Going back to 0.16.1:** install the older chart. The policy `<release>-tag-form-guard` goes with it; tags and tag policies stay. Kyverno can stay installed.
 
 `tests/e2e-tag-form-guard.sh` proves it on Kyverno 3.9.2, with controls.
 
