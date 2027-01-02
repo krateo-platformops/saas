@@ -146,6 +146,9 @@ jobs:
       - name: krateo-capability-roles tenant role (kyverno test over the rendered policies)
         run: charts/krateo-capability-roles/tests/test_tenant_admin.sh
 
+      - name: krateo-capability-roles policies compile (Kyverno compiles every policy in every variant, each with a planted fault)
+        run: charts/krateo-capability-roles/tests/test_policies_compile.sh
+
       - name: krateo-capability-roles the scheduled check's script (what cannot be read decides nothing, with controls)
         run: charts/krateo-capability-roles/tests/test_tenant_access_check.sh
 
@@ -237,10 +240,11 @@ jobs:
       - name: krateo-capability-roles tenant role binding from authn's Person object end to end on kind
         run: charts/krateo-capability-roles/tests/e2e-tenant-identity.sh
 
-  # The tenant role from the user's groups, and what the example capabilities allow. Changes Kyverno's scan interval, so a cluster of its own.
+  # The tenant role from the user's groups, what the example capabilities allow, and the scheduled check going by the same groups. Changes Kyverno's scan
+  # interval and scales its controllers, so a cluster of its own.
   chart-e2e-tenant-group-roles:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
 
