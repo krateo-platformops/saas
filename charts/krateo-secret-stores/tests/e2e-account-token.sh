@@ -6,7 +6,8 @@
 #   0  PREVIOUS (a published version of this chart), general setting on: every store is Ready and its value arrives
 #   1  upgrade to this chart, general setting on: one Role and RoleBinding per account; every store Ready, a changed value arrives
 #   2  general setting off: the chart's stores are Ready and a changed value arrives; the fourth store is not Ready, its copy stays as it was
-#   3  back to PREVIOUS, general setting off: no Role, so none of the chart's stores is Ready (the control for step 2); this chart again: Ready
+#   3  back to PREVIOUS, general setting off: no Role, so none of the chart's stores is Ready (the control for step 2); this chart again: Ready;
+#      a second release with the same account comes and goes, and the first one's stores stay Ready
 #   4  general setting on: all four Ready, a changed value arrives everywhere
 #   5  back to PREVIOUS, general setting on: the Roles are gone, every store is Ready; the copies are the same objects as in step 0
 # Before every reading the controller is stopped, the stores' conditions are cleared and it is started again, so no older result is read.
@@ -66,7 +67,7 @@ bad() { # bad <step> <store> <account>: not Ready, for want of a token for exact
   then pass "$step: the reason is the token of $3"; else fail "$step: the controller names no refused token of $3: $(grep -F "$s" "$SCRATCH/ctl.log" | tail -1 | cut -c1-300)"; fi
   put "${SRC[$s]%/*}" "${SRC[$s]#*/}" replace; sleep 25
   check "$step: the copy of $s stays as it was" "$(copysum "$s")" "$before"; }
-tokenroles() { kubectl get role,rolebinding -A -o json | jq -c '[.items[]|select(.metadata.name|test("^(eso-protected|shared-reader|outside-reader)-token$"))|.kind+" "+.metadata.namespace+"/"+.metadata.name]|sort'; }
+tokenroles() { kubectl get role,rolebinding -A -o json | jq -c '[.items[]|select(.metadata.name|test("^(ss|other)-(eso-protected|shared-reader|outside-reader)-token$"))|.kind+" "+.metadata.namespace+"/"+.metadata.name]|sort'; }
 
 kind create cluster --name "$NAME" --kubeconfig "$KC" ${KIND_NODE_IMAGE:+--image "$KIND_NODE_IMAGE"} --wait 180s > "$SCRATCH/kind.log" 2>&1 || { tail -15 "$SCRATCH/kind.log"; fail "kind"; exit 1; }
 helm pull oci://ghcr.io/krateo-platformops/krateo-saas/krateo-secret-stores --version "$PREVIOUS" --untar -d "$SCRATCH/previous" > "$SCRATCH/pull.log" 2>&1 \
@@ -145,10 +146,10 @@ declare -A UID0; for s in "${!SRC[@]}"; do UID0[$s]=$(copyuid "$s"); [ -n "${UID
 
 echo; echo "== 1. this chart, general setting on"
 chart "$HERE" "1: upgraded to this chart"
-WANT='["Role accounts/shared-reader-token","Role protected-secrets/eso-protected-token","RoleBinding accounts/shared-reader-token","RoleBinding protected-secrets/eso-protected-token"]'
+WANT='["Role accounts/ss-shared-reader-token","Role protected-secrets/ss-eso-protected-token","RoleBinding accounts/ss-shared-reader-token","RoleBinding protected-secrets/ss-eso-protected-token"]'
 check "1: one Role and one RoleBinding per account, two stores share one" "$(tokenroles)" "$WANT"
-check "1: the Role allows a token of that account and nothing else" "$(kubectl -n accounts get role shared-reader-token -o json | jq -cS .rules)" '[{"apiGroups":[""],"resourceNames":["shared-reader"],"resources":["serviceaccounts/token"],"verbs":["create"]}]'
-check "1: it is bound to External Secrets' controller alone" "$(kubectl -n accounts get rolebinding shared-reader-token -o json | jq -cS .subjects)" '[{"kind":"ServiceAccount","name":"external-secrets","namespace":"krateo-system"}]'
+check "1: the Role allows a token of that account and nothing else" "$(kubectl -n accounts get role ss-shared-reader-token -o json | jq -cS .rules)" '[{"apiGroups":[""],"resourceNames":["shared-reader"],"resources":["serviceaccounts/token"],"verbs":["create"]}]'
+check "1: it is bound to External Secrets' controller alone" "$(kubectl -n accounts get rolebinding ss-shared-reader-token -o json | jq -cS .subjects)" '[{"kind":"ServiceAccount","name":"external-secrets","namespace":"krateo-system"}]'
 recheck
 # shellcheck disable=SC2086
 good 1 $CHARTED outside
@@ -160,7 +161,7 @@ check "2: the controller may ask for shared-reader's token" "$(mayToken accounts
 check "2: the controller may ask for eso-protected's token" "$(mayToken protected-secrets eso-protected)" yes
 check "2: not for outside-reader's" "$(mayToken accounts outside-reader)" no
 check "2: not for another account of the same namespace" "$(mayToken accounts default)" no
-[ "${PLANT:-}" = role ] && { kubectl -n accounts delete rolebinding shared-reader-token >/dev/null; echo "PLANTED: RoleBinding accounts/shared-reader-token deleted"; }
+[ "${PLANT:-}" = role ] && { kubectl -n accounts delete rolebinding ss-shared-reader-token >/dev/null; echo "PLANTED: RoleBinding accounts/ss-shared-reader-token deleted"; }
 recheck
 # shellcheck disable=SC2086
 good 2 $CHARTED
@@ -178,6 +179,16 @@ chart "$HERE" "3: this chart again"
 recheck
 # shellcheck disable=SC2086
 good "3 (this chart again)" $CHARTED
+# a second release whose store signs in with the same account: it installs beside the first, and deleting it takes nothing from the first
+jq -n '{stores:[{name:"shared-three",conditions:[{namespaces:["app-system"]}],provider:{kubernetes:{remoteNamespace:"remote-one",server:{caProvider:{type:"ConfigMap",name:"kube-root-ca.crt",key:"ca.crt",namespace:"remote-one"}},auth:{serviceAccount:{name:"shared-reader",namespace:"accounts"}}}}}]}' > "$SCRATCH/other.json"
+helm install other "$HERE" -n "$ESO_NS" -f "$SCRATCH/other.json" > "$SCRATCH/other.log" 2>&1 && pass "3: a second release with the same account installs" || fail "3: a second release with the same account: $(tail -2 "$SCRATCH/other.log")"
+waitFor 120 is shared-three True && pass "3: the second release's store is Ready" || fail "3: the second release's store is not Ready ($(cond shared-three))"
+check "3: each release has its own pair" "$(tokenroles | jq -c '[.[]|select(test("shared-reader"))]')" '["Role accounts/other-shared-reader-token","Role accounts/ss-shared-reader-token","RoleBinding accounts/other-shared-reader-token","RoleBinding accounts/ss-shared-reader-token"]'
+helm uninstall other -n "$ESO_NS" --wait > "$SCRATCH/other.log" 2>&1 && pass "3: the second release is deleted" || fail "3: the second release is not deleted: $(tail -2 "$SCRATCH/other.log")"
+check "3: the first release's pairs are still there" "$(tokenroles)" "$WANT"
+recheck
+# shellcheck disable=SC2086
+good "3 (the second release deleted)" $CHARTED
 
 echo; echo "== 4. general setting on again"
 eso true

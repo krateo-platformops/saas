@@ -34,8 +34,8 @@ def check(cond, msg):
         failures.append(msg)
 
 
-def render(values=None, path=None):
-    cmd = ["helm", "template", "ss", CHART, "-n", "krateo-system"]
+def render(values=None, path=None, release="ss"):
+    cmd = ["helm", "template", release, CHART, "-n", "krateo-system"]
     tmp = None
     if path is None and values is not None:
         with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False) as f:
@@ -626,13 +626,13 @@ def token_problems(ds, accounts, controller=CONTROLLER):
     out = []
     for kind in ("Role", "RoleBinding"):
         got = sorted((d["metadata"]["namespace"], d["metadata"]["name"]) for d in tok if d["kind"] == kind)
-        if got != sorted((ns, f"{sa}-token") for ns, sa in accounts):
+        if got != sorted((ns, f"ss-{sa}-token") for ns, sa in accounts):
             out.append(f"{kind}s {got}")
     for d in tok:
-        sa = d["metadata"]["name"][:-len("-token")]
+        sa = d["metadata"]["name"][len("ss-"):-len("-token")]
         if d["kind"] == "Role" and d["rules"] != [{"apiGroups": [""], "resources": ["serviceaccounts/token"], "verbs": ["create"], "resourceNames": [sa]}]:
             out.append(f"rules {d['rules']}")
-        if d["kind"] == "RoleBinding" and (d["subjects"] != [controller] or d["roleRef"] != {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": f"{sa}-token"}):
+        if d["kind"] == "RoleBinding" and (d["subjects"] != [controller] or d["roleRef"] != {"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": f"ss-{sa}-token"}):
             out.append(f"binding {d['subjects']} {d['roleRef']}")
     return out
 
@@ -648,6 +648,9 @@ r = token_case("the account's own namespace, not the release's nor the remote on
 check(token_problems(docs_of(r), [("accounts", "other")]) != [], "control: the token check fails for another account")
 token_case("two stores that share an account get one Role and one RoleBinding", [k8s_store("one", "reader", "accounts"), k8s_store("two", "reader", "accounts", "more-secrets")], [("accounts", "reader")])
 token_case("the same account name in two namespaces gets one pair in each", [k8s_store("one", "reader", "a"), k8s_store("two", "reader", "b")], [("a", "reader"), ("b", "reader")])
+v = {"stores": [k8s_store("one", "reader", "accounts")]}
+pairs = [{(d["kind"], d["metadata"]["namespace"], d["metadata"]["name"]) for d in docs_of(render(v, release=rel)) if d["kind"] in ("Role", "RoleBinding")} for rel in ("first", "second")]
+check(all(len(p) == 2 for p in pairs) and not pairs[0] & pairs[1], f"token access: two releases that name one account have a pair each ({pairs})")
 token_case("an account without a namespace gets nothing", [k8s_store("one", "reader", None)], [])
 token_case("the controller's account is a value", [k8s_store("one", "reader", "accounts")], [("accounts", "reader")],
            {"kind": "ServiceAccount", "name": "eso", "namespace": "external-secrets"}, externalSecretsController={"name": "eso", "namespace": "external-secrets"})

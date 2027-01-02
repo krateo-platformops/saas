@@ -91,9 +91,9 @@ def state(ns, sa):
 def TOKEN_RULES(sa): return [{"apiGroups": [""], "resources": ["serviceaccounts/token"], "verbs": ["create"], "resourceNames": [sa]}]
 
 
-def token_role(ns, sa):
+def token_role(release, ns, sa):
     """The rules of the account's token Role, None when the Role or its RoleBinding is missing."""
-    role, rb = kget("role", f"{sa}-token", ns), kget("rolebinding", f"{sa}-token", ns)
+    role, rb = kget("role", f"{release}-{sa}-token", ns), kget("rolebinding", f"{release}-{sa}-token", ns)
     return role["rules"] if role and rb else None
 
 
@@ -244,7 +244,7 @@ def main():
         s = state("fresh-secrets", sa)
         check(f, all(s[k] for k in ("ns", "sa", "role", "rb")), f"objects missing: {s}")
         check(f, s["keep"] == ["keep", None, None, None] and s["owner"] == "Helm", f"keep (namespace, ServiceAccount, Role, RoleBinding) / owner: {s['keep']} {s['owner']}")
-        check(f, token_role("fresh-secrets", sa) == TOKEN_RULES(sa), f"the account's token Role: {token_role('fresh-secrets', sa)}")
+        check(f, token_role(c.rel, "fresh-secrets", sa) == TOKEN_RULES(sa), f"the account's token Role: {token_role(c.rel, 'fresh-secrets', sa)}")
         check(f, wait("store Ready", c.store_ready, 120), "the store is not Ready")
         pipe_secret("fresh-secrets", NAMES[0]); es(c.store, NAMES[0], "fresh-es")
         check(f, wait("ExternalSecret synced", lambda: es_ready("fresh-es"), 180, 3) and secret_sum(NS, "fresh-es", "SECRET_ACCESS_KEY") == secret_sum("fresh-secrets", NAMES[0]), f"a store did not read the Secret: {es_text('fresh-es')}")
@@ -296,13 +296,14 @@ def main():
         before, secret, total = state(ns, sa), uid(kget("secret", NAMES[0], ns)), secret_sum(ns, NAMES[0])
         copy_uid, copy_sum = uid(kget("secret", "adopt-es", NS)), secret_sum(NS, "adopt-es", "SECRET_ACCESS_KEY")
         check(f, kget("clustersecretstore", c.store) is not None, "control precondition: the store exists")
+        check(f, token_role(c.rel, ns, sa) is not None, "control precondition: the account's token Role exists")
         c.delete()
         wait("the rights to go", lambda: state(ns, sa)["role"] is None, 120)
         after = state(ns, sa)
         check(f, after["ns"] == before["ns"], "the namespace did not survive")
         check(f, uid(kget("secret", NAMES[0], ns)) == secret and secret_sum(ns, NAMES[0]) == total, "the Secret did not survive")
         rights_gone(ns, f, "after deleting the composition")
-        check(f, token_role(ns, sa) is None, "after deleting the composition the account's token Role is still there")
+        check(f, token_role(c.rel, ns, sa) is None, "after deleting the composition the account's token Role is still there")
         gone_can = can_get(ns, sa, NAMES[0])
         check(f, kget("clustersecretstore", c.store) is None, "CONTROL: the ClusterSecretStore should be gone")
         # a copy synced earlier stays, but is not refreshed any more

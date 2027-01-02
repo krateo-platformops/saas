@@ -1,7 +1,8 @@
 {{- /*
 For every ServiceAccount a store authenticates with, the right External Secrets needs to sign in as it: a Role in the ACCOUNT's namespace
 (create on serviceaccounts/token, resourceNames = that account alone) and a RoleBinding to External Secrets' controller, whose ServiceAccount
-is `externalSecretsController`. One pair per account, however many stores use it. Nothing cluster-scoped. An account given without a
+is `externalSecretsController`. One pair per account, however many stores use it; the release's name is in
+its name, so two releases that name the same account have a pair each and neither takes the other's away. Nothing cluster-scoped. An account given without a
 namespace is the one of each ExternalSecret's own namespace, which this chart does not know: nothing is rendered for it (see the README).
 */ -}}
 {{- $root := . }}
@@ -21,7 +22,7 @@ namespace is the one of each ExternalSecret's own namespace, which this chart do
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: {{ $a.name }}-token
+  name: {{ $root.Release.Name }}-{{ $a.name }}-token
   namespace: {{ $a.namespace }}
   labels:
     {{- include "secret-stores.labels" $root | nindent 4 }}
@@ -35,14 +36,14 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: {{ $a.name }}-token
+  name: {{ $root.Release.Name }}-{{ $a.name }}-token
   namespace: {{ $a.namespace }}
   labels:
     {{- include "secret-stores.labels" $root | nindent 4 }}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: {{ $a.name }}-token
+  name: {{ $root.Release.Name }}-{{ $a.name }}-token
 subjects:
   - kind: ServiceAccount
     name: {{ $c.name | quote }}

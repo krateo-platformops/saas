@@ -91,13 +91,17 @@ reference must name its `namespace`. An `ExternalSecret` then uses a store with
 
 Many providers let a store sign in as a Kubernetes ServiceAccount: `auth.serviceAccount` of the `kubernetes` provider, `serviceAccountRef` of the
 others (AWS, Google Cloud, Azure, Vault, OpenBao, ...). External Secrets then asks Kubernetes for a short-lived token of that account. For each
-such account the chart grants External Secrets a token for the store's own account: in the account's namespace, a Role `<account>-token`
+such account the chart grants External Secrets a token for the store's own account: in the account's namespace, a Role `<release>-<account>-token`
 (`create` on `serviceaccounts/token`, `resourceNames` = that account only) and a RoleBinding of the same name to External Secrets' controller.
-Stores that share an account share the pair. A store that signs in with a Secret needs none and gets none.
+Stores of one release that share an account share the pair. A store that signs in with a Secret needs none and gets none.
 
 - **The controller's account** is `externalSecretsController` (`name`, `namespace`). The default, `external-secrets` in `krateo-system`, is where
   the platform installer puts External Secrets. Installed another way it is usually `external-secrets` in the namespace `external-secrets`; read
   it with `kubectl get deployments -A -l app.kubernetes.io/name=external-secrets -o custom-columns=NS:.metadata.namespace,SA:.spec.template.spec.serviceAccountName`.
+- **Two releases may name the same account.** Each has its own pair, because the release's name is in it, so deleting one release takes nothing from the
+  other. That holds for the token alone: an account the chart makes itself (`providerAccess`) belongs to one release, so put the stores that use it there.
+- **If the controller's account is another one** and the value isn't set, nothing changes while that setting of External Secrets is `true` (its default).
+  With `false`, a store that signs in with a ServiceAccount is not Ready.
 - It works with either setting of External Secrets' chart value `rbac.serviceAccountTokenCreate`. Before you set that to `false`, check that every
   store with a ServiceAccount has such a Role, also the stores made outside this chart.
 - **The account's namespace must exist** when the chart is installed (with `providerAccess` the chart makes it).
@@ -117,7 +121,7 @@ The External Secrets `kubernetes` provider reads Secrets from one namespace. A s
 
 It renders the Namespace (`provider.kubernetes.remoteNamespace`), the ServiceAccount named in
 `provider.kubernetes.auth.serviceAccount` (no token mounted), a Role `<serviceaccount>-read` that allows **only `get`** on the
-listed Secret names, and a RoleBinding. (The Role `<serviceaccount>-token` comes with the store itself, see above.) Nothing cluster-scoped is rendered. Without `providerAccess` none of it is rendered, and
+listed Secret names, and a RoleBinding. (The Role `<release>-<serviceaccount>-token` comes with the store itself, see above.) Nothing cluster-scoped is rendered. Without `providerAccess` none of it is rendered, and
 the option is off by default. The service account's namespace must equal `remoteNamespace`. A store without a
 `kubernetes` provider, an empty or duplicate list, a name with a slash or `*`, a missing `remoteNamespace` or service account, or
 two stores on one namespace are refused at render and by the schema, each with a test.
