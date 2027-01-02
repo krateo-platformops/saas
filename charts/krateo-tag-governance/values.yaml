@@ -98,17 +98,17 @@ governance:
         kind: Deployment
         resource: deployments
     # @schema
-    # description: The admission guard that comes with the grant of the form (policy.tag-form-guard.yaml). Members of rbac.groups may then change only label keys that a tag policy names on the targets; somebody who may also `update` the object through another role is not limited.
+    # description: The admission guard that comes with the grant of the form (policy.tag-form-guard.yaml). Members of rbac.groups may then change only label keys that a tag policy names on the targets.
     # type: object
     # @schema
     guard:
       # @schema
-      # description: One namespace, left out by default, because the portal's own actions patch Deployments there
+      # description: Objects in this namespace are not checked by this policy
       # type: string
       # @schema
       exceptNamespace: krateo-system
       # @schema
-      # description: API groups of targets the guard says nothing about, because the portal itself edits their objects with `patch`
+      # description: Objects of these API groups are not checked by this policy
       # type: array
       # @schema
       exceptGroups:

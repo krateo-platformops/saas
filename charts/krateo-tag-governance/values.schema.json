@@ -104,7 +104,7 @@
               "type": "object",
               "additionalProperties": false,
               "title": "guard",
-              "description": "The admission guard that comes with the grant of the form: members of rbac.groups may change only label keys that a tag policy names on the targets. Somebody who may also update the object through another role is not limited.",
+              "description": "The admission guard that comes with the grant of the form: members of rbac.groups may change only label keys that a tag policy names on the targets.",
               "properties": {
                 "exceptNamespace": {
                   "type": "string",
@@ -112,7 +112,7 @@
                   "title": "exceptNamespace",
                   "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$",
                   "maxLength": 63,
-                  "description": "One namespace, left out by default, because the portal's own actions patch Deployments there."
+                  "description": "Objects in this namespace are not checked by this policy."
                 },
                 "exceptGroups": {
                   "type": "array",
@@ -123,7 +123,7 @@
                   "items": {
                     "type": "string"
                   },
-                  "description": "API groups of targets the guard says nothing about, because the portal itself edits their objects with patch."
+                  "description": "Objects of these API groups are not checked by this policy."
                 }
               }
             },
