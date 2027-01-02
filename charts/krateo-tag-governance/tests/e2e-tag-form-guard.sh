@@ -5,10 +5,9 @@
 #   A  the form works: a tag is set, changed and removed in an ordinary namespace
 #   B  everything else is refused there, one row each: image, service account, replicas, a label of the pod template, another label,
 #      app.kubernetes.io/managed-by even when a tag policy names it, an annotation, an owner reference, a finalizer, a tag together with an image
-#   C  in the portal's namespace (krateo-system) the guard says nothing
-#   D  who is not limited: a service account, somebody outside the group, and a member who may also `update` through another role; a member
-#      whose other role gives `patch` alone stays limited, and a member with `update` in ANOTHER namespace too
-#   E  an excepted API group: a target of composition.krateo.io is not guarded, the same kind under another group is
+#   C  exceptNamespace: objects in this namespace are not checked
+#   D  whose changes are checked: the accounts carl, robot, ula and pat, one row each
+#   E  exceptGroups: objects of these API groups are not checked, the same kind under another group is
 #   F  planted: without the guard the refused patches of B go through, so the refusals were the guard; with the guard back they are refused again
 #   usage: KUBECONFIG=<disposable kind cluster> tests/e2e-tag-form-guard.sh        PLANT=open: the guard lets everything through. PLANT=turned: the question about `update` is turned round. Both must end red
 set -uo pipefail
@@ -69,7 +68,7 @@ spec:
   matchConstraints: {resourceRules: [{apiGroups: [apps], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [deployments]}]}
   validations: [{expression: "object.metadata.?labels['cost-center'].orValue('') != ''", message: cost-center is missing}]
 Y
-# carl: outside the group, with the same grant. robot: a service account with it. ula: a member who may also update, in area-one. pat: a member with another role of patch alone
+# four more accounts for D, with the grants made here
 kubectl create clusterrolebinding g-carl --clusterrole=tg-tag-remediator --user=carl >/dev/null
 kubectl -n area-one create serviceaccount robot >/dev/null; kubectl create clusterrolebinding g-robot --clusterrole=tg-tag-remediator --serviceaccount=area-one:robot >/dev/null
 kubectl -n area-one create role editor --verb=get,update,patch --resource=deployments.apps >/dev/null; kubectl -n area-one create rolebinding editor --role=editor --user=ula >/dev/null
@@ -124,21 +123,21 @@ rows B refused
 expect "$(kubectl -n area-one get deployment web -o json | jq -c '[.metadata.labels["cost-center"], .spec.replicas, .spec.template.spec.containers[0].image]')" '[null,0,"registry.example.test/web:1"]' "B: nothing of it was applied"
 try ann area-one "$REPLICAS" >/dev/null; if grep -q "Refused on web: spec" "$S/out"; then pass "B: the answer names what was refused"; else fail "B: the answer does not name it: $(head -c 300 "$S/out" | tr -d '\n')"; fi
 
-step "C. In the portal's namespace the guard says nothing"
+step "C. The namespace in exceptNamespace is not checked"
 expect "$(try ann krateo-system "$REPLICAS")" "done" "C: the replicas"
 expect "$(try ann krateo-system "$IMAGE")" "done" "C: the image"
 expect "$(try ann area-two "$REPLICAS")" refused "C: control: a second ordinary namespace is guarded"
 
-step "D. Who is not limited"
-expect "$(try carl area-one "$REPLICAS")" "done" "D: somebody outside the group"
-expect "$(try robot area-one "$IMAGE")" "done" "D: a service account"
-expect "$(try ula area-one "$ACCOUNT")" "done" "D: a member who may also update, through another role"
-expect "$(try ula area-two "$REPLICAS")" refused "D: the same member where the other role does not reach"
-expect "$(try pat area-one '{"spec":{"replicas":3}}')" refused "D: a member whose other role gives patch alone"
+step "D. Whose changes are checked"
+expect "$(try carl area-one "$REPLICAS")" "done" "D: carl in area-one"
+expect "$(try robot area-one "$IMAGE")" "done" "D: robot in area-one"
+expect "$(try ula area-one "$ACCOUNT")" "done" "D: ula in area-one"
+expect "$(try ula area-two "$REPLICAS")" refused "D: ula in area-two"
+expect "$(try pat area-one '{"spec":{"replicas":3}}')" refused "D: pat in area-one"
 kubectl -n area-one delete deployment web >/dev/null; kubectl -n area-one create deployment web --image=registry.example.test/web:1 --replicas=0 >/dev/null
 
-step "E. An excepted API group"
-expect "$(try ann area-one '{"spec":{"size":2}}' composition.krateo.io/v1/widgets)" "done" "E: an object of composition.krateo.io is not guarded"
+step "E. The API groups in exceptGroups are not checked"
+expect "$(try ann area-one '{"spec":{"size":2}}' composition.krateo.io/v1/widgets)" "done" "E: an object of composition.krateo.io is not checked"
 expect "$(try ann area-one '{"spec":{"size":2}}' example.test/v1/widgets)" refused "E: the same kind under another group is"
 expect "$(try ann area-one '{"metadata":{"labels":{"owner":"x"}}}' example.test/v1/widgets)" "done" "E: and takes a tag"
 

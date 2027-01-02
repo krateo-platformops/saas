@@ -110,11 +110,11 @@ label keys of the object itself that a tag policy names, never the platform's ke
 `governance.namespaceGuard.neverAllowedKeys`). The spec with the labels of its pod template, other labels, annotations, owner references and finalizers stay as they are; a mixed
 change is refused as a whole, and the answer names what was refused.
 
-- **Not limited:** service accounts, everybody outside `rbac.groups`, and a member who may also `update` the object through another role. This chart grants `patch` alone, so
-  the guard asks the cluster (a SubjectAccessReview) before it refuses.
-- **`governance.remediation.guard.exceptNamespace`** (default `krateo-system`): left out by default, because the portal's own actions patch Deployments there.
-- **`governance.remediation.guard.exceptGroups`** (default `composition.krateo.io`): API groups whose objects the portal itself edits with `patch`.
-- **If Kyverno is down**, these changes by members of `rbac.groups` are refused; nobody else is affected. Kyverno has to be installed before this chart: it makes the policy by default, and on a cluster without that kind the install stops and says so.
+The policy checks changes by members of `rbac.groups`.
+
+- **`governance.remediation.guard.exceptNamespace`** (one namespace, default `krateo-system`): objects in this namespace are not checked by this policy.
+- **`governance.remediation.guard.exceptGroups`** (a list, default `composition.krateo.io`): objects of these API groups are not checked by this policy.
+- **If Kyverno is down**, these changes by members of `rbac.groups` are refused. Kyverno has to be installed before this chart: it makes the policy by default, and on a cluster without that kind the install stops and says so.
   A composition shows this text, or only "refused these values, in krateo-tag-governance/templates/policy.tag-form-guard.yaml" (core-provider 2.13.206): then Kyverno 1.19 or later is missing. A release that was there stays, and the upgrade completes by itself once Kyverno is installed.
 - **Upgrading:** a tag policy made before the annotation `krateo.io/tag-keys` existed names no key until it is saved again; until then the form is refused for its keys. A tag policy
   for a platform key (`app.kubernetes.io/part-of`, for example) still reports, but the form can't set that key.
